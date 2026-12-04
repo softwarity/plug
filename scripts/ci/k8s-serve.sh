@@ -204,8 +204,6 @@ echo "=== deploy the services ==="
 kubectl create configmap rabbitmq-config \
   --from-file=rabbitmq.conf=services/rabbitmq/rabbitmq.conf \
   --from-file=definitions.json=services/rabbitmq/definitions.json
-kubectl create configmap mosquitto-config \
-  --from-file=mosquitto.conf=services/mosquitto/mosquitto.conf
 # Only PLUG_CLUSTER_IDENT is substituted (an unrestricted envsubst would eat
 # every $… in the probes' shell commands).
 PLUG_CLUSTER_IDENT="${PLUG_CLUSTER_IDENT:-solo}" \
@@ -234,7 +232,9 @@ if [ -n "$failed" ]; then
   kubectl get pods -o wide >&2
   for p in $(kubectl get pods --field-selector=status.phase!=Running -o name; \
              kubectl get pods -o json | jq -r '.items[] | select([.status.containerStatuses[]? | .ready] | all | not) | "pod/\(.metadata.name)"'); do
-    echo "--- describe $p ---" >&2; kubectl describe "$p" | tail -25 >&2
+    # || true: a pod a running leg removes between the listing and here
+    # (a session's plug pod) must not end the dump before the logs it is for.
+    echo "--- describe $p ---" >&2; { kubectl describe "$p" || true; } | tail -25 >&2
     echo "--- logs $p ---" >&2; kubectl logs "$p" --tail=30 >&2 || true
   done
   exit 1

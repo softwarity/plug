@@ -196,15 +196,19 @@ spec:
     metadata: { labels: { app: mosquitto } }
     spec:
       containers:
+        # The broker writes its own two-line configuration and starts as its
+        # own user. The images rebuilt in November 2026 chown their config at
+        # start and then drop to mosquitto; on the runners' kind clusters a
+        # ConfigMap mounted at /mosquitto/config then failed to open ("Unable
+        # to open config file"), which no local kind or Docker reproduced.
+        # Nothing mounted, nothing to chown, no user to switch: the e2e only
+        # needs a broker that speaks MQTT.
         - name: mosquitto
-          image: eclipse-mosquitto:2.0
+          image: eclipse-mosquitto:2
+          command: ["sh", "-c", "printf 'listener 1883\\nallow_anonymous true\\n' > /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf"]
+          securityContext: { runAsUser: 1883, runAsGroup: 1883 }
           ports: [{ containerPort: 1883 }]
-          volumeMounts:
-            - { name: config, mountPath: /mosquitto/config/mosquitto.conf, subPath: mosquitto.conf }
           readinessProbe: { tcpSocket: { port: 1883 }, periodSeconds: 2 }
-      volumes:
-        - name: config
-          configMap: { name: mosquitto-config }
 ---
 apiVersion: v1
 kind: Service
