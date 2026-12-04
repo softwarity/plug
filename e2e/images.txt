@@ -23,5 +23,8 @@ redis:8-alpine
 mongo:7
 rabbitmq:4
 eclipse-mosquitto:2
+# The Kubernetes broker (e2e/k8s.cluster.yaml says why): back to the moving tag
+# once an image after 2.0.22 starts on the runners' kind clusters.
+eclipse-mosquitto:2.0.22
 golang:1.26-bookworm build
 alpine:3.24 build
