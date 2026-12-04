@@ -11,18 +11,12 @@ import (
 // it would have caught.
 
 // swarmAgent is a task of the stack's plug service on the stack's overlay: the
-// shape dockerSelf reports on Swarm, handed in directly. The stash directory
-// and the secret-reading patience are pointed away from their defaults: a
-// takeover reads the parked service's secrets first, and with no task to read
-// from it would otherwise wait fifteen seconds for one.
+// shape dockerSelf reports on Swarm, handed in directly.
 func swarmAgent(t *testing.T, fe *fakeEngine) selfInfo {
 	t.Helper()
 	fe.setSwarm(true)
 	fe.addNetwork("shop_net", "overlay", false)
 	plug := fe.addService("shop_plug", nil, 1, map[string][]string{"shop_net": {"plug"}})
-	oldDir, oldPatience := swarmSecretStashDir, swarmSecretsPatience
-	swarmSecretStashDir, swarmSecretsPatience = t.TempDir(), 0
-	t.Cleanup(func() { swarmSecretStashDir, swarmSecretsPatience = oldDir, oldPatience })
 	return selfInfo{
 		id: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", name: "shop_plug.1.task1",
 		service: "shop_plug", serviceID: plug.ID, image: "example/plug:test",

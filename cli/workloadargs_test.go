@@ -228,3 +228,20 @@ func TestNoRepointFlagTravels(t *testing.T) {
 		t.Fatal("finalizeInProcess drops --no-repoint")
 	}
 }
+
+// The session temps the projections filled are a workload's Secrets in clear:
+// they go with the session, and the arguments have nothing left to name.
+func TestRemoveProjectedFilesAtTheEnd(t *testing.T) {
+	a, b := tlsSource(t, "a"), tlsSource(t, "b")
+	recordProjectedFiles("a", a.dir, a.paths)
+	recordProjectedFiles("b", b.dir, b.paths)
+	removeProjectedFiles()
+	for _, d := range []string{a.dir, b.dir} {
+		if _, err := os.Stat(d); !os.IsNotExist(err) {
+			t.Fatalf("%s still there (%v)", d, err)
+		}
+	}
+	if f := projectedFilesOf("a"); f.dir != "" {
+		t.Fatalf("still recorded: %+v", f)
+	}
+}

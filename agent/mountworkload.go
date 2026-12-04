@@ -1,0 +1,275 @@
+package agent
+
+import (
+	"path"
+	"strings"
+)
+
+// The workload's SHARE, on Kubernetes: everything the workload mounts that
+// plug hands over, served live by one clone for the length of a session.
+//
+// The files a workload mounts from the API (Secret, ConfigMap, projected,
+// downwardAPI) used to be copied once at session start (files-of), and they
+// went stale: the kubelet updates those volumes in a running pod, and renews
+// a projected service account token before it expires (a Vault, an AWS or a
+// GCP audience expires for real). Worse, a token read in a short-lived reader
+// pod is bound to that pod, and the API refuses it once the pod is gone. And
+// the copy left the workload's Secrets in clear on the developer's disk.
+//
+// So the session's clone serves them where the kubelet keeps them current.
+// The clone (workloadreader.go) mounts each of those volumes a second time,
+// read-only, under liveRoot at the workload's path (/.plug/live/etc/tls), and
+// each data volume (a claim, what volumes-of lists) there too, read-write as
+// the workload has it; ONE mount-serve serves liveRoot as ONE share. The
+// developer's machine mounts that share once, at a session directory R, so a
+// cluster path P is R/P: the layout the copy and the per-volume mounts had,
+// and the variables and arguments are repointed the same way. A file mount
+// stays read-only through SMB because the clone's kernel refuses the write
+// (the mount is readOnly), not because of anything the server decides; the
+// kubelet's `..data` links are relative and inside the share, which the
+// server follows (its root is an os.Root, which follows a link that stays
+// in it), and the nested mount points are plain directories to it.
+//
+// The clone runs as the workload (its securityContext), so what a developer
+// writes to a data volume is the workload's; one started as root becomes the
+// owner of the first data volume (smbOwnerOfEnv), as a volume's helper becomes
+// the owner of its volume (serveIdentity).
+//
+//	mount-workload <name> <agent-port> <password> [<path>,<path>…]
+//	    start the share of the workload <name> for the session whose
+//	    liveness forward is <agent-port>, behind <password> (minted by the
+//	    client, as for mount-volume), leaving out the file mounts and data
+//	    volumes at or under the paths listed (--no-mount=/a,/b). Answers "# " notes (what is not
+//	    served and why), then one line: mounted host=<h> port=445 share=vol
+//	    user=plug, followed by file=<path> for each file mount and
+//	    volume=<path> for each data volume it serves; "none" when there is
+//	    nothing to serve. "error: unsupported: …" off Kubernetes, where the
+//	    volumes keep their helpers and the files their copy.
+//
+// It is a mount helper like a volume's (mountLabel, the session owner, a
+// Service in front for the name), named for the token mountWorkloadVolume in
+// place of a volume, so mount-status, unmount-volume, the dial and the sweep
+// treat it as any other. It is also the plug pod env-of and files-of read the
+// workload through when its image has no `cat` (k8sFindClone), for as long as
+// the session lasts: no reader pod expires under it.
+const (
+	liveRoot = plugBinDir + "/live"
+	// mountWorkloadVolume is what the share is known as where a volume would
+	// be named: a token no claim and no path can be (a Kubernetes name has no
+	// underscore, a path starts with a slash).
+	mountWorkloadVolume = "_workload"
+	smbRootEnv          = "PLUG_SMB_ROOT"     // what mount-serve serves, when not mountVolumePath
+	smbOwnerOfEnv       = "PLUG_SMB_OWNER_OF" // whose owner a root mount-serve becomes, when not its root
+)
+
+func doMountWorkload(cmd []string) {
+	if (len(cmd) != 4 && len(cmd) != 5) || !nameRe.MatchString(cmd[1]) || !passArgOK(cmd[3]) {
+		answer("error: usage: mount-workload <name> <agent-port> <password> [<path>,<path>…]")
+	}
+	if !portArgOK(cmd[2]) {
+		answer("error: %q is not a valid port", cmd[2])
+	}
+	leaveOut := map[string]bool{}
+	if len(cmd) == 5 {
+		for _, p := range strings.Split(cmd[4], ",") {
+			if !strings.HasPrefix(p, "/") || !volumeArgOK(p) {
+				answer("error: %q is not an absolute path to leave out", p)
+			}
+			leaveOut[path.Clean(p)] = true
+		}
+	}
+	if !k8sAvailable() {
+		answer("error: unsupported: off Kubernetes a workload's volumes are served one by one and its files copied")
+	}
+	k8sMountWorkload(k8sNamespace(), cmd[1], cmd[2], cmd[3], leaveOut)
+}
+
+// sharePlan is what a workload's share serves: the cluster paths of its file
+// mounts, its data volumes, and a note for each one it does not serve.
+type sharePlan struct {
+	files   []string
+	volumes []claimMount
+	notes   []string
+}
+
+func (p sharePlan) empty() bool { return len(p.files) == 0 && len(p.volumes) == 0 }
+
+// leftOut: p is one of the paths the session leaves out (--no-mount=/a,/b),
+// or under one.
+func leftOut(p string, leaveOut map[string]bool) bool {
+	for d := range leaveOut {
+		if p == d || d == "/" || strings.HasPrefix(p, d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// planShare decides what the share of the workload w serves. projectable is
+// what files-of would copy (projectableMounts): one the clone cannot carry
+// (it would sit on the clone's own /.plug or /mnt/vol) is named in a note
+// rather than silently lost. A file mount or a data volume at or under a path
+// the session leaves out is not mounted at all (the developer provides it); a ReadWriteOncePod claim cannot be (one pod at a
+// time, and the workload is that pod), which is said. modes reads a claim's
+// access modes. A path a reply cannot carry as one token is left out, said.
+func planShare(w workloadSpec, projectable []string, leaveOut map[string]bool, modes func(claim string) []string) sharePlan {
+	var p sharePlan
+	carried := map[string]bool{}
+	for _, m := range w.mounts {
+		mp := path.Clean(asString(asMap(m)["mountPath"]))
+		carried[mp] = true
+		if leftOut(mp, leaveOut) {
+			continue
+		}
+		if !volumeArgOK(mp) {
+			p.notes = append(p.notes, mp+": not served live, its path does not fit the reply")
+			continue
+		}
+		p.files = append(p.files, mp)
+	}
+	for _, mp := range projectable {
+		if !carried[path.Clean(mp)] && !isServiceAccountMount(mp) && !leftOut(path.Clean(mp), leaveOut) {
+			p.notes = append(p.notes, mp+": not served live, plug's own clone needs that path")
+		}
+	}
+	rwop := map[string]bool{}
+	for _, c := range w.claims {
+		switch {
+		case leftOut(path.Clean(c.path), leaveOut):
+			continue
+		case !volumeArgOK(c.path):
+			p.notes = append(p.notes, c.path+": not served live, its path does not fit the reply")
+			continue
+		}
+		if _, asked := rwop[c.claim]; !asked {
+			rwop[c.claim] = false
+			for _, m := range modes(c.claim) {
+				if m == "ReadWriteOncePod" {
+					rwop[c.claim] = true
+				}
+			}
+		}
+		if rwop[c.claim] {
+			p.notes = append(p.notes, c.path+": claim "+c.claim+" is ReadWriteOncePod, one pod at a time, so it is not mounted beside the workload")
+			continue
+		}
+		p.volumes = append(p.volumes, c)
+	}
+	return p
+}
+
+// k8sWorkloadSharePod is the session's clone serving the share: every file
+// mount of the workload a second time under liveRoot, read-only, every data
+// volume of the plan there, as the workload mounts it, and mount-serve on
+// liveRoot.
+func k8sWorkloadSharePod(ns, helper, name, agentImage, owner, pass string, allow []string, w workloadSpec, plan sharePlan) map[string]any {
+	serve := map[string]bool{}
+	for _, f := range plan.files {
+		serve[f] = true
+	}
+	var vols, mounts []any
+	for _, m := range w.mounts {
+		mm := asMap(m)
+		mp := path.Clean(asString(mm["mountPath"]))
+		if !serve[mp] {
+			continue
+		}
+		cp := map[string]any{}
+		for k, x := range mm {
+			cp[k] = x
+		}
+		cp["mountPath"] = liveRoot + mp
+		cp["readOnly"] = true
+		mounts = append(mounts, cp)
+	}
+	added := map[string]bool{}
+	for _, c := range plan.volumes {
+		vname := asString(c.volume["name"])
+		if !added[vname] {
+			added[vname] = true
+			vols = append(vols, c.volume)
+		}
+		cp := map[string]any{}
+		for k, x := range c.mount {
+			cp[k] = x
+		}
+		cp["mountPath"] = liveRoot + path.Clean(c.path)
+		mounts = append(mounts, cp)
+	}
+	env := []string{smbRootEnv + "=" + liveRoot}
+	if len(plan.volumes) > 0 {
+		env = append(env, smbOwnerOfEnv+"="+liveRoot+path.Clean(plan.volumes[0].path))
+	}
+	return k8sHelperPod(ns, helper, name, mountWorkloadVolume, agentImage, owner, pass, allow, w, env, vols, mounts)
+}
+
+// shareReply is the verb's answer: the notes, then the mounted line with what
+// it serves, or "none".
+func shareReply(helper string, plan sharePlan) string {
+	var b strings.Builder
+	for _, n := range plan.notes {
+		b.WriteString("# " + n + "\n")
+	}
+	if plan.empty() {
+		b.WriteString("none")
+		return b.String()
+	}
+	b.WriteString(mountReply(helper))
+	for _, f := range plan.files {
+		b.WriteString(" file=" + f)
+	}
+	for _, v := range plan.volumes {
+		b.WriteString(" volume=" + path.Clean(v.path))
+	}
+	return b.String()
+}
+
+// k8sMountWorkload starts the share of the workload behind name: its first
+// running pod's first container, the one env-of and files-of read. No
+// workload behind the name answers "none".
+func k8sMountWorkload(ns, name, agentPort, pass string, leaveOut map[string]bool) {
+	pods, why := k8sWorkloadPods(ns, name)
+	if why != "" {
+		// A -s that creates a name has no workload behind it: nothing to
+		// serve, as volumes-of answers nothing for it.
+		answer("none")
+	}
+	wpod := &pods[0]
+	for i := range pods {
+		if pods[i].Status.Phase == "Running" && len(pods[i].Spec.Containers) > 0 {
+			wpod = &pods[i]
+			break
+		}
+	}
+	if len(wpod.Spec.Containers) == 0 {
+		answer("error: pod %s has no container", wpod.Metadata.Name)
+	}
+	container := wpod.Spec.Containers[0].Name
+	raw, err := k8sRawPod(ns, wpod.Metadata.Name)
+	if err != nil {
+		answer("error: reading pod %s: %v", wpod.Metadata.Name, err)
+	}
+	w := workloadSpecOf(raw, container)
+	if w.image == "" {
+		answer("error: pod %s names no image for its container %s", wpod.Metadata.Name, container)
+	}
+	plan := planShare(w, projectableMounts(wpod.Spec.Volumes, wpod.Spec.Containers[0].VolumeMounts), leaveOut,
+		func(claim string) []string { return k8sClaimModes(ns, claim) })
+	if plan.empty() {
+		answer("%s", shareReply("", plan))
+	}
+	_, _, image, _, err := k8sAgentDeployment()
+	if err != nil || image == "" {
+		answer("error: cannot tell this agent's image, which brings the workload's share its binary: %v", err)
+	}
+	helper := mountHelperName(name, mountWorkloadVolume, agentPort)
+	owner := sessionOwner(k8sSelfIP(), []portPair{{agent: agentPort}})
+	body := k8sWorkloadSharePod(ns, helper, name, mountImage(image), owner, pass, mountAllow(k8sSelfIP()), w, plan)
+	if why := k8sStartHelper(ns, helper, owner, body); why != "" {
+		answer("error: %s", why)
+	}
+	if !k8sAwaitHelper(ns, helper) {
+		answer("error: the workload's share %s got no address in 30s", helper)
+	}
+	answer("%s", shareReply(helper, plan))
+}

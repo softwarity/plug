@@ -1,0 +1,251 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// A workload's SHARE, on Kubernetes: everything the workload mounts that plug
+// hands over, its Secret and ConfigMap files and its data volumes, served live
+// by one clone of it for the session (agent/mountworkload.go) and mounted here
+// ONCE, at a session directory R, so a cluster path P is R/P.
+//
+// The files used to be copied once at session start (files-of), and went
+// stale: the kubelet updates a mounted Secret or ConfigMap in a running pod and
+// renews a projected service account token, and the copy kept the first one.
+// They also sat in clear in a temp directory. Served from the clone they are
+// what the workload has, as it changes, read-only, and nothing of them is
+// written here.
+//
+// Same layout as before, so the same repointing: the variables and arguments
+// that name a file go to R/P when the file is there (localizeFileEnv,
+// repointArgs), those that name a volume path go to R/P (localizeVolumeEnv).
+// One mount, recorded and torn down like any other (markMounted, stop,
+// sweepOrphanMounts, doctor), under the volume token workloadShareVolume so
+// the existing verbs (mount-status, unmount-volume) and the re-provisioner
+// treat it as one more mount.
+//
+// It is asked for first, for every workload whose volumes are mounted by
+// default. Whatever keeps it from being mounted falls back to what came
+// before, the volumes one by one and the files copied: an agent before 2.34
+// ("unknown command", said once), a Docker or Swarm agent (unsupported, said
+// nothing: that is how those backends serve), a workload with nothing to
+// serve, or a share the agent or this machine could not mount (said, with the
+// reason). Not under --dockerrun: the container is given the copy and the
+// per-volume cifs volumes, as before.
+
+// workloadShareVolume is the token the agent knows the share by where a
+// volume would be named (agent/mountworkload.go, mountWorkloadVolume).
+const workloadShareVolume = "_workload"
+
+var (
+	errShareOld         = errors.New("the agent predates the workload's share")
+	errShareUnsupported = errors.New("the agent serves volumes one by one here")
+	errShareNone        = errors.New("the workload has nothing to serve")
+)
+
+// workloadShare is a workload's share as this session mounted it: where it is,
+// and the cluster paths of the files and volumes under it.
+type workloadShare struct {
+	root           string
+	files, volumes []string
+}
+
+var workloadShares = struct {
+	sync.Mutex
+	by map[string]workloadShare
+}{by: map[string]workloadShare{}}
+
+// workloadShareOf is the share mounted for name, if any: the projection reads
+// it instead of copying the files.
+func workloadShareOf(name string) (workloadShare, bool) {
+	workloadShares.Lock()
+	defer workloadShares.Unlock()
+	sh, ok := workloadShares.by[name]
+	return sh, ok
+}
+
+func setWorkloadShare(name string, sh *workloadShare) {
+	workloadShares.Lock()
+	defer workloadShares.Unlock()
+	if sh == nil {
+		delete(workloadShares.by, name)
+		return
+	}
+	workloadShares.by[name] = *sh
+}
+
+// parseShareReply reads what mount-workload answered: "# " notes, then the
+// mounted line (parseMountReply), "none", or an error. The three answers that
+// are not a share come back as the errors the caller falls back on.
+func parseShareReply(out string) (mountReply, []string, error) {
+	var notes []string
+	last := ""
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if n, ok := strings.CutPrefix(line, "# "); ok {
+			notes = append(notes, n)
+			continue
+		}
+		if strings.TrimSpace(line) != "" {
+			last = strings.TrimSpace(line)
+		}
+	}
+	switch {
+	case strings.HasPrefix(last, "error:") && strings.Contains(last, "unknown command"):
+		return mountReply{}, notes, errShareOld
+	case strings.HasPrefix(last, "error: unsupported:"):
+		return mountReply{}, notes, errShareUnsupported
+	case last == "none":
+		return mountReply{}, notes, errShareNone
+	}
+	r, err := parseMountReply(last)
+	if err == nil && len(r.files) == 0 && len(r.volumes) == 0 {
+		return mountReply{}, notes, errShareNone
+	}
+	return r, notes, err
+}
+
+// provisionShare asks the agent for the workload's share under the session's
+// current liveness port.
+func provisionShare(tr sessionTransport, m *liveMount, agentPort string) (mountReply, []string, error) {
+	cmd := "mount-workload " + m.spec.name + " " + agentPort + " " + m.pass
+	if m.leaveOut != "" {
+		cmd += " " + m.leaveOut
+	}
+	out, err := tr.Exec(cmd)
+	if err != nil {
+		return mountReply{}, nil, fmt.Errorf("asking the agent for %s's share: %w", m.spec.name, err)
+	}
+	return parseShareReply(out)
+}
+
+// leaveOutArg is the verb's last argument: the paths --no-mount=/a,/b named,
+// sorted, comma-separated; "" when none.
+func leaveOutArg(p mountPolicy) string {
+	var out []string
+	for v := range p.drop {
+		out = append(out, v)
+	}
+	sort.Strings(out)
+	return strings.Join(out, ",")
+}
+
+// shareVerbWait is how long the agent may take to answer mount-workload before
+// the session shows a progress line: an agent that does not serve shares
+// answers at once, and a line for it would be noise.
+var shareVerbWait = time.Second
+
+// shareWorkload mounts name's share under dir and records it, or says why it
+// cannot and answers false, having released whatever the agent started: the
+// caller then takes the volumes one by one and the projection copies the
+// files.
+func (s *mountSession) shareWorkload(name, dir string) bool {
+	m := &liveMount{
+		spec:     mountSpec{name: name, volume: workloadShareVolume, path: autoMountPath(dir, "/"+name), auto: true},
+		pass:     mintMountPass(),
+		leaveOut: leaveOutArg(s.cfg.mountPolicy),
+	}
+	if m.pass == "" {
+		return false
+	}
+	type answer struct {
+		reply mountReply
+		notes []string
+		err   error
+	}
+	port := s.live.AgentPort()
+	ch := make(chan answer, 1)
+	go func() {
+		r, notes, err := provisionShare(s.tr, m, port)
+		ch <- answer{r, notes, err}
+	}()
+	var p *progress
+	var a answer
+	select {
+	case a = <-ch:
+	case <-time.After(shareVerbWait):
+		p = startProgress("serving " + name + "'s files and volumes live")
+		p.step("the agent is starting its clone")
+		a = <-ch
+	}
+	for _, n := range a.notes {
+		info("%s: %s", name, n)
+	}
+	fallback := func(final, why string) bool {
+		if p != nil {
+			p.done(final)
+		}
+		if why != "" {
+			info("%s: %s; its files are copied once and its volumes mounted one by one", name, why)
+		}
+		return false
+	}
+	switch {
+	case errors.Is(a.err, errShareUnsupported), errors.Is(a.err, errShareNone):
+		return fallback("nothing to serve", "")
+	case errors.Is(a.err, errShareOld):
+		return fallback("not served", "the agent predates serving a workload's files live (plug 2.34)")
+	case a.err != nil:
+		// The agent may have started it before it failed: released, so the
+		// sweep does not have to.
+		s.release(m, port)
+		return fallback("failed", "its share could not be started ("+a.err.Error()+")")
+	}
+	if p == nil {
+		p = startProgress("serving " + name + "'s files and volumes live")
+	}
+	m.agentPort = port
+	reply := a.reply
+	pinMountName(s.cfg, reply.host)
+	target := net.JoinHostPort(reply.host, reply.port)
+	p.step("clone " + reply.host + " starting")
+	if err := mountHelperReady(s.tr, target, mountHelperBudget, func() string { return helperStatus(s.tr, m, port) }, p); err != nil {
+		s.release(m, port)
+		return fallback("failed", "its share did not answer ("+err.Error()+")")
+	}
+	p.step("mounting")
+	t := mountTarget{mountReply: reply, pass: m.pass}
+	if mountUsesForward() {
+		fw, err := newMountForward(mountForwardBind, target, s.tr.DialCluster)
+		if err != nil {
+			s.release(m, port)
+			return fallback("failed", "its share could not be forwarded ("+err.Error()+")")
+		}
+		m.fw = fw
+		t.local = fw.Addr()
+	}
+	at, err := mountSMB(t, m.spec.path)
+	if err != nil {
+		if m.fw != nil {
+			m.fw.Close()
+		}
+		s.release(m, port)
+		return fallback("failed", "its share could not be mounted here ("+err.Error()+")")
+	}
+	m.spec.path = at
+	m.mounted = true
+	m.unmark = markMounted(m.spec, t.local, net.JoinHostPort(s.cfg.host, s.cfg.port))
+	s.mounts = append(s.mounts, m)
+	sh := workloadShare{root: at, files: reply.files, volumes: reply.volumes}
+	setWorkloadShare(name, &sh)
+	a2 := autoMounts[name]
+	a2.dir = dir
+	for _, v := range reply.volumes {
+		a2.mounts = append(a2.mounts, volumeMount{cluster: v, local: filepath.Join(at, filepath.FromSlash(v))})
+	}
+	autoMounts[name] = a2
+	p.done(fmt.Sprintf("mounted at %s: %d file mount(s) read-only and %d volume(s) read-write, live", at, len(reply.files), len(reply.volumes)))
+	return true
+}
+
+// release gives a share the session will not use back to the agent.
+func (s *mountSession) release(m *liveMount, port string) {
+	_, _ = s.tr.Exec("unmount-volume " + m.spec.name + " " + workloadShareVolume + " " + port)
+}

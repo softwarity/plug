@@ -675,8 +675,8 @@ func dockerSignpostContainers(mine string, swarm bool) sweepTarget {
 }
 
 // dockerSignpostServices is the Swarm-service signposts as the sweep sees them:
-// the shape that lingers (its VIP is worth keeping), whose receipt is a scaled
-// service, and whose park left a secret stash to drop with the signpost.
+// the shape that lingers (its VIP is worth keeping), and whose receipt is a
+// scaled service.
 func dockerSignpostServices(mine string) sweepTarget {
 	return func() []sweepItem {
 		list, err := swarmObjectsLabelled("services", signpostLabel)
@@ -709,17 +709,6 @@ func dockerSignpostServices(mine string) sweepTarget {
 					return fmt.Sprintf("scaled %q back up, after an earlier failure", parked), nil
 				},
 				drop: remove,
-				retire: func() {
-					remove()
-					// The secrets stashed at park are the parked service's, and
-					// it is running again: drop them, as restoreServiceParked
-					// does. The stash is keyed by the served name, which the
-					// label carries whole (the object's name may have been cut
-					// to fit).
-					if n := signpostServedName(name, labels); n != "" {
-						_ = os.Remove(swarmSecretStash(n))
-					}
-				},
 			})
 		}
 		return items

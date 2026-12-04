@@ -17,12 +17,17 @@ import (
 
 // The live mount (--mount): a workload's VOLUME - a Docker volume, a bind, a
 // PVC - read and written by the developer's own process, at the real path, for
-// the length of a session. The one-shot projection (files-of) copies a secret's
-// few files once; this is the data itself, live, both ways.
+// the length of a session. On Kubernetes a workload's mounted files (Secrets,
+// ConfigMaps) are served live too, beside its volumes, by one clone per
+// session (mount-workload, mountworkload.go); elsewhere, and where that share
+// cannot be had, the projection (files-of) copies them once. This is the data
+// itself, live, both ways.
 //
 // How: the agent starts a HELPER beside the workload - this very image, running
 // `plug-agent mount-serve` (mountserve.go) with the volume mounted at /mnt/vol -
 // which serves it over SMB behind a credential minted here for this session.
+// On Kubernetes the helper is the workload's own image instead, its clone,
+// running the same binary brought in by an init container (k8sMountPod).
 // The helper is a cluster service like any other: the client reaches it
 // through the tunnel it already has (a direct-tcpip channel to the address
 // answered below) and mounts it with the SMB client its OS ships with. No new
@@ -57,6 +62,10 @@ import (
 //	    bind, a PVC; never a tmpfs, never /run/secrets, which files-of owns):
 //	    "volumes /data /var/lib/pg" - what the client mounts on its own, by
 //	    default, so a takeover finds its data without being told where.
+//	mount-workload <name> <agent-port> <password> [<path>,…]
+//	    Kubernetes: the workload's files and volumes as ONE share
+//	    (mountworkload.go). mount-status, unmount-volume take it under the
+//	    volume token mountWorkloadVolume.
 //
 // Lifecycle: the helper carries the same ownership the signpost does
 // (sessionOwnerLabel), so the sweep that reaps a crashed session's signpost
@@ -148,12 +157,12 @@ func k8sHelperPodIP(ns, helper string) string {
 	return pod.Status.PodIP
 }
 
-// helperIDs is who the helper runs as: the workload's uid and gid, so that
-// what the developer writes is the workload's to read back, and so that the
-// helper is a pod a restricted admission lets in (on OpenShift the workload's
-// uid is in the namespace's range, which is all the SCC asks). Either may be
-// unknown; with no uid the helper starts as its image's user and mount-serve
-// works the identity out itself (mountserve.go, serveIdentity).
+// helperIDs is who a Docker or Swarm helper runs as: the workload's uid and
+// gid, so that what the developer writes is the workload's to read back.
+// Either may be unknown; with no uid the helper starts as its image's user
+// and mount-serve works the identity out itself (mountserve.go,
+// serveIdentity). A Kubernetes helper needs none of it: it is the workload's
+// clone, its user included (k8sMountPod).
 type helperIDs struct {
 	uid, gid       int
 	hasUID, hasGID bool
@@ -243,9 +252,10 @@ func workloadIDs(status string, declared helperIDs) (ids helperIDs, read bool) {
 	return declared, false
 }
 
-// mountImage is the image the helper runs: the agent's own, since
-// the server is in plug-agent, unless an embedder says otherwise (the same reasoning
-// as signpostImage, and the same shape).
+// mountImage is the image the helper runs (on Kubernetes, the image its init
+// container brings the binary from): the agent's own, since the server is in
+// plug-agent, unless an embedder says otherwise (the same reasoning as
+// signpostImage, and the same shape).
 func mountImage(self string) string {
 	if img := strings.TrimSpace(os.Getenv(mountImageEnv)); img != "" {
 		return img
@@ -333,7 +343,7 @@ func mountStatus(helper string) string {
 		ns := k8sNamespace()
 		state, msg := k8sMountStatus(ns, helper)
 		if state == "running" {
-			if r := helperRefusal(func(argv ...string) ([]byte, error) {
+			if r := helperRefusal(helperBinary, func(argv ...string) ([]byte, error) {
 				out, _, err := k8sExecOutput(ns, helper, "mount", argv...)
 				return out, err
 			}); r != "" {
@@ -349,7 +359,7 @@ func mountStatus(helper string) string {
 		}
 		state, msg := dockerMountStatus(helper)
 		if state == "running" {
-			if r := helperRefusal(func(argv ...string) ([]byte, error) { return dockerExec(helper, argv) }); r != "" {
+			if r := helperRefusal(agentBinary, func(argv ...string) ([]byte, error) { return dockerExec(helper, argv) }); r != "" {
 				return statusLine("refused", r)
 			}
 		}
@@ -359,9 +369,11 @@ func mountStatus(helper string) string {
 }
 
 // helperRefusal is what the helper says it refused (printRefusal), worded:
-// "" when it refused nothing or could not be asked.
-func helperRefusal(run execFunc) string {
-	out, err := run("/usr/local/bin/plug-agent", "mount-refused")
+// "" when it refused nothing or could not be asked. binary is where the agent
+// binary is in the helper: the agent's image on Docker, /.plug in a
+// Kubernetes clone.
+func helperRefusal(binary string, run execFunc) string {
+	out, err := run(binary, "mount-refused")
 	f := strings.Fields(string(out))
 	if err != nil || len(f) < 2 {
 		return "" // nothing refused, or no filter to refuse with
@@ -429,7 +441,8 @@ func k8sMountStatus(ns, helper string) (string, string) {
 				Reason  string `json:"reason"`
 				Message string `json:"message"`
 			} `json:"conditions"`
-			ContainerStatuses []struct {
+			InitContainerStatuses []k8sContainerState `json:"initContainerStatuses"`
+			ContainerStatuses     []struct {
 				State struct {
 					Waiting *struct {
 						Reason  string `json:"reason"`
@@ -449,6 +462,16 @@ func k8sMountStatus(ns, helper string) (string, string) {
 	for _, c := range pod.Status.Conditions {
 		if c.Type == "PodScheduled" && c.Status != "True" {
 			return "pending", strings.TrimSpace(c.Reason + " " + c.Message)
+		}
+	}
+	// The init container first: while it waits or after it failed, the
+	// server's container only says PodInitializing.
+	for _, c := range pod.Status.InitContainerStatuses {
+		if w := c.State.Waiting; w != nil {
+			return strings.ToLower(pod.Status.Phase), strings.TrimSpace("init container " + c.Name + ": " + w.Reason + " " + w.Message)
+		}
+		if t := c.State.Terminated; t != nil && t.ExitCode != 0 {
+			return strings.ToLower(pod.Status.Phase), strings.TrimSpace(fmt.Sprintf("init container %s: %s, exit code %d %s", c.Name, t.Reason, t.ExitCode, t.Message))
 		}
 	}
 	for _, c := range pod.Status.ContainerStatuses {
@@ -861,13 +884,13 @@ func dockerUnmountVolume(helper string) error {
 
 // ── Swarm ────────────────────────────────────────────────────────────────────
 
-// swarmWorkload is what the mount reads of a service: its declared mounts and
-// user, the node its task last ran on, and the containers of its running
-// tasks, where the workload's ids can be read.
+// swarmWorkload is what the mount reads of a service: its declared mounts,
+// user and image, the node its task last ran on, and the containers of its
+// running tasks, where the workload's ids can be read.
 type swarmWorkload struct {
-	mounts     []dockerMount
-	node, user string
-	containers []string
+	mounts            []dockerMount
+	node, user, image string
+	containers        []string
 }
 
 // swarmWorkloadMounts reads the service's declared mounts, and the node its
@@ -884,6 +907,7 @@ func swarmWorkloadMounts(name string, self selfInfo) (w swarmWorkload, found boo
 			TaskTemplate struct {
 				ContainerSpec struct {
 					User   string `json:"User"`
+					Image  string `json:"Image"`
 					Mounts []struct {
 						Type   string `json:"Type"`
 						Source string `json:"Source"`
@@ -897,6 +921,7 @@ func swarmWorkloadMounts(name string, self selfInfo) (w swarmWorkload, found boo
 		return w, false
 	}
 	w.user = svc.Spec.TaskTemplate.ContainerSpec.User
+	w.image = svc.Spec.TaskTemplate.ContainerSpec.Image
 	for _, m := range svc.Spec.TaskTemplate.ContainerSpec.Mounts {
 		dm := dockerMount{Type: m.Type, Source: m.Source, Destination: m.Target}
 		if m.Type == "volume" {
@@ -975,8 +1000,9 @@ func swarmMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 	}
 	// The workload's ids, read in a task of it: only one on a node this
 	// manager's socket reaches answers, and the declared user stands in for
-	// the others.
-	ids, read := workloadIDs(dockerProcStatus(w.containers...), declaredIDs(w.user))
+	// the others, the image's when the spec declares none (swarmDeclaredIDs).
+	status := dockerProcStatus(w.containers...)
+	ids, read := workloadIDs(status, swarmDeclaredIDs(w, status))
 	if u := ids.user(); u != "" {
 		container["User"] = u
 	}
@@ -1178,39 +1204,6 @@ func k8sWorkloadClaim(ns, name, volume string) (claim string, pod *k8sWorkloadPo
 	return "", nil, 0, why
 }
 
-// k8sHelperIDs is who the helper pod runs as: the ids of the process in the
-// workload's container that mounts the volume (pods/exec, as env-of), else
-// what the container's securityContext declares, then the pod's. On OpenShift
-// either is a uid of the namespace's range, the SCC having put it there, which
-// is why the helper may name it. fsGroup is the pod's, to be carried over: the
-// volume was set up for it.
-func k8sHelperIDs(ns string, p *k8sWorkloadPod, container int) (ids helperIDs, read bool, fsGroup *int64) {
-	var declared helperIDs
-	c := p.Spec.Containers[container]
-	for _, sc := range []*k8sSecurityContext{c.SecurityContext, p.Spec.SecurityContext} {
-		if sc == nil {
-			continue
-		}
-		if !declared.hasUID && sc.RunAsUser != nil {
-			declared.uid, declared.hasUID = int(*sc.RunAsUser), true
-		}
-		if !declared.hasGID && sc.RunAsGroup != nil {
-			declared.gid, declared.hasGID = int(*sc.RunAsGroup), true
-		}
-	}
-	if p.Spec.SecurityContext != nil {
-		fsGroup = p.Spec.SecurityContext.FSGroup
-	}
-	status := ""
-	if p.Status.Phase == "Running" {
-		if out, _, err := k8sExec(ns, p.Metadata.Name, c.Name, procStatusCmd...); err == nil {
-			status = string(out)
-		}
-	}
-	ids, read = workloadIDs(status, declared)
-	return ids, read, fsGroup
-}
-
 // k8sClaimModes reads a claim's access modes: ReadWriteOncePod is the one that
 // cannot be shared with the workload at all, and the one to say so about.
 func k8sClaimModes(ns, claim string) []string {
@@ -1232,66 +1225,61 @@ func k8sClaimModes(ns, claim string) []string {
 // addresses (mountAllow), what the Service in front of the pod hands the server as
 // source, kube-proxy preserving the pod's address on ClusterIP traffic.
 //
-// The pod is one every admission lets in, the `restricted` ones included
-// (OpenShift's SCC, Pod Security): it runs as ids, the workload's, non-root
-// said when that is so, with the workload's fsGroup, no escalation, every
-// capability dropped and the runtime's seccomp profile; the server listens
-// above 1024. The one exception is a pod that is or may be root: a workload
-// that runs as root, or one whose uid nobody could tell (no uid is named then,
-// and an SCC puts its own). It keeps SETUID and SETGID: a root mount-serve
-// becomes the volume's owner before it serves (mountserve.go), which takes
-// both. An admission that refuses those capabilities refuses that pod, and
-// mount-status says so.
-func k8sMountPod(ns, helper, name, volume, claim, node, image, owner, pass string, allow []string, ids helperIDs, read bool, fsGroup *int64) map[string]any {
+// The helper is the workload's CLONE (workloadSpec.applyTo): its image, run on
+// the agent binary an init container brings, its env and API-backed volumes,
+// so that it is also the plug pod a workload without `cat` is read through,
+// and its identity: the spec's runAsUser, runAsGroup, runAsNonRoot, fsGroup
+// and supplementalGroups, and where the spec names no user, the image's own
+// USER, exactly as for the workload. Nobody has to guess who the workload
+// runs as: what the developer writes is the workload's by construction.
+//
+// The pod is one every admission lets in that lets the workload in, the
+// `restricted` ones included (OpenShift's SCC, Pod Security): the workload's
+// user, no escalation, every capability dropped and the runtime's seccomp
+// profile; the server listens above 1024. The one exception is a clone that
+// may be root: a workload whose spec neither names a non-root uid nor
+// promises runAsNonRoot, so the image's user stands, and it may be root (an
+// image whose entrypoint script would drop to its user, which the clone does
+// not run). It keeps SETUID and SETGID: a root mount-serve becomes the
+// volume's owner before it serves (mountserve.go), which takes both. Such a
+// workload is not in a namespace that enforces `restricted` anyway.
+func k8sMountPod(ns, helper, name, volume, claim, agentImage, owner, pass string, allow []string, w workloadSpec) map[string]any {
+	return k8sHelperPod(ns, helper, name, volume, agentImage, owner, pass, allow, w, nil,
+		[]any{map[string]any{"name": "vol", "persistentVolumeClaim": map[string]any{"claimName": claim}}},
+		[]any{map[string]any{"name": "vol", "mountPath": mountVolumePath}})
+}
+
+// k8sHelperPod is the shape every Kubernetes mount helper has, whatever it
+// serves: the workload's clone running mount-serve, with the volumes and the
+// mounts the caller gives it besides the clone's own, and env added to the
+// server's. volume is what the helper is labelled as serving.
+func k8sHelperPod(ns, helper, name, volume, agentImage, owner, pass string, allow []string, w workloadSpec, extraEnv []string, volumes, mounts []any) map[string]any {
 	env := []map[string]string{}
-	for _, kv := range mountEnv(pass, "", allow, ids.note(read)) {
+	for _, kv := range append(mountEnv(pass, "", allow, ""), extraEnv...) {
 		k, v, _ := strings.Cut(kv, "=")
 		env = append(env, map[string]string{"name": k, "value": v})
 	}
+	// The workload's image may have no /tmp to note a refusal in.
+	env = append(env, map[string]string{"name": smbRefusedEnv, "value": plugBinDir + "/mount-refused"})
+	var add []string
+	if w.mayBeRoot() {
+		add = []string{"SETUID", "SETGID"}
+	}
 	container := map[string]any{
-		"name":         "mount",
-		"image":        image,
-		"command":      []string{"/usr/local/bin/plug-agent", "mount-serve"},
-		"env":          env,
-		"ports":        []map[string]any{{"containerPort": smbListenPort}},
-		"volumeMounts": []map[string]any{{"name": "vol", "mountPath": mountVolumePath}},
-	}
-	caps := map[string]any{"drop": []string{"ALL"}}
-	podSC := map[string]any{}
-	if ids.hasUID {
-		podSC["runAsUser"] = ids.uid
-	}
-	if ids.hasUID && ids.uid != 0 {
-		podSC["runAsNonRoot"] = true
-	} else {
-		caps["add"] = []string{"SETUID", "SETGID"}
-	}
-	if ids.hasGID {
-		podSC["runAsGroup"] = ids.gid
-	}
-	if fsGroup != nil {
-		podSC["fsGroup"] = *fsGroup
-	}
-	container["securityContext"] = map[string]any{
-		"allowPrivilegeEscalation": false,
-		"capabilities":             caps,
-		"seccompProfile":           map[string]any{"type": "RuntimeDefault"},
+		"name":            "mount",
+		"command":         []string{helperBinary, "mount-serve"},
+		"env":             env,
+		"ports":           []map[string]any{{"containerPort": smbListenPort}},
+		"volumeMounts":    mounts,
+		"securityContext": hardened(add...),
 	}
 	spec := map[string]any{
-		"restartPolicy": "Always",
-		"volumes": []map[string]any{{
-			"name":                  "vol",
-			"persistentVolumeClaim": map[string]any{"claimName": claim},
-		}},
-		"containers": []map[string]any{container},
+		"restartPolicy":      "Always",
+		"enableServiceLinks": false,
+		"volumes":            volumes,
+		"containers":         []map[string]any{container},
 	}
-	if len(podSC) > 0 {
-		spec["securityContext"] = podSC
-	}
-	if node != "" {
-		spec["nodeName"] = node
-	}
-	return map[string]any{
+	pod := map[string]any{
 		"apiVersion": "v1",
 		"kind":       "Pod",
 		"metadata": map[string]any{
@@ -1311,6 +1299,10 @@ func k8sMountPod(ns, helper, name, volume, claim, node, image, owner, pass strin
 		},
 		"spec": spec,
 	}
+	// On the workload's node (w.node): a ReadWriteOnce claim is shared there,
+	// and nowhere else.
+	w.applyTo(pod, agentImage)
+	return pod
 }
 
 // mountHelperLabel is the pod label the helper's Service selects on: the
@@ -1338,8 +1330,12 @@ func k8sMountService(ns, helper, owner string) map[string]any {
 	}
 }
 
-// labelSafe folds a value into what a label value accepts: a path is not one.
+// labelSafe folds a value into what a label value accepts: a path is not one,
+// and the share's token (mountWorkloadVolume) starts with what a label may not.
 func labelSafe(v string) string {
+	if v == mountWorkloadVolume {
+		return "workload"
+	}
 	if strings.HasPrefix(v, "/") {
 		sum := sha256.Sum256([]byte(v))
 		return "path-" + hex.EncodeToString(sum[:])[:12]
@@ -1360,58 +1356,86 @@ func k8sMountVolume(ns, name, volume, agentPort, pass string) {
 	}
 	_, _, image, _, err := k8sAgentDeployment()
 	if err != nil || image == "" {
-		answer("error: cannot tell this agent's image, which the mount helper runs: %v", err)
+		answer("error: cannot tell this agent's image, which brings the mount helper its binary: %v", err)
+	}
+	raw, err := k8sRawPod(ns, wpod.Metadata.Name)
+	if err != nil {
+		answer("error: reading pod %s: %v", wpod.Metadata.Name, err)
+	}
+	w := workloadSpecOf(raw, wpod.Spec.Containers[wc].Name)
+	if w.image == "" {
+		answer("error: pod %s names no image for its container %s", wpod.Metadata.Name, wpod.Spec.Containers[wc].Name)
 	}
 	helper := mountHelperName(name, volume, agentPort)
 	owner := sessionOwner(k8sSelfIP(), []portPair{{agent: agentPort}})
+	body := k8sMountPod(ns, helper, name, volume, claim, mountImage(image), owner, pass, mountAllow(k8sSelfIP()), w)
+	if why := k8sStartHelper(ns, helper, owner, body); why != "" {
+		answer("error: %s", why)
+	}
+	if !k8sAwaitHelper(ns, helper) {
+		answer("error: the mount helper pod got no address in 30s: is the claim %q bindable on node %q?", claim, node)
+	}
+	answer("%s", mountReply(helper))
+}
+
+// k8sStartHelper creates the helper pod and the Service in front of it, and
+// says why it could not, "" once both are there. A leftover pod or Service of
+// this name is this session's earlier try (the name carries the port), and
+// is replaced.
+func k8sStartHelper(ns, helper, owner string, body map[string]any) string {
 	if code, _ := k8sAPI("GET", "/api/v1/namespaces/"+ns+"/pods/"+helper, nil, nil); code == 200 {
-		// This session's earlier try (the name carries the port): replace it.
 		if err := k8sDeletePodAndWait(ns, helper, 30*time.Second); err != nil {
-			answer("error: replacing the previous mount helper: %v", err)
+			return fmt.Sprintf("replacing the previous mount helper: %v", err)
 		}
 	}
-	ids, read, fsGroup := k8sHelperIDs(ns, wpod, wc)
-	body := k8sMountPod(ns, helper, name, volume, claim, node, mountImage(image), owner, pass, mountAllow(k8sSelfIP()), ids, read, fsGroup)
 	code, err := k8sAPI("POST", "/api/v1/namespaces/"+ns+"/pods", body, nil)
 	if code == 403 {
-		answer("error: this agent's RBAC cannot create pods, which a mount helper is — re-apply deploy/plug-k8s.yaml (pods: create, delete)")
+		return "this agent's RBAC cannot create pods, which a mount helper is: re-apply deploy/plug-k8s.yaml (pods: create, delete)"
 	}
 	if err != nil {
-		answer("error: creating the mount helper pod: %v", err)
+		return fmt.Sprintf("creating the mount helper pod: %v", err)
 	}
-	// The name in front of it. A leftover Service of this name is this
-	// session's earlier try: replaced.
 	_, _ = k8sAPI("DELETE", "/api/v1/namespaces/"+ns+"/services/"+helper, nil, nil)
 	if _, err := k8sAPI("POST", "/api/v1/namespaces/"+ns+"/services", k8sMountService(ns, helper, owner), nil); err != nil {
 		_, _ = k8sAPI("DELETE", "/api/v1/namespaces/"+ns+"/pods/"+helper, nil, nil)
-		answer("error: creating the mount helper's Service: %v", err)
+		return fmt.Sprintf("creating the mount helper's Service: %v", err)
 	}
-	// Its address, once it has one. Scheduling is seconds; the client keeps
-	// probing the port after this, so only the address is waited for here.
+	return ""
+}
+
+// k8sAwaitHelper waits for the helper's address, and the server started, for
+// as long as the address took before: on the workload's node, its image is
+// pulled, and the start is seconds. A pod the kubelet will never start (an
+// image it cannot pull, an init container that could not bring the binary, a
+// Secret the spec names that is not there) is said at once, in its own words,
+// and removed. One that is only slow is answered with its address, and the
+// client keeps probing the port. false when no address came; the pod and its
+// Service are removed then too.
+func k8sAwaitHelper(ns, helper string) bool {
+	drop := func() {
+		_, _ = k8sAPI("DELETE", "/api/v1/namespaces/"+ns+"/pods/"+helper, nil, nil)
+		_, _ = k8sAPI("DELETE", "/api/v1/namespaces/"+ns+"/services/"+helper, nil, nil)
+	}
 	ip := ""
-	for i := 0; i < 60 && ip == ""; i++ {
-		var pod struct {
-			Status struct {
-				PodIP string `json:"podIP"`
-				Phase string `json:"phase"`
-			} `json:"status"`
-		}
+	for i := 0; i < 60; i++ {
+		var pod k8sPodState
 		if c, err := k8sAPI("GET", "/api/v1/namespaces/"+ns+"/pods/"+helper, nil, &pod); err == nil && c == 200 {
 			ip = pod.Status.PodIP
-			if pod.Status.Phase == "Failed" {
+			if why := pod.startFailure(); why != "" {
+				drop()
+				answer("error: the mount helper %s cannot start: %s", helper, why)
+			}
+			if ip != "" && (pod.Status.Phase == "Running" || pod.Status.Phase == "Failed") {
 				break
 			}
 		}
-		if ip == "" {
-			time.Sleep(500 * time.Millisecond)
-		}
+		time.Sleep(500 * time.Millisecond)
 	}
 	if ip == "" {
-		_, _ = k8sAPI("DELETE", "/api/v1/namespaces/"+ns+"/pods/"+helper, nil, nil)
-		_, _ = k8sAPI("DELETE", "/api/v1/namespaces/"+ns+"/services/"+helper, nil, nil)
-		answer("error: the mount helper pod got no address in 30s — is the claim %q bindable on node %q?", claim, node)
+		drop()
+		return false
 	}
-	answer("%s", mountReply(helper))
+	return true
 }
 
 func k8sUnmountVolume(ns, helper string) error {
@@ -1504,6 +1528,9 @@ func dockerSweepMountHelpers() {
 	for _, kind := range []string{"services", "secrets"} {
 		sweep(swarmMountObjects(kind, mine))
 	}
+	// The reader services too (swarmreader.go): one a dead verb left holds a
+	// copy of a workload's secrets, and goes once it has expired.
+	sweep(swarmReaderServices(time.Now()))
 }
 
 // swarmMountObjects is the mount helpers' services, or their secrets, as the
@@ -1534,6 +1561,9 @@ func swarmMountObjects(kind, mine string) sweepTarget {
 }
 
 func k8sSweepMountHelpers(ns string) {
+	// The reader pods too: a plug pod started to read a distroless workload
+	// holds a copy of its Secrets, and goes once it has expired.
+	k8sSweepReaderPods(ns, time.Now())
 	sweep(func() []sweepItem {
 		var list struct {
 			Items []struct {

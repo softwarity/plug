@@ -175,7 +175,7 @@ func readWorkloadEnv(tr envExecer, name string) (workloadEnvReply, error) {
 
 // localizeFileEnv repoints the variables whose value names a projected mount
 // path (a CA at /certificates/ca.crt, a keystore) at the local copy fetched
-// under dir - this is option B: the files land in a session temp rather than at
+// under dir, or at the workload's share mounted at dir (the same layout) - this is option B: the files land in a session temp rather than at
 // their absolute cluster path, so NODE_EXTRA_CA_CERTS, sslrootcert, SSL_CERT_FILE
 // and their kind resolve without writing to the host's real /certificates. A
 // value the app reads by a hard-coded path rather than through a variable is not

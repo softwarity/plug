@@ -62,6 +62,39 @@ func k8sDo(method, path string) (int, []byte, error) {
 	return resp.StatusCode, b, nil
 }
 
+// k8sPatch sends one merge patch with the pod's service-account token.
+func k8sPatch(path string, patch any) (int, []byte, error) {
+	token, err := os.ReadFile(k8sSA + "/token")
+	if err != nil {
+		return 0, nil, err
+	}
+	pool := x509.NewCertPool()
+	if ca, cerr := os.ReadFile(k8sSA + "/ca.crt"); cerr == nil {
+		pool.AppendCertsFromPEM(ca)
+	}
+	c := &http.Client{
+		Timeout:   20 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}},
+	}
+	b, err := json.Marshal(patch)
+	if err != nil {
+		return 0, nil, err
+	}
+	req, err := http.NewRequest("PATCH", "https://kubernetes.default.svc"+path, bytes.NewReader(b))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+string(token))
+	req.Header.Set("Content-Type", "application/merge-patch+json")
+	resp, err := c.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode, out, nil
+}
+
 // k8sNamespace is the namespace this pod runs in.
 func k8sNamespace() string {
 	ns, err := os.ReadFile(k8sSA + "/namespace")
@@ -310,6 +343,30 @@ func main() {
 			return
 		}
 		fmt.Fprintln(w, strings.Join(addrs, ","))
+	})
+	// /rotate-secret?name=<secret>&key=<key>&value=<value>, Kubernetes only:
+	// changes one key of a Secret in this namespace, as an operator rotating a
+	// certificate would, while a session runs. The workload env cell then
+	// reads the new value through the workload's share, which serves what the
+	// kubelet keeps current. The Role grants patch on the cell's one Secret.
+	mux.HandleFunc("/rotate-secret", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		name, key, value := q.Get("name"), q.Get("key"), q.Get("value")
+		if !onK8s() {
+			http.Error(w, "rotate-secret is for Kubernetes", http.StatusNotImplemented)
+			return
+		}
+		if name == "" || key == "" || value == "" {
+			http.Error(w, "name=, key= and value= required", http.StatusBadRequest)
+			return
+		}
+		code, body, err := k8sPatch("/api/v1/namespaces/"+k8sNamespace()+"/secrets/"+url.PathEscape(name),
+			map[string]any{"stringData": map[string]string{key: value}})
+		if err != nil || code >= 300 {
+			http.Error(w, fmt.Sprintf("patching secret %s: HTTP %d %v %s", name, code, err, bytes.TrimSpace(body)), 500)
+			return
+		}
+		fmt.Fprintf(w, "rotated %s/%s\n", name, key)
 	})
 	mux.HandleFunc("/restart-agent", func(w http.ResponseWriter, r *http.Request) {
 		svc := r.URL.Query().Get("svc")

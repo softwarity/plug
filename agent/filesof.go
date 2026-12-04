@@ -7,22 +7,27 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 )
 
 // files-of hands a plugged process the SECRET and CONFIGMAP files a workload
 // has MOUNTED, the companion of env-of for what does not live in a variable: a
 // CA bundle, a keystore, a config file. The agent reads them where they are,
-// with the same exec it uses for the environment (no `get secrets`), and streams
-// them as a tar it builds itself. The client materialises them locally and
-// points the process at them. One-shot at session start, because a mounted
-// secret does not change under a running pod; a LIVE mount (a PVC's data) is a
-// separate, opt-in idea.
+// with the same exec it uses for the environment (no `get secrets`), through
+// the archive API on Docker, and on Swarm in a reader service that declares the
+// same secrets (swarmreader.go), and streams them as a tar it builds itself.
+// The client materialises them locally and points the process at them.
+//
+// A COPY, once at session start: what the kubelet changes afterwards (a
+// Secret or ConfigMap updated, a projected token renewed) is not seen, and the
+// copy sits in clear in a temp directory for the session. On Kubernetes the
+// files are served LIVE instead, by the workload's share (mountworkload.go),
+// and this verb is the fallback where the share cannot be had (an agent or a
+// client before it, a clone that cannot start, a share the developer's OS
+// cannot mount); on Docker and Swarm it is the way: a Swarm secret is
+// immutable, and a Compose secret is a file of the host.
 //
 // The reply is JSON: the absolute mount paths that were read (so the client can
 // repoint the variables that name them), the tar, base64'd so it rides the same
@@ -49,11 +54,12 @@ func filesReplyJSON(paths []string, tar []byte, notes []string) string {
 // (projectableMounts), which carry a claim (pickClaim), and where each is
 // mounted.
 type k8sVolume struct {
-	Name      string          `json:"name"`
-	Secret    json.RawMessage `json:"secret"`
-	ConfigMap json.RawMessage `json:"configMap"`
-	Projected json.RawMessage `json:"projected"`
-	PVC       *struct {
+	Name        string          `json:"name"`
+	Secret      json.RawMessage `json:"secret"`
+	ConfigMap   json.RawMessage `json:"configMap"`
+	Projected   json.RawMessage `json:"projected"`
+	DownwardAPI json.RawMessage `json:"downwardAPI"`
+	PVC         *struct {
 		ClaimName string `json:"claimName"`
 	} `json:"persistentVolumeClaim"`
 }
@@ -64,7 +70,7 @@ type k8sMount struct {
 }
 
 // projectableMounts returns the mount paths worth handing over: those backed by
-// a secret, configMap or projected volume. It DROPS the ServiceAccount token
+// a secret, configMap, projected or downwardAPI volume. It DROPS the ServiceAccount token
 // mount (/var/run/secrets/kubernetes.io/...) the kubelet injects into every pod
 // - the token and the API CA are the cluster's own credentials, of no use to a
 // process outside it and a needless thing to copy onto a laptop - exactly as
@@ -72,7 +78,7 @@ type k8sMount struct {
 func projectableMounts(vols []k8sVolume, mounts []k8sMount) []string {
 	backed := map[string]bool{}
 	for _, v := range vols {
-		if len(v.Secret) > 0 || len(v.ConfigMap) > 0 || len(v.Projected) > 0 {
+		if len(v.Secret) > 0 || len(v.ConfigMap) > 0 || len(v.Projected) > 0 || len(v.DownwardAPI) > 0 {
 			backed[v.Name] = true
 		}
 	}
@@ -105,7 +111,7 @@ func doFilesOf(cmd []string) {
 	case k8sAvailable():
 		paths, tarball, notes = k8sFilesOf(k8sNamespace(), name)
 	case dockerAvailable():
-		paths, tarball = dockerFilesOf(name)
+		paths, tarball, notes = dockerFilesOf(name)
 	}
 	answer("%s", filesReplyJSON(paths, tarball, notes))
 }
@@ -201,11 +207,14 @@ const secretsMount = "/run/secrets"
 // dockerFilesOf reads the parked container's mounted secret files. The parked
 // container is stopped, but /containers/{id}/archive reads a stopped
 // filesystem, so its /run/secrets tars out all the same. The container is found
-// by the parking receipt the signpost carries, as dockerEnvOf finds it.
-func dockerFilesOf(name string) ([]string, []byte) {
+// by the parking receipt the signpost carries, as dockerEnvOf finds it. No
+// exec anywhere, so an image without a shell (distroless) gives its files the
+// same. Only Swarm says why a file was not read: there the secrets go through
+// a reader service, which can fail on its own.
+func dockerFilesOf(name string) ([]string, []byte, []string) {
 	self, err := dockerSelf()
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if self.service != "" && swarmManager() {
 		return swarmFilesOf(name, self)
@@ -215,23 +224,24 @@ func dockerFilesOf(name string) ([]string, []byte) {
 	// file is found whether the workload was taken over or only borrowed.
 	for _, id := range dockerNameCandidates(name, self) {
 		if raw, code, err := dockerArchive(id, secretsMount); err == nil && code == 200 {
-			return []string{secretsMount}, rerootTar(raw, secretsMount)
+			return []string{secretsMount}, rerootTar(raw, secretsMount), nil
 		}
 	}
-	return nil, nil
+	return nil, nil, nil
 }
 
 // swarmFilesOf hands over both a Swarm service's CONFIGS and its SECRETS. A
 // config is readable through the API (docker config inspect returns the data),
-// so it is read here and now. A SECRET is only a file inside a RUNNING task, and
-// the takeover scaled the service to zero, so it cannot be read here - it was
-// read at PARK time (swarmStashSecrets, while a task still ran) and kept in a
-// stash on disk, which this merges in. Between them a Swarm service's mounted
+// so it is read here and now. A SECRET is not: it is a file only inside a task
+// that declares it, and it is read in a reader service of the agent's own that
+// declares the same secrets (swarmReadSecrets, swarmreader.go). That works
+// whether the workload runs (--env-of), runs on another node, has no shell, or
+// was scaled to zero by a takeover. Between them a Swarm service's mounted
 // files come through whichever way they were mounted.
-func swarmFilesOf(name string, self selfInfo) ([]string, []byte) {
+func swarmFilesOf(name string, self selfInfo) ([]string, []byte, []string) {
 	own := swarmWorkloadOwner(name, self)
 	if own == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var s struct {
 		Spec struct {
@@ -243,12 +253,15 @@ func swarmFilesOf(name string, self selfInfo) ([]string, []byte) {
 							Name string `json:"Name"`
 						} `json:"File"`
 					} `json:"Configs"`
+					// The secrets as declared, kept whole: the reader carries
+					// them exactly so.
+					Secrets []json.RawMessage `json:"Secrets"`
 				} `json:"ContainerSpec"`
 			} `json:"TaskTemplate"`
 		} `json:"Spec"`
 	}
 	if code, err := dockerAPI("GET", "/services/"+own.id, nil, &s); err != nil || code != 200 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	files := map[string][]byte{}
 	var paths []string
@@ -278,159 +291,22 @@ func swarmFilesOf(name string, self selfInfo) ([]string, []byte) {
 		files[target] = data
 		paths = append(paths, target)
 	}
-	tarball := tarFromFiles(files)
-	// The secrets. --env-of parks nothing, so the service is still running and
-	// they are read LIVE from a task, which is always the current truth. A
-	// takeover parked (scaled to 0) the service, so there is no task to ask and
-	// they were read at park time and stashed: the stash is for that case only,
-	// never read ahead of a task that runs (a stash left by an earlier session
-	// would otherwise be served stale, over the real files). The replica count
-	// is what tells the two apart without the wait swarmReadSecrets spends on
-	// a service that has no task because it is parked. Either way, merge them
-	// in and add their mount root to the paths so the client repoints the
-	// variables that name it.
-	var secrets []byte
-	if own.replicas > 0 || own.global {
-		secrets = swarmReadSecrets(own.name)
-	}
-	if len(secrets) == 0 {
-		secrets, _ = os.ReadFile(swarmSecretStash(name))
-	}
-	if len(secrets) > 0 {
-		tarball = mergeTars(tarball, secrets)
-		paths = append(paths, secretsMount)
+	// The secrets, and the mounts they gave (/run/secrets, an absolute
+	// target) added to the paths so the client repoints the variables that
+	// name them.
+	var notes []string
+	if secrets := s.Spec.TaskTemplate.ContainerSpec.Secrets; len(secrets) > 0 {
+		got, read, rnotes := swarmReadSecrets(name, secrets, self)
+		for p, data := range got {
+			files[p] = data
+		}
+		paths = append(paths, read...)
+		notes = rnotes
 	}
 	if len(paths) == 0 {
-		return nil, nil
+		return nil, nil, notes
 	}
-	return paths, tarball
-}
-
-// swarmSecretStash is where a parked Swarm service's /run/secrets is kept. A
-// Swarm secret is a file only inside a RUNNING task, and the takeover scales the
-// service to zero, so it is read at park time and stashed here for files-of. Per
-// name, on the agent's own filesystem, removed when the service is restored
-// (restoreServiceParked, the sweep), when the park fails, and at boot
-// (clearSwarmSecretStashes). Under the agent's state directory, 0700, rather
-// than /tmp: these are a workload's secrets in clear, and /tmp is the one
-// directory every process on the box, and a gateway embedding the agent, can
-// read. name is a validated DNS label (nameRe), so it cannot leave the
-// directory. A var only so tests can point it at a scratch directory.
-var swarmSecretStashDir = filepath.Join(stateDir, "swarm-secrets")
-
-func swarmSecretStash(name string) string {
-	return filepath.Join(swarmSecretStashDir, "plug-secrets-"+name+".tar")
-}
-
-// clearSwarmSecretStashes wipes every stash at agent boot: each was written by
-// a session of THIS container, and a restart took every session down. What
-// the sessions parked is the boot sweep's to restore, and a restored service
-// reads its secrets live again.
-func clearSwarmSecretStashes() { _ = os.RemoveAll(swarmSecretStashDir) }
-
-// swarmReadSecrets reads /run/secrets from a RUNNING task of the service and
-// returns it as a tar. A Swarm secret is a tmpfs mount, invisible to the
-// archive API (which reads the layer), so it is read from INSIDE the task, with
-// `ls` and `cat` (readMountedFiles). Best-effort: no running task reachable
-// from this node (a multi-node swarm may schedule it elsewhere), no
-// /run/secrets (a service with none, the common case), or no `ls`/`cat` in the
-// image (distroless) yields nothing, and files-of falls back to the configs -
-// the same limit as env's `cat` on a distroless image.
-func swarmReadSecrets(service string) []byte {
-	// Patience, because of WHEN this runs: at park, and a park often follows
-	// a restore by seconds (the e2e's back-to-back takeovers; a developer's
-	// re-run). The service was just scaled back up, its tasks are "running"
-	// by desire and still starting in fact, and an exec into a container that
-	// has not started fails - so the read found nothing and the secret was
-	// silently not projected, on one session in four, on two legs at once.
-	// Only a task whose container actually runs is asked, and the moment none
-	// does yet is waited out rather than taken as the answer.
-	// Only that moment: a task that runs and has nothing to give (a service
-	// with no secret, the common case) is the answer at once, not 15 seconds
-	// of a takeover spent asking again.
-	deadline := time.Now().Add(swarmSecretsPatience)
-	for {
-		tb, sawRunning := swarmReadSecretsOnce(service)
-		if len(tb) > 0 || sawRunning || time.Now().After(deadline) {
-			return tb
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-}
-
-// swarmSecretsPatience bounds the wait above. A var so a test can zero it.
-var swarmSecretsPatience = 15 * time.Second
-
-// swarmReadSecretsOnce is one attempt: the tarball, and whether any task of
-// the service was actually running (then a nil tarball means "nothing to
-// read", not "not yet").
-func swarmReadSecretsOnce(service string) (tarball []byte, sawRunning bool) {
-	filter := dockerFilters(map[string][]string{"service": {service}, "desired-state": {"running"}})
-	var tasks []struct {
-		Status struct {
-			State           string `json:"State"`
-			ContainerStatus struct {
-				ContainerID string `json:"ContainerID"`
-			} `json:"ContainerStatus"`
-		} `json:"Status"`
-	}
-	if code, err := dockerAPI("GET", "/tasks?filters="+filter, nil, &tasks); err != nil || code != 200 {
-		return nil, true // an API that cannot answer is not a task that is starting
-	}
-	for _, t := range tasks {
-		id := t.Status.ContainerStatus.ContainerID
-		if id == "" || t.Status.State != "running" {
-			continue
-		}
-		sawRunning = true
-		run := func(argv ...string) ([]byte, error) { return dockerExec(id, argv) }
-		if files, _, _ := readMountedFiles(run, []string{secretsMount}); len(files) > 0 {
-			return tarFromFiles(files), true
-		}
-	}
-	return nil, sawRunning
-}
-
-// swarmStashSecrets reads the secrets while a task still runs and keeps them for
-// files-of - called at PARK, before the scale-down, because a takeover leaves no
-// running task to read from afterwards. (--env-of parks nothing, so files-of
-// reads them live instead.)
-func swarmStashSecrets(name, service string) {
-	if tb := swarmReadSecrets(service); len(tb) > 0 {
-		if err := os.MkdirAll(swarmSecretStashDir, 0o700); err != nil {
-			return
-		}
-		_ = os.WriteFile(swarmSecretStash(name), tb, 0o600)
-	}
-}
-
-// mergeTars concatenates the entries of two tars into one. Either may be empty;
-// the result carries every regular file and directory of both, which is how a
-// Swarm reply combines its configs (built here) with its secrets (stashed at
-// park) into the single tar files-of returns.
-func mergeTars(a, b []byte) []byte {
-	var out bytes.Buffer
-	tw := tar.NewWriter(&out)
-	for _, in := range [][]byte{a, b} {
-		if len(in) == 0 {
-			continue
-		}
-		tr := tar.NewReader(bytes.NewReader(in))
-		for {
-			h, err := tr.Next()
-			if err != nil {
-				break
-			}
-			if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir {
-				continue
-			}
-			if tw.WriteHeader(h) == nil {
-				io.Copy(tw, tr)
-			}
-		}
-	}
-	tw.Close()
-	return out.Bytes()
+	return paths, tarFromFiles(files), notes
 }
 
 // rerootTar rewrites a tar produced for a single path (its members rooted at the
@@ -504,10 +380,38 @@ func k8sFilesOf(ns, name string) ([]string, []byte, []string) {
 			return out, err
 		}
 		files, read, notes := readMountedFiles(run, mounts)
+		if len(files) == 0 && notesSayNotFound(notes) {
+			// A distroless image: read the same mounts in the plug pod the
+			// kubelet filled from the same spec (workloadreader.go).
+			files, read, notes = k8sFilesThrough(ns, name, &p, mounts, notes)
+		}
 		if len(files) == 0 {
 			return nil, nil, notes
 		}
 		return read, tarFromFiles(files), notes
 	}
 	return nil, nil, nil
+}
+
+// notesSayNotFound tells a read that failed because the image has no `ls`.
+func notesSayNotFound(notes []string) bool {
+	for _, n := range notes {
+		if strings.Contains(n, "executable file not found") {
+			return true
+		}
+	}
+	return false
+}
+
+// k8sFilesThrough reads the workload's mounts in its plug pod. Its downwardAPI
+// files already hold the workload's values, not the plug pod's own: the plug
+// pod's items point at annotations that carry them (downwardItems). On
+// failure the workload's own notes stand, with the reason the plug pod gave
+// added.
+func k8sFilesThrough(ns, name string, wpod *k8sWorkloadPod, mounts, notes []string) (map[string][]byte, []string, []string) {
+	r, err := k8sWorkloadReader(ns, name, wpod, 0)
+	if err != nil {
+		return nil, nil, append(notes, fmt.Sprintf("read through a plug pod: %v", err))
+	}
+	return readMountedFiles(r.exec(ns), mounts)
 }

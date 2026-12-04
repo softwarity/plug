@@ -351,6 +351,12 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
+  # /rotate-secret, for the live files of the workload env cell: that one
+  # Secret, nothing else.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["live-files"]
+    verbs: ["patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

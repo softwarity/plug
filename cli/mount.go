@@ -40,14 +40,16 @@ import (
 // sweep reaps the helper whose session no longer answers.
 
 // By DEFAULT every data volume of the workload is mounted, without being
-// named: a takeover (-s) and --env-of ask the agent what the workload mounts
+// named (on Kubernetes with its Secret and ConfigMap files, as ONE share:
+// mountshare.go): a takeover (-s) and --env-of ask the agent what the workload mounts
 // (volumes-of) and put each volume under the session's temp directory, at its
 // cluster path, then repoint the variables that name that path - the same
 // "option B" the mounted secret files take, and for the same reason: the
 // exact path is not always creatable here (macOS seals its root, Linux plug
 // is not root). The process finds its data where its environment names it,
-// and knows nothing. --no-mount turns that off, --no-mount=/a,/b leaves those
-// out; --mount is the explicit form, at the exact path, for the process that
+// and knows nothing. --no-mount brings nothing the workload mounts (no
+// volume, and no file either, served or copied), --no-mount=/a,/b leaves
+// those paths out; --mount is the explicit form, at the exact path, for the process that
 // hard-codes one.
 //
 // mountSpec is one --mount: the workload, what to mount of it, and where.
@@ -67,11 +69,41 @@ type mountSpec struct {
 
 func (m mountSpec) String() string { return m.name + ":" + m.volume + ":" + m.path }
 
-// mountPolicy is what --no-mount said: off entirely, or these cluster paths
-// left out of the automatic mounts. The zero value mounts everything.
+// mountPolicy is what --no-mount said: "bring nothing of what the workload
+// mounts" (off), or nothing at or under these cluster paths (drop), files and
+// volumes alike. What is left out is neither served, nor mounted, nor copied:
+// the variables and arguments naming it keep the pod's paths, for the
+// developer to provide. The zero value brings everything.
 type mountPolicy struct {
 	off  bool
 	drop map[string]bool
+}
+
+// leaves says whether the cluster path p is left out: everything is, under a
+// bare --no-mount; otherwise p is one of the listed paths or under one.
+func (m mountPolicy) leaves(p string) bool {
+	if m.off {
+		return true
+	}
+	for d := range m.drop {
+		d = strings.TrimRight(d, "/")
+		if p == d || strings.HasPrefix(p, d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// said is the one line a session prints for name when --no-mount left
+// something out, "" when it did not.
+func (m mountPolicy) said(name string) string {
+	switch {
+	case m.off:
+		return name + ": --no-mount: nothing it mounts is brought over; variables and arguments naming its files and volumes keep the pod's paths"
+	case len(m.drop) > 0:
+		return name + ": --no-mount: " + leaveOutArg(m) + " not brought over; variables and arguments naming them keep the pod's paths"
+	}
+	return ""
 }
 
 func parseNoMount(list string) mountPolicy {
@@ -269,8 +301,11 @@ func mintMountPass() string {
 }
 
 // mountReply is what mount-volume answers: where the helper is, by NAME.
+// mount-workload adds what its share serves: the cluster paths of the
+// workload's file mounts and of its data volumes.
 type mountReply struct {
 	host, port, share, user string
+	files, volumes          []string
 }
 
 // mountTarget is everything the OS needs to mount one share: the helper by
@@ -303,6 +338,10 @@ func parseMountReply(line string) (mountReply, error) {
 			r.share = v
 		case "user":
 			r.user = v
+		case "file":
+			r.files = append(r.files, v)
+		case "volume":
+			r.volumes = append(r.volumes, v)
 		}
 	}
 	if r.host == "" || r.port == "" || r.share == "" || r.user == "" {
@@ -471,7 +510,13 @@ type liveMount struct {
 	// agentPort is the liveness port the helper was provisioned under: the
 	// sweep keeps the helper while THAT port answers.
 	agentPort string
+	// leaveOut is, for a workload's share, the paths --no-mount=/a,/b left
+	// out, files and volumes alike, as the verb takes them ("" for none).
+	leaveOut string
 }
+
+// share: this mount is a workload's share (mount-workload), not one volume.
+func (m *liveMount) share() bool { return m.spec.volume == workloadShareVolume }
 
 // startMounts provisions every --mount before the command runs and returns
 // the teardown that unmounts them all after it. Its own transport, like the
@@ -502,25 +547,41 @@ func startMounts(cfg config) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	// What the workloads mount, from the agent, each under the session dir at
-	// its own cluster path. A workload with no volume mounts nothing and
-	// costs one line; an agent too old for the verb, likewise.
+	live, err := tr.Expose(tunnel.ExposeSpec{Name: "plug-mount", ClusterPort: "0", LocalPort: "1"})
+	if err != nil {
+		tr.Close()
+		return nil, fmt.Errorf("opening the mount session's liveness forward: %w", err)
+	}
+	s := &mountSession{cfg: cfg, tr: tr, live: live}
+	// What the workloads mount, from the agent. On Kubernetes, ONE share per
+	// workload, its files and its volumes (mountshare.go); otherwise, or when
+	// the share cannot be had, each volume under the session dir at its own
+	// cluster path. A workload with no volume mounts nothing and costs one
+	// line; an agent too old for the verb, likewise.
 	var specs []mountSpec
+	dir := ""
 	if len(autoNames) > 0 {
-		dir, derr := os.MkdirTemp("", "plug-vol-")
+		var derr error
+		dir, derr = os.MkdirTemp("", "plug-vol-")
 		if derr != nil {
 			tr.Close()
 			return nil, derr
 		}
 		chownToUser(dir)
 		for _, name := range autoNames {
+			// Not for a --dockerrun (its container is given the copy and a
+			// cifs volume per volume), nor in its sidecar, which holds the
+			// datapath and runs nothing that would read them.
+			if !cfg.dockerRun && !cfg.sidecar && s.shareWorkload(name, dir) {
+				continue
+			}
 			paths, aerr := workloadVolumes(tr, name)
 			if aerr != nil {
 				info("%s: could not list the workload's volumes (%v); none mounted", name, aerr)
 				continue
 			}
 			for _, p := range paths {
-				if cfg.mountPolicy.drop[p] {
+				if cfg.mountPolicy.leaves(p) {
 					continue
 				}
 				if cfg.dockerRun && mountedByUser(p, cfg.dockerTargets) {
@@ -541,18 +602,15 @@ func startMounts(cfg config) (func(), error) {
 		}
 	}
 	specs = append(specs, explicit...)
-	live, err := tr.Expose(tunnel.ExposeSpec{Name: "plug-mount", ClusterPort: "0", LocalPort: "1"})
-	if err != nil {
-		tr.Close()
-		return nil, fmt.Errorf("opening the mount session's liveness forward: %w", err)
-	}
-	s := &mountSession{cfg: cfg, tr: tr, live: live}
 	for _, spec := range specs {
 		if err := s.mountOne(spec); err != nil {
 			return s.fail(err)
 		}
 	}
 	if len(s.mounts) == 0 {
+		if dir != "" {
+			_ = os.Remove(dir) // empty: nothing was mounted under it
+		}
 		tr.Close()
 		return func() {}, nil
 	}
@@ -597,10 +655,22 @@ func (s *mountSession) stop() {
 	}
 	// The session directory the automatic mounts sat under: removed only
 	// once nothing is mounted there any more - a RemoveAll through a live
-	// mount would be the volume's files, not the directory.
+	// mount would be the volume's files, not the directory. A workload's
+	// share is mounted ABOVE its volumes (they are directories in it), so
+	// what is checked is every mount point this session made, not only the
+	// volumes' paths.
+	stillMounted := false
+	for _, m := range s.mounts {
+		if m.mounted && mountedAt(m.spec.path) {
+			stillMounted = true
+		}
+		if m.share() {
+			setWorkloadShare(m.spec.name, nil)
+		}
+	}
 	for name, a := range autoMounts {
 		delete(autoMounts, name)
-		busy := false
+		busy := stillMounted
 		for _, m := range a.mounts {
 			if mountedAt(m.local) {
 				busy = true
@@ -794,6 +864,10 @@ func parseVolumesReply(out string) ([]string, error) {
 // provisionMount asks the agent for the helper, under this session's current
 // liveness port and the session's credential.
 func provisionMount(tr sessionTransport, m *liveMount, agentPort string) (mountReply, error) {
+	if m.share() {
+		r, _, err := provisionShare(tr, m, agentPort)
+		return r, err
+	}
 	out, err := tr.Exec("mount-volume " + m.spec.name + " " + m.spec.volume + " " + agentPort + " " + m.pass)
 	if err != nil {
 		return mountReply{}, fmt.Errorf("asking the agent to mount %s of %s: %w", m.spec.volume, m.spec.name, err)

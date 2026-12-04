@@ -99,6 +99,11 @@ type fakeEngine struct {
 	execOut    map[string]string   // "cat /proc/1/status" -> the stdout of that exec
 	execs      map[string]string   // exec id -> the command it was created with
 	refuse     func(method, path string) (int, string)
+	nodeID     string                    // what /info reports as Swarm.NodeID
+	imageConf  map[string]map[string]any // image name -> the Config its inspect reports
+	// onServiceCreate runs, under mu, after a service is created: the daemon's
+	// scheduler, for a test that needs the service's task to exist.
+	onServiceCreate func(s *fakeService)
 }
 
 // newFakeEngine starts the fake and points the agent's Docker client and
@@ -113,6 +118,7 @@ func newFakeEngine(t *testing.T) *fakeEngine {
 		configs:    map[string]*fakeSecret{},
 		networks:   map[string]*fakeNetwork{},
 		images:     map[string][]string{},
+		imageConf:  map[string]map[string]any{},
 		execOut:    map[string]string{},
 		execs:      map[string]string{},
 	}
@@ -167,7 +173,7 @@ func (fe *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if fe.swarm {
 			state = "active"
 		}
-		jsonReply(w, 200, map[string]any{"Swarm": map[string]any{"ControlAvailable": fe.swarm, "LocalNodeState": state}})
+		jsonReply(w, 200, map[string]any{"Swarm": map[string]any{"ControlAvailable": fe.swarm, "LocalNodeState": state, "NodeID": fe.nodeID}})
 	case p == "/containers/json":
 		fe.listContainers(w, q)
 	case p == "/containers/create" && r.Method == "POST":
@@ -192,7 +198,7 @@ func (fe *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			jsonReply(w, 404, apiMsg("No such image: "+name))
 			return
 		}
-		jsonReply(w, 200, map[string]any{"Id": "sha256:" + fakeDigest(name), "RepoDigests": digests})
+		jsonReply(w, 200, map[string]any{"Id": "sha256:" + fakeDigest(name), "RepoDigests": digests, "Config": fe.imageConf[name]})
 	case !fe.swarm:
 		// What a non-manager says to every Swarm endpoint, verbatim: the agent
 		// reads that 503 as "no service shape here".
@@ -381,6 +387,9 @@ func (fe *fakeEngine) createService(w http.ResponseWriter, body map[string]any) 
 	}
 	s := &fakeService{ID: fe.serviceID(), Version: 1, Spec: roundTrip(body)}
 	fe.services[s.ID] = s
+	if fe.onServiceCreate != nil {
+		fe.onServiceCreate(s)
+	}
 	jsonReply(w, 201, map[string]any{"ID": s.ID})
 }
 
@@ -463,6 +472,10 @@ func (fe *fakeEngine) secretOp(w http.ResponseWriter, m map[string]*fakeSecret, 
 	s := findSecret(m, id)
 	if s == nil {
 		jsonReply(w, 404, apiMsg(kind+" "+id+" not found"))
+		return
+	}
+	if method == "GET" {
+		jsonReply(w, 200, map[string]any{"ID": s.ID, "Spec": s.Spec})
 		return
 	}
 	if method != "DELETE" {

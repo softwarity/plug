@@ -392,6 +392,7 @@ func seedK8sWorkload(fa *fakeAPIServer, podSC, dbSC map[string]any) {
 	}))
 	db := map[string]any{
 		"name":         "db",
+		"image":        "postgres:16",
 		"volumeMounts": []map[string]any{{"name": "data", "mountPath": "/var/lib/postgresql/data"}},
 	}
 	if dbSC != nil {
@@ -400,7 +401,7 @@ func seedK8sWorkload(fa *fakeAPIServer, podSC, dbSC map[string]any) {
 	spec := map[string]any{
 		"nodeName":   "node-b",
 		"volumes":    []map[string]any{{"name": "data", "persistentVolumeClaim": map[string]any{"claimName": "pgdata"}}},
-		"containers": []map[string]any{{"name": "proxy"}, db},
+		"containers": []map[string]any{{"name": "proxy", "image": "example/proxy:1"}, db},
 	}
 	if podSC != nil {
 		spec["securityContext"] = podSC
@@ -416,70 +417,59 @@ func seedK8sWorkload(fa *fakeAPIServer, podSC, dbSC map[string]any) {
 	})
 }
 
-// A Kubernetes helper, through the three ways its ids are settled. The exec
-// answers: the pod runs as the workload's process does, whatever the spec
-// declares, with the workload's fsGroup. The exec is refused (no pods/exec, an
-// image without cat): the container's securityContext, then the pod's. Nothing
-// anywhere: no uid named and the capabilities the helper needs to settle it
-// itself, which a workload that is root keeps too. In every case 1445 in the container, 445 on the Service, 445 told to
-// the client. Would have caught: an exec in the wrong container (the sidecar's
-// uid), a pod the SCC refuses for a uid outside the range, a mount that fails
-// where exec is not granted, a Service targeting a port nothing listens on.
+// A Kubernetes helper is the clone of the container that mounts the volume:
+// its image, and its identity as the spec says it (the image's USER where it
+// says none), read off the pod and never off the process. Nothing is exec'd
+// in the workload, so a workload without `cat` is mounted like any other, as
+// its own user. In every case 1445 in the container, 445 on the Service, 445
+// told to the client. Would have caught: the sidecar's image or user cloned
+// instead of the container's, a pod the SCC refuses for a uid outside the
+// range, a Service targeting a port nothing listens on.
 func TestK8sMountVolumeRunsTheHelperAsTheWorkload(t *testing.T) {
 	type sc = map[string]any
 	for _, tc := range []struct {
-		name          string
-		exec          string // "" for an exec that is refused
-		podSC, dbSC   sc
-		wantPodSC     sc
-		wantAdd, note bool
+		name               string
+		podSC, dbSC        sc
+		wantPodSC, wantCSC sc
+		wantAdd            bool
 	}{
-		{name: "exec answers", exec: procStatus(1000680000, 0),
-			podSC: sc{"runAsUser": 5, "fsGroup": 1000680000}, dbSC: sc{"runAsUser": 6},
-			wantPodSC: sc{"runAsUser": float64(1000680000), "runAsGroup": float64(0), "runAsNonRoot": true, "fsGroup": float64(1000680000)}},
-		{name: "exec answers root", exec: procStatus(0, 0),
-			wantPodSC: sc{"runAsUser": float64(0), "runAsGroup": float64(0)}, wantAdd: true},
-		{name: "no exec, the container declares", podSC: sc{"runAsUser": 5, "runAsGroup": 7, "fsGroup": 9}, dbSC: sc{"runAsUser": 1001},
-			wantPodSC: sc{"runAsUser": float64(1001), "runAsGroup": float64(7), "runAsNonRoot": true, "fsGroup": float64(9)}, note: true},
-		{name: "no exec, the pod declares", podSC: sc{"runAsUser": 1002},
-			wantPodSC: sc{"runAsUser": float64(1002), "runAsNonRoot": true}, note: true},
-		{name: "no exec, nothing declared", wantAdd: true, note: true},
+		{name: "the spec names the user", podSC: sc{"runAsUser": 5, "fsGroup": 1000680000, "seLinuxOptions": sc{"level": "s0"}},
+			dbSC:      sc{"runAsUser": 1000680000, "runAsGroup": 0, "privileged": true},
+			wantPodSC: sc{"runAsUser": float64(5), "fsGroup": float64(1000680000)},
+			wantCSC:   sc{"runAsUser": float64(1000680000), "runAsGroup": float64(0)}},
+		{name: "the image names a user the spec says is not root", podSC: sc{"runAsNonRoot": true},
+			wantPodSC: sc{"runAsNonRoot": true}},
+		{name: "root said", podSC: sc{"runAsUser": 0}, wantPodSC: sc{"runAsUser": float64(0)}, wantAdd: true},
+		{name: "nothing said", wantAdd: true},
 	} {
 		fa := newFakeAPIServer(t, testNS, testPodIP)
 		t.Setenv(mountAllowEnv, "")
 		seedK8sWorkload(fa, tc.podSC, tc.dbSC)
-		if tc.exec != "" {
-			fa.execAnswers("cat /proc/1/status", tc.exec)
-		}
 
 		helper := mountHelperName("db", "pgdata", "41020")
 		if said := verbReply(t, func() { k8sMountVolume(testNS, "db", "pgdata", "41020", hexPass) }); said != mountReply(helper) {
 			t.Fatalf("%s: mount answered %q, want %q", tc.name, said, mountReply(helper))
 		}
-		execs := 0
 		for _, r := range fa.requests() {
-			if strings.HasPrefix(r, "GET /api/v1/namespaces/"+testNS+"/pods/db-0/exec?") {
-				execs++
-				if !strings.Contains(r, "container=db&") && !strings.HasSuffix(r, "container=db") {
-					t.Errorf("%s: the ids are read in the container that mounts the volume, got %s", tc.name, r)
-				}
+			if strings.Contains(r, "/pods/db-0/exec?") {
+				t.Errorf("%s: the workload is not exec'd to tell who it runs as: %s", tc.name, r)
 			}
 			if strings.Contains(r, "security.openshift.io") {
 				t.Errorf("%s: the platform is not asked what it is: %s", tc.name, r)
 			}
-		}
-		if execs != 1 {
-			t.Errorf("%s: one exec in the workload's pod, got %d in %v", tc.name, execs, fa.requests())
 		}
 		pod := fa.get("pods", helper)
 		if pod == nil {
 			t.Fatalf("%s: no helper pod", tc.name)
 		}
 		spec := anyMap(pod["spec"])
-		if got := anyMap(spec["securityContext"]); !reflect.DeepEqual(got, tc.wantPodSC) && (len(got) != 0 || len(tc.wantPodSC) != 0) {
+		if got := anyMap(spec["securityContext"]); !reflect.DeepEqual(got, map[string]any(tc.wantPodSC)) && (len(got) != 0 || len(tc.wantPodSC) != 0) {
 			t.Errorf("%s: pod securityContext %v, want %v", tc.name, got, tc.wantPodSC)
 		}
 		c := anyMap(spec["containers"].([]any)[0])
+		if c["image"] != "postgres:16" || anyMap(pod["metadata"])["annotations"].(map[string]any)[carriesSpecAnn] != "db" {
+			t.Errorf("%s: the clone of the container that mounts the volume, got image %v", tc.name, c["image"])
+		}
 		if port := anyMap(c["ports"].([]any)[0])["containerPort"]; port != float64(1445) {
 			t.Errorf("%s: containerPort %v, want 1445", tc.name, port)
 		}
@@ -488,15 +478,26 @@ func TestK8sMountVolumeRunsTheHelperAsTheWorkload(t *testing.T) {
 		if csc["allowPrivilegeEscalation"] != false || !reflect.DeepEqual(caps["drop"], []any{"ALL"}) || anyMap(csc["seccompProfile"])["type"] != "RuntimeDefault" {
 			t.Errorf("%s: container securityContext %v", tc.name, csc)
 		}
+		if _, privileged := csc["privileged"]; privileged {
+			t.Errorf("%s: only the identity of the workload's securityContext is copied: %v", tc.name, csc)
+		}
+		for k, v := range tc.wantCSC {
+			if csc[k] != v {
+				t.Errorf("%s: container %s = %v, want %v", tc.name, k, csc[k], v)
+			}
+		}
 		if _, added := caps["add"]; added != tc.wantAdd {
 			t.Errorf("%s: capabilities %v, added want %v", tc.name, caps, tc.wantAdd)
+		}
+		if ic := anySlice(spec["initContainers"]); len(ic) != 2 || anyMap(ic[0])["image"] != "example/plug:test" || anyMap(ic[1])["image"] != c["image"] {
+			t.Errorf("%s: the init container that brings the binary, from the agent's image: %v", tc.name, ic)
 		}
 		env := map[string]string{}
 		for _, e := range c["env"].([]any) {
 			env[anyMap(e)["name"].(string)], _ = anyMap(e)["value"].(string)
 		}
-		if _, noted := env[smbNoteEnv]; noted != tc.note {
-			t.Errorf("%s: note %q, want one: %v", tc.name, env[smbNoteEnv], tc.note)
+		if _, noted := env[smbNoteEnv]; noted {
+			t.Errorf("%s: note %q: nothing was guessed", tc.name, env[smbNoteEnv])
 		}
 		if spec["nodeName"] != "node-b" || env[smbPassEnv] != hexPass {
 			t.Errorf("%s: pinned to the workload's node with the session's credential, got %v / %v", tc.name, spec["nodeName"], env)

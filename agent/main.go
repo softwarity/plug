@@ -87,6 +87,24 @@ func Main() {
 			// volume at /mnt/vol, serving it over SMB for one session.
 			mountServe()
 			return
+		case "cat":
+			// Exec'd by the agent in a plug pod, where `cat` would be exec'd
+			// in a workload whose image has one (helperread.go).
+			os.Exit(helperCat(args[1:], os.Stdout, os.Stderr))
+		case "ls":
+			os.Exit(helperLs(args[1:], os.Stdout, os.Stderr))
+		case "hold":
+			// A plug pod that carries a workload's spec and no volume.
+			holdUntilStopped()
+			return
+		case "env-dump":
+			// A Kubernetes plug pod's second init container, of the workload's
+			// image without the spec's variables: what the image declares.
+			os.Exit(helperEnvDump(args[1:], os.Stderr))
+		case "copy-self":
+			// A Kubernetes plug pod's init container: this binary into the
+			// emptyDir the workload's image is given it through.
+			os.Exit(helperCopySelf(args[1:], os.Stderr))
 		case "mount-refused":
 			// Exec'd by the agent in a helper whose mount failed: whom its
 			// source filter turned away (mountserve.go, mountRefusedFile).
@@ -298,6 +316,8 @@ func routeVerb(cmd []string) {
 		doFilesOf(cmd)
 	case "mount-volume":
 		doMountVolume(cmd)
+	case "mount-workload":
+		doMountWorkload(cmd)
 	case "unmount-volume":
 		doUnmountVolume(cmd)
 	case "volumes-of":
@@ -982,9 +1002,6 @@ func gc() {
 	// minute. The orchestrator sweeps decide by liveness, not by lease, and
 	// are safe to repeat.
 	clearNameLeases()
-	// The Swarm secret stashes too: every one of them was written by a session
-	// of THIS container, and the restart took every session down.
-	clearSwarmSecretStashes()
 	sweepOrchestrators()
 	// Once per boot, in the container's log, as the function promises: the
 	// periodic sweep used to end with it as well, which was three RBAC probes
@@ -1294,8 +1311,8 @@ func signpostName(name string) string { return fitClusterName("plug-sp-" + name)
 
 // signpostNameLabel carries the served name on a signpost, whole. The object's
 // own name used to be the only record of it, prefix stripped, and that stops
-// working the day a name is cut to fit (fitClusterName): the sweep that removes
-// a parked service's secret stash needs the name the stash was keyed by.
+// working the day a name is cut to fit (fitClusterName): what needs the served
+// name back reads it here (signpostServedName).
 const signpostNameLabel = "plug.signpost.name"
 
 // signpostServedName is the plug name a signpost carries: its label, or, for a
@@ -1778,7 +1795,6 @@ func restoreServiceParked(name string) error {
 	if code, err := dockerAPI("DELETE", "/services/"+signpostName(name), nil, nil); err != nil && code != 404 {
 		return err
 	}
-	_ = os.Remove(swarmSecretStash(name)) // the parked secrets, no longer needed once restored
 	return nil
 }
 

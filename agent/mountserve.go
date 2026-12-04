@@ -16,8 +16,9 @@ import (
 
 // mount-serve is the live-mount HELPER's process: the agent starts this same
 // image beside a workload with one of its volumes mounted at mountVolumePath,
-// and this turns it into an SMB server for that one directory, for one
-// session, behind one throwaway credential. The developer's OS mounts it
+// or on Kubernetes everything the workload hands over mounted under liveRoot
+// (mountworkload.go), and this turns it into an SMB server for that one
+// directory, for one session, behind one throwaway credential. The developer's OS mounts it
 // through the tunnel with the client it already has.
 //
 // Everything arrives through the environment, set by whoever created the
@@ -30,15 +31,20 @@ import (
 // binary (github.com/softwarity/smbserver): no package beside it in the image,
 // no configuration or state on disk, no account to resolve, no child process.
 // The helper runs without privilege, under the uid and gid of the workload
-// whose volume it serves: the agent reads them on the workload's process and
-// starts the helper with them (mount.go, helperIDs), so what the developer
-// saves is what the workload can read back, and the pod is one a restricted
-// admission (OpenShift's SCC, Pod Security) lets in. Files are written by the
-// process this is, whatever its uid, and it listens on smbListenPort, above
-// 1024.
+// whose volume it serves: on Docker and Swarm the agent reads them on the
+// workload's process and starts the helper with them (mount.go, helperIDs);
+// on Kubernetes the helper IS the workload's image with its securityContext
+// (workloadreader.go), the same user by construction. Either way what the
+// developer saves is what the workload can read back, and the pod is one a
+// restricted admission (OpenShift's SCC, Pod Security) lets in. Files are
+// written by the process this is, whatever its uid, and it listens on
+// smbListenPort, above 1024.
 //
 // One fallback, when this process is root: the agent could not tell the
-// workload's uid and the image runs as root, or the workload is root itself.
+// workload's uid and the image runs as root, the workload's image starts as
+// root and its entrypoint script drops to another user (which a Kubernetes
+// clone, started on another command, never runs), or the workload is root
+// itself.
 // Then the process becomes the uid and gid that own the volume's root, the
 // next best answer to "who writes here", before it serves; a volume owned by
 // root is served as root.
@@ -48,8 +54,9 @@ const (
 	smbPassEnv      = "PLUG_SMB_PASS"
 	smbPassFileEnv  = "PLUG_SMB_PASS_FILE" // the password's file, when it is not in the environment (Swarm secret)
 	smbShareEnv     = "PLUG_SMB_SHARE"
-	smbAllowEnv     = "PLUG_SMB_ALLOW" // space-separated addresses that may connect; empty means no filter
-	smbNoteEnv      = "PLUG_SMB_NOTE"  // one line the agent wants in the helper's log (a fallback it took)
+	smbAllowEnv     = "PLUG_SMB_ALLOW"   // space-separated addresses that may connect; empty means no filter
+	smbNoteEnv      = "PLUG_SMB_NOTE"    // one line the agent wants in the helper's log (a fallback it took)
+	smbRefusedEnv   = "PLUG_SMB_REFUSED" // where to keep the refused source, when not mountRefusedFile
 	smbDefaultShare = "vol"
 	// smbListenPort is the port the server binds, everywhere: above 1024, so
 	// no capability and no sysctl is needed to open it. The client is told 445
@@ -102,6 +109,22 @@ func allowPrefixes(allow []string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
+// serveRoot is what the server serves and whose owner a root process becomes:
+// the volume at mountVolumePath for a volume's helper, which sets neither;
+// liveRoot for a workload's share (mountworkload.go), with its first data
+// volume as the owner to take when it has one. A share of files alone keeps
+// the root it was started as: the owner of the directory plug's runtime made
+// is no answer to "who writes here", and nothing is written there.
+func serveRoot(root, ownerOf string) (string, string) {
+	if root == "" {
+		root = mountVolumePath
+	}
+	if ownerOf == "" {
+		ownerOf = root
+	}
+	return root, ownerOf
+}
+
 // mountServe is the argv mode: the container's whole process. The container's
 // stop signal ends the server cleanly, so `docker stop` or a pod deletion does;
 // when the server fails, so does this, and the container's restart policy
@@ -127,8 +150,10 @@ func mountServe() {
 	if note := os.Getenv(smbNoteEnv); note != "" {
 		fmt.Fprintf(os.Stderr, "plug-agent mount-serve: note: %s\n", note)
 	}
-	if _, err := os.Stat(mountVolumePath); err != nil {
-		fatal("plug-agent mount-serve: %s is not mounted: %v", mountVolumePath, err)
+	refusedFileFromEnv()
+	root, ownerOf := serveRoot(os.Getenv(smbRootEnv), os.Getenv(smbOwnerOfEnv))
+	if _, err := os.Stat(root); err != nil {
+		fatal("plug-agent mount-serve: %s is not mounted: %v", root, err)
 	}
 	// Listen first: binding needs nothing the new identity lacks, and a port
 	// already taken is said before anything is given up.
@@ -137,19 +162,19 @@ func mountServe() {
 		fatal("plug-agent mount-serve: %v", err)
 	}
 	procUID, procGID := os.Getuid(), os.Getgid()
-	uid, gid, from, change := serveIdentity(procUID, procGID, func() (int, int, error) { return ownerIDs(mountVolumePath) })
+	uid, gid, from, change := serveIdentity(procUID, procGID, func() (int, int, error) { return ownerIDs(ownerOf) })
 	if change {
 		if err := becomeIDs(uid, gid); err != nil {
 			// Root in name only: the container was not left the capabilities
 			// to become someone else (SETUID, SETGID). Served as the process
 			// it is, then, and said, since files will not be the owner's.
 			fmt.Fprintf(os.Stderr, "plug-agent mount-serve: cannot become %d:%d, the owner of %s (%v): staying %d:%d\n",
-				uid, gid, mountVolumePath, err, os.Getuid(), os.Getgid())
+				uid, gid, ownerOf, err, os.Getuid(), os.Getgid())
 			uid, gid, from = os.Getuid(), os.Getgid(), "this process's own, the volume owner's being out of reach"
 		}
 	}
 	fmt.Fprintf(os.Stderr, "plug-agent mount-serve: serving %s as //%s/%s on :%d, files written as %d:%d (%s), password from %s\n",
-		mountVolumePath, user, share, smbListenPort, uid, gid, from, passFrom)
+		root, user, share, smbListenPort, uid, gid, from, passFrom)
 	if len(allow) > 0 {
 		fmt.Fprintf(os.Stderr, "plug-agent mount-serve: connections accepted from %s only (the agent)\n", strings.Join(allow, ", "))
 	} else {
@@ -158,7 +183,7 @@ func mountServe() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	err = smbserver.Serve(ctx, ln, smbserver.Config{
-		Root: mountVolumePath, Share: share, User: user, NTHash: smbserver.NTHash(pass), Allow: prefixes,
+		Root: root, Share: share, User: user, NTHash: smbserver.NTHash(pass), Allow: prefixes,
 		Logf: func(format string, args ...any) {
 			fmt.Fprintf(os.Stderr, "plug-agent mount-serve: "+format+"\n", args...)
 			noteRefusal(format, args)
@@ -175,7 +200,20 @@ func mountServe() {
 // the Role grants. The agent reads this file instead (mount-refused, by exec,
 // which it may do), so a refused agent reaches the developer as the address
 // that was refused rather than as an SMB timeout.
+//
+// A Kubernetes helper runs the workload's image, which may have no /tmp, or
+// one its user cannot write: the agent points it (smbRefusedEnv) at the
+// directory it brought the binary in, which is always writable.
 var mountRefusedFile = "/tmp/plug-mount-refused"
+
+// refusedFileFromEnv takes the place the agent named, if it named one; both
+// argv modes that touch the file (mount-serve, mount-refused) run in the
+// helper's container, with its environment.
+func refusedFileFromEnv() {
+	if f := os.Getenv(smbRefusedEnv); f != "" {
+		mountRefusedFile = f
+	}
+}
 
 // noteRefusal records the source of a refused connection, from the server's
 // own log line: the address is the line's first argument.
@@ -194,6 +232,7 @@ func noteRefusal(format string, args []any) {
 // source and the addresses that may connect, on one line, or nothing when no
 // connection was refused.
 func printRefusal() {
+	refusedFileFromEnv()
 	b, err := os.ReadFile(mountRefusedFile)
 	if err != nil || strings.TrimSpace(string(b)) == "" {
 		return

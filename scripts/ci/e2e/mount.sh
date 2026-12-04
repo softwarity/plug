@@ -17,6 +17,12 @@
 # through the CLUSTER: the workload serves what was written, fetched by name
 # through plug - which holds whatever the runner's shell may read. After the
 # sessions nothing of plug's may stay mounted.
+#
+# Kubernetes adds a third, on the legs that mount on a directory: DISTROLESS,
+# --mount vol-dl:/data, a workload (http-echo) whose image runs as USER 65532
+# and whose spec names no user. The helper is the workload's clone, so the
+# file a leg writes through the mount must be owned by 65532, read back
+# through the cluster (the busybox beside it lists the volume with ls -ln).
 do_mount() {
   echo "=== live mount ==="
   local vname="$vol_name" vport="$vol_port" mp
@@ -52,11 +58,25 @@ do_mount() {
   echo "$out" | grep -q "seed-from-$vname" || { echo "--- mount FAIL - explicit: the seed was not read through the mount at $mp (got: ${out:-nothing})"; ok=1; }
   echo "$out" | grep -q "WROTE" || { echo "--- mount FAIL - explicit: writing through the mount at $mp failed"; ok=1; }
   served from-plug.txt "$tag" || ok=1
+  local dl=""
+  if [ "$family" = k8s ] && [ "$os" != win ]; then
+    local dmp="${RUNNER_TEMP:-/tmp}/plug-vol-dl-$leg" dfile="from-$leg.txt"
+    rm -rf "$dmp"; mkdir -p "$dmp"
+    out="$(perl -e 'alarm 150; exec @ARGV or exit 127' "$PLUG" --host "$ip" --port "$port" -c --mount "vol-dl:/data:$dmp" \
+      bash -c "printf '%s' '$leg' > '$dmp/$dfile' && echo WROTE" 2>>/tmp/mount.err | tr -d '\r')"
+    echo "$out" | grep -q "WROTE" || { echo "--- mount FAIL - distroless: writing through the mount at $dmp failed (got: ${out:-nothing})"; ok=1; }
+    dl_owner() { plug curl -s --max-time 10 "http://vol-dl:8123/owners.txt" 2>/dev/null | tr -d '\r' | awk -v f="$dfile" '$NF == f { print $3 }'; }
+    if retry_until 6 2 65532 dl_owner; then
+      dl=", distroless ($dfile owned by 65532, the image's user)"
+    else
+      echo "--- mount FAIL - distroless: $dfile written through the mount is owned by '${ru_out:-nothing}', want 65532 (vol-dl's image USER)"; ok=1
+    fi
+  fi
   if left="$(still_mounted)" && [ -n "$left" ]; then
     echo "--- mount FAIL - still mounted after the sessions: $left"; ok=1
   fi
   if [ "$ok" -ne 0 ]; then
     echo "--- plug said:"; cat /tmp/mount.err; sum "**live mount** ❌"; return 1
   fi
-  echo "mount OK - automatic (\$VOL_DIR → $vd) and explicit ($mp): seed read, file written, served by the workload, unmounted after"; sum "**live mount** ✅"
+  echo "mount OK - automatic (\$VOL_DIR → $vd) and explicit ($mp): seed read, file written, served by the workload, unmounted after$dl"; sum "**live mount** ✅"
 }

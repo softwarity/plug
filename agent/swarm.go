@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"os"
 	"strconv"
 	"strings"
 )
@@ -358,16 +357,14 @@ func swarmServe(name string, pairs []portPair, self selfInfo) {
 		answer("error: creating the %s signpost service: %v", name, err)
 	}
 	if own != nil {
-		// Read the service's mounted SECRETS now, while a task still runs: once
-		// scaled to 0 a Swarm secret is unreadable, so files-of relies on this
-		// stash. Best-effort, before the scale-down.
-		swarmStashSecrets(name, own.name)
+		// Nothing of the service is read here: files-of reads its secrets in a
+		// reader service of its own (swarmreader.go), which needs no task of
+		// the workload, so the park keeps no copy of them.
 		// Park AFTER the signpost exists: a brief both-in-DNS overlap is benign
 		// round-robin, whereas a no-record gap forwards the lookup to the upstream
 		// resolver (bench-proven on the embedded DNS).
 		if err := scaleService(own.id, 0); err != nil {
 			_, _ = dockerAPI("DELETE", "/services/"+signpostName(name), nil, nil)
-			_ = os.Remove(swarmSecretStash(name)) // nothing is parked, so nothing to keep
 			answer("error: parking %q (scaling %s to 0): %v", name, own.name, err)
 		}
 		answer("dynamic parked")

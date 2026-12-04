@@ -2,6 +2,72 @@
 
 ## NEXT RELEASE
 
+### The workload's files, live for the whole session
+
+On Kubernetes, a `-s` (or `--env-of`) session now serves the workload's
+Secret, ConfigMap, projected-token and downwardAPI files live, together with
+its volumes, from one plug pod that lives as long as the session. A Secret
+rotated by cert-manager, a ConfigMap someone edits, a Vault or IRSA token the
+kubelet renews: your process reads the new content within about a minute, as
+the workload does, with nothing to restart. The files stay in the cluster,
+nothing of them is written to your disk, and the variables and arguments that
+name them point into the session's directory as before. They are read-only
+through the mount; data volumes stay read-write. `plug mounts` shows the
+share as `name (files and volumes)`.
+
+Docker, Swarm, `--dockerrun`, an agent older than this release, or a machine
+that cannot mount the share: the files are copied once at the start, as
+before, and the session says why when it is not the backend's normal way.
+
+`--no-mount` now means that nothing the workload mounts is brought over,
+files included: your command uses the files you provide, at the paths you
+give it. `--no-mount=/a,/b` leaves out what is at or under those paths, files
+and volumes alike. What is left out keeps the pod's path, and the session
+says so.
+
+### Taking over a workload whose image has no shell
+
+A distroless workload is now taken over like any other, on Kubernetes and on
+Swarm: your command gets its whole environment, `envFrom` ConfigMaps, Secret
+keys, `$(VAR)` references, the ENV its own image declares, and its mounted
+files.
+
+On Kubernetes, the plug pod is a clone of the workload: its own image, pinned
+to the digest it runs, its spec, its identity, on its node, with plug's binary
+brought in beside it. Kubernetes resolves everything as it does for the
+workload, and the pod's own values (its name, its IP, its downwardAPI files)
+are the workload's. The live mount runs as the workload too: files you write
+through it belong to the user the image declares, `USER 65532` of a
+distroless image included, without plug having to guess it. Nothing is added
+to the agent's RBAC, and the pod passes the `restricted` Pod Security profile
+when the workload does.
+
+Without the right to start that pod, the variables come from the pod spec with
+`$(VAR)`, `fieldRef` and `resourceFieldRef` resolved, and every `envFrom` source
+and Secret reference it could not apply is named.
+
+### Swarm secrets, from any service
+
+A Swarm service's secrets now reach your command whether its image has a
+shell or not, whether its task runs on the agent's node or another, and while
+a takeover has it scaled to zero. They are read in a short-lived service of
+plug's own that carries the same secrets, removed as soon as they are read,
+and they are no longer kept on the agent's disk between the park and the
+session. The ENV the service's image declares is part of its environment, as
+on Compose, and a live mount of a volume runs as the user the image declares
+when the service names none.
+
+### Only the variables that make sense on your machine
+
+A variable that only the image sets, to a path inside the image, is no longer
+handed to your process: distroless images set `SSL_CERT_FILE` to a bundle that
+does not exist on a Mac, which broke TLS in Python and curl. The session names
+what it left out. A variable the workload's own spec sets is always passed,
+repointed when it names a file plug brings over.
+
+The local copies of a workload's mounted files, when they are copied, are
+deleted when the session ends.
+
 ---
 
 ## 2.33.0

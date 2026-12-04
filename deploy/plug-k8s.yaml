@@ -224,20 +224,26 @@ rules:
   # exec is the widest right here: it is the right to run code in every pod of
   # the namespace, and it is what makes the feature true to the cluster.
   # create/delete: the live mount (--mount) starts a HELPER POD beside the
-  # workload - the agent's own image, with the workload's PersistentVolumeClaim
-  # mounted, serving it over SMB for the session - and removes it when the
-  # session ends (or the sweep does, when the session died). Pinned to the
-  # workload's node, so a ReadWriteOnce claim is shared the way the mode allows.
+  # workload - a clone of it: the workload's own image and user, the agent
+  # binary brought in by an init container of the agent's image, the
+  # workload's PersistentVolumeClaim mounted, serving it over SMB for the
+  # session - and removes it when the session ends (or the sweep does, when
+  # the session died). Pinned to the workload's node, so a ReadWriteOnce claim
+  # is shared the way the mode allows.
   # `create` is as wide as exec by another road: a created pod may name any
   # ServiceAccount and mount any Secret of the namespace; `delete` reaches any
-  # pod, not only the helpers.
+  # pod, not only the helpers. The same rules read a workload whose image has
+  # no shell (distroless): the agent starts the same kind of clone, with that
+  # workload's env, envFrom, Secret/ConfigMap volumes and ServiceAccount, lets
+  # the kubelet resolve them, reads it with its own binary, and the sweep
+  # removes it two minutes after its last use.
   # `persistentvolumeclaims` get: to refuse a ReadWriteOncePod claim with a
   # reason instead of a helper that stays Pending.
-  # The helper pod has one shape everywhere, which OpenShift's restricted SCC
-  # admits as it is: the workload's own uid and gid, no capability, a port
-  # above 1024 behind its Service. `pods/exec` also serves here: the agent
-  # reads that uid on the workload's process (cat /proc/1/status), and falls
-  # back to the pod's securityContext without it.
+  # The clone has one shape everywhere, which a restricted admission
+  # (OpenShift's SCC, Pod Security) admits whenever it admits the workload:
+  # the workload's own securityContext user, no capability, the runtime's
+  # seccomp profile, a port above 1024 behind its Service. No rule more for
+  # the init container: it is part of the pod the agent creates.
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list", "create", "delete"]

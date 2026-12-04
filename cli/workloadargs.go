@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -43,17 +44,43 @@ var projectedFiles = struct {
 	by map[string]broughtFiles
 }{by: map[string]broughtFiles{}}
 
-// broughtFiles is one workload's fetched files: the session temp they landed
-// under, and the cluster paths they came from.
+// broughtFiles is one workload's files: the directory they are under, and the
+// cluster paths they came from. live: the directory is the workload's share,
+// mounted (mountshare.go), not a copy of this session's to delete.
 type broughtFiles struct {
 	dir   string
 	paths []string
+	live  bool
 }
 
 func recordProjectedFiles(name, dir string, paths []string) {
 	projectedFiles.Lock()
 	defer projectedFiles.Unlock()
 	projectedFiles.by[name] = broughtFiles{dir: dir, paths: paths}
+}
+
+// recordLiveFiles records the files a workload's share serves under its
+// mount: the arguments are repointed there exactly as at a copy.
+func recordLiveFiles(name, root string, paths []string) {
+	projectedFiles.Lock()
+	defer projectedFiles.Unlock()
+	projectedFiles.by[name] = broughtFiles{dir: root, paths: paths, live: true}
+}
+
+// removeProjectedFiles deletes every session temp the projections filled, at
+// the end of the session. They hold a workload's Secrets in clear, and a temp
+// directory outlives the process that made it. A share's files are only
+// forgotten: their directory is a live mount, which the mount's teardown
+// unmounts, and a RemoveAll through it would be the workload's own volumes.
+func removeProjectedFiles() {
+	projectedFiles.Lock()
+	defer projectedFiles.Unlock()
+	for name, f := range projectedFiles.by {
+		if f.dir != "" && !f.live {
+			_ = os.RemoveAll(f.dir)
+		}
+		delete(projectedFiles.by, name)
+	}
 }
 
 func projectedFilesOf(name string) broughtFiles {
@@ -212,6 +239,29 @@ func (s argSource) localPath(v string) (local string, mounted bool) {
 	}
 }
 
+// holdBackLeftOut puts back, in out, the arguments that name a path the
+// --no-mount policy left out, and drops their hits: the developer provides
+// those files.
+func holdBackLeftOut(args, out []string, hits []argHit, mp mountPolicy) []argHit {
+	if len(mp.drop) == 0 {
+		return hits
+	}
+	held := map[string]bool{}
+	for i, arg := range args {
+		if _, v := splitArgPath(arg); v != "" && mp.leaves(v) {
+			out[i] = arg
+			held[arg] = true
+		}
+	}
+	kept := hits[:0:0]
+	for _, h := range hits {
+		if !held[h.before] {
+			kept = append(kept, h)
+		}
+	}
+	return kept
+}
+
 // repointSessionArgs is the session's half: run once every projection has
 // landed and before the command starts, on each path that starts one. Says
 // how many arguments each workload's paths took, which ones keep the pod's
@@ -223,6 +273,9 @@ func repointSessionArgs(cfg config, args []string) []string {
 		return args
 	}
 	out, hits := repointArgs(args, sessionArgSources(cfg))
+	// What --no-mount=/a,/b left out keeps the pod's path, even inside a
+	// mount that was brought.
+	hits = holdBackLeftOut(args, out, hits, cfg.mountPolicy)
 	if len(hits) == 0 {
 		return args
 	}

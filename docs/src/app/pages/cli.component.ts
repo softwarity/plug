@@ -226,24 +226,29 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
           data volume of the workload a <code>-s</code> takes over (or <code>--env-of</code> names) is mounted
           without this flag: under the session's temp directory, at its cluster path, the variables naming
           it repointed - the process finds its data where its environment says. <code>--no-mount</code>
-          turns that off, <code>--no-mount=/a,/b</code> leaves those out. <code>--mount</code> is the
+          brings nothing the workload mounts, its secret and config files included: your command
+          uses yours, at the paths you give it. <code>--no-mount=/a,/b</code> leaves out what is at
+          or under those paths, files and volumes alike, and they keep the pod's path. <code>--mount</code> is the
           explicit form, at the exact path: <code>--mount /data</code> is its <code>/data</code> at <code>/data</code>;
           <code>--mount data:/srv/data</code> its volume "data" at <code>/srv/data</code>;
           <code>--mount api:/data:/srv/data</code> names the workload. The mount point (or,
           when it does not exist yet, its nearest existing parent) must be yours: plug mounts
           with privilege and only where you could have written unprivileged. Unnamed, it is the
           <code>-s</code> one or the <code>--env-of</code> one. Repeatable. Nothing is installed:
-          the agent starts a helper beside the workload (its own image, the volume mounted)
-          and plug mounts it through the tunnel with the SMB client your OS ships with -
-          <code>mount_smbfs</code> on macOS as you, the cifs module on Linux through mount(2).
-          The helper runs without privilege, with the workload's own uid and gid, so files are
-          written as the workload writes them. A session that dies has its helper reaped by
+          the agent starts a helper beside the workload and plug mounts it through the tunnel with
+          the SMB client your OS ships with - <code>mount_smbfs</code> on macOS as you, the cifs
+          module on Linux through mount(2). On Kubernetes the helper is the
+          <a routerLink="/kubernetes" fragment="plug-pod">plug pod</a>, a clone of the workload
+          serving all its volumes and its secret and config files (read-only, kept current by the
+          kubelet) as one share; on Docker and Swarm it is the agent's image with one volume.
+          The helper runs without privilege, as the workload, so files are written as the
+          workload writes them. A session that dies has its helper reaped by
           the agent within the minute and its mount cleaned by the next run or
           <code>plug doctor --fix</code>. Kubernetes: the helper pod is pinned to the workload's
           node (ReadWriteOnce is one node, not one pod); the RBAC needs <code>pods</code>
-          create/delete, re-apply <code>plug-k8s.yaml</code>. The helper is the same
-          everywhere (it listens on 1445; on Kubernetes its Service answers on 445), which on
-          OpenShift and OKD satisfies the <code>restricted</code> SCC with nothing to grant. On Windows a mount lands on a drive
+          create/delete, re-apply <code>plug-k8s.yaml</code>. The helper listens on
+          1445 (on Kubernetes its Service answers on 445) and on OpenShift and OKD satisfies the
+          <code>restricted</code> SCC with nothing to grant. On Windows a mount lands on a drive
           letter (an automatic one takes a free letter from Z down; <code>--mount /data:Y:</code>
           names one), the variables repointed at it the same way. With <code>--dockerrun</code>
           the container gets the volume at its exact cluster path.
@@ -253,15 +258,16 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
         <td><code>--no-repoint</code></td>
         <td>
           leave your command's <strong>arguments</strong> as written. By default an argument that names
-          a path the workload mounts names the copy plug brought over (a secret or config file) or
+          a path the workload mounts names the file plug brings over (a secret or config file) or
           the live mount (a volume), as the variables do:
           <code>plug -s ui:443:PORT ng serve --port=&#123;PORT&#125; --ssl-cert=/etc/tls/tls.crt</code>
           serves with the pod's certificate. The whole argument, or the value after the first
           <code>=</code> of a <code>-option</code>; never a piece of a longer argument, never inside
           <code>sh -c '…'</code> (use the variables there), never a path your process reads from its
           own configuration file. The session says how many it repointed, and which keep the pod's
-          path because the file was not brought over. Files are copied when the session starts: a
-          Secret renewed afterwards (cert-manager) is seen by the next session.
+          path because the file was not brought over. On Kubernetes the files are served live, so a
+          Secret renewed during the session (cert-manager) is seen within about a minute; where they
+          are copied, by the next session.
           <code>--dockerrun</code> needs none of it, the container has the files at their cluster path.
         </td>
       </tr>

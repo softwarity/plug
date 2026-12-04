@@ -436,6 +436,142 @@ spec:
 # compose.cluster.yml). On k8s the park REPOINTS the Service selector at the
 # agent (pods keep running) and the restore puts the original selector back —
 # this is the runtime proof of the k8s takeover path.
+# A DISTROLESS workload (http-echo has no shell, no cat, no ls): what the
+# workload env cell reads with -c --env-of when the running process cannot be
+# read. Its variables come from everywhere a real chart puts them: an envFrom
+# ConfigMap, a Secret key, a fieldRef and a $(VAR) built on it, an OPTIONAL
+# reference to a Secret that does not exist (absent, not an error), and a
+# mounted Secret file. The agent reads it through a plug pod, its clone: the
+# same image (whose Dockerfile declares ECHO_TEXT=hello-world and
+# SSL_CERT_FILE, and USER 65532), the same spec. SSL_CERT_FILE is set here
+# too, to prove the spec's value wins over the image's, as for the workload; a
+# value that is no path, so no leg's shell rewrites it.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: tko-dl-env }
+data: { DL_FROM_CM: from-a-configmap }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tko-dl
+  labels: { app: tko-dl }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: tko-dl } }
+  template:
+    metadata: { labels: { app: tko-dl } }
+    spec:
+      containers:
+        - name: echo
+          image: hashicorp/http-echo:1.0.0
+          args: ["-listen=:5679", "-text=deployed-tko-dl"]
+          envFrom: [{ configMapRef: { name: tko-dl-env } }]
+          env:
+            - name: DL_SECRET
+              valueFrom: { secretKeyRef: { name: tko-secret, key: password } }
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - { name: DL_EXPANDED, value: "pod=$(POD_NAME)" }
+            - name: DL_OPT
+              valueFrom: { secretKeyRef: { name: tko-absent, key: x, optional: true } }
+            - { name: CERT_FILE, value: /run/plug-test/ca }
+            - { name: SSL_CERT_FILE, value: spec-wins }
+          ports: [{ containerPort: 5679 }]
+          volumeMounts:
+            - { name: tkofile, mountPath: /run/plug-test, readOnly: true }
+      volumes:
+        - { name: tkofile, secret: { secretName: tko-file, items: [{ key: ca, path: ca }] } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: tko-dl }
+spec:
+  selector: { app: tko-dl }
+  ports: [{ port: 5679, targetPort: 5679 }]
+---
+# The LIVE files of the workload env cell (k8s only): a Secret the cell
+# rotates in the middle of a session (through chaos, /rotate-secret), which the
+# session's process must then read through the workload's share, without
+# restarting anything. One key per leg, so the legs never race each other, and
+# no subPath (the kubelet updates only the volumes mounted whole). The legs
+# read the workload with -c --env-of, sharing it without parking it; LIVE_DIR
+# names the mount, and arrives repointed at the share.
+apiVersion: v1
+kind: Secret
+metadata: { name: live-files }
+stringData: { linux: first, mac: first, win: first, linuxarm: first }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: live-files, labels: { app: live-files } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: live-files } }
+  template:
+    metadata: { labels: { app: live-files } }
+    spec:
+      containers:
+        - name: files
+          image: busybox:1.37
+          command: ["sh", "-c", "mkdir -p /www && printf live-files > /www/index.html && exec httpd -f -p 8124 -h /www"]
+          env: [{ name: LIVE_DIR, value: /run/live }]
+          ports: [{ containerPort: 8124 }]
+          volumeMounts: [{ name: live, mountPath: /run/live, readOnly: true }]
+      volumes: [{ name: live, secret: { secretName: live-files } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: live-files }
+spec:
+  selector: { app: live-files }
+  ports: [{ port: 8124, targetPort: 8124 }]
+---
+# The live-mount target of a DISTROLESS workload (k8s only, shared by the
+# legs, each writing its own file): http-echo runs as its image's USER 65532,
+# which no securityContext here says. The mount helper is the workload's
+# clone, so what a leg writes through the mount must be owned by 65532, by
+# construction and not by guess. http-echo is the FIRST container mounting the
+# claim, the one the helper clones; the busybox beside it only lists the
+# volume's owners (ls -ln) over http for the cell to read.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: vol-dl }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 64Mi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: vol-dl }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: vol-dl } }
+  template:
+    metadata: { labels: { app: vol-dl } }
+    spec:
+      containers:
+        - name: echo
+          image: hashicorp/http-echo:1.0.0
+          args: ["-listen=:5680", "-text=vol-dl"]
+          volumeMounts:
+            - { name: data, mountPath: /data }
+        - name: owners
+          image: busybox:1.37
+          command: ["sh", "-c", "mkdir -p /www && (while :; do ls -ln /data > /www/owners.txt.new && mv /www/owners.txt.new /www/owners.txt; sleep 1; done) & exec httpd -f -p 8123 -h /www"]
+          ports: [{ containerPort: 8123 }]
+          volumeMounts:
+            - { name: data, mountPath: /data, readOnly: true }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: vol-dl } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: vol-dl }
+spec:
+  selector: { app: vol-dl }
+  ports: [{ port: 8123, targetPort: 8123 }]
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

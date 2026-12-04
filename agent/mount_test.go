@@ -234,151 +234,244 @@ func TestPickClaim(t *testing.T) {
 // ids is a helper identity read on the workload's process, for the tests.
 func ids(uid, gid int) helperIDs { return helperIDs{uid: uid, gid: gid, hasUID: true, hasGID: true} }
 
-// The helper pod: the claim at /mnt/vol, the credential in the environment,
-// pinned to the workload's node, the session owner in an ANNOTATION (a label
-// value cannot carry host:port) and a label-safe volume value (a path cannot
-// be a label value either).
+// rawPod is a workload's pod as the API hands it back (decoded JSON: numbers
+// are float64, lists []any), which is what workloadSpecOf reads.
+func rawPod(t *testing.T, spec, status map[string]any) k8sPodObject {
+	t.Helper()
+	return roundTrip(map[string]any{"metadata": map[string]any{"name": "web-0"}, "spec": spec, "status": status})
+}
+
+// cloneOf is the workloadSpec of a one-container workload whose container
+// securityContext is csc and whose pod's is psc (nil for none).
+func cloneOf(t *testing.T, psc, csc map[string]any) workloadSpec {
+	t.Helper()
+	c := map[string]any{"name": "web", "image": "example/web:1"}
+	if csc != nil {
+		c["securityContext"] = csc
+	}
+	spec := map[string]any{"containers": []any{c}}
+	if psc != nil {
+		spec["securityContext"] = psc
+	}
+	return workloadSpecOf(rawPod(t, spec, nil), "web")
+}
+
+const testDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+// The helper pod is the workload's clone: its image, pinned to the digest its
+// pod runs, pulled the way it is, with its pull secrets; the agent binary
+// brought by an init container of the agent's image into /.plug, which the
+// server runs from; the claim at /mnt/vol, the credential in the environment;
+// pinned to the workload's node with the taints it tolerates there; the
+// session owner in an ANNOTATION (a label value cannot carry host:port) and a
+// label-safe volume value (a path cannot be a label value either).
 func TestK8sMountPodShape(t *testing.T) {
-	fsGroup := int64(2000)
-	pod := k8sMountPod("shop", "plug-mnt-web-abcd1234", "web", "/data", "web-data", "node-2",
-		"softwarity/plug:2.20.0", "10.1.2.3:40001", "s3cret", []string{"10.1.2.3"}, ids(1000680000, 0), true, &fsGroup)
-	meta := pod["metadata"].(map[string]any)
-	labels := meta["labels"].(map[string]string)
-	ann := meta["annotations"].(map[string]string)
-	if labels[mountLabel] != "1" || labels[mountOfLabel] != "web" || labels["app"] != "plug-mount" {
+	raw := rawPod(t, map[string]any{
+		"nodeName":         "node-2",
+		"imagePullSecrets": []any{map[string]any{"name": "regcred"}},
+		"tolerations":      []any{map[string]any{"key": "dedicated", "operator": "Exists", "effect": "NoExecute"}},
+		"securityContext": map[string]any{"runAsNonRoot": true, "fsGroup": 2000, "fsGroupChangePolicy": "OnRootMismatch",
+			"supplementalGroups": []any{3000}, "seLinuxOptions": map[string]any{"level": "s0:c1,c2"}},
+		"containers": []any{map[string]any{
+			"name": "web", "image": "registry.example:5000/shop/web:2.1", "imagePullPolicy": "Always",
+			"securityContext": map[string]any{"runAsUser": 1000680000, "runAsGroup": 0, "allowPrivilegeEscalation": true,
+				"capabilities": map[string]any{"add": []any{"NET_ADMIN"}}},
+		}},
+	}, map[string]any{"containerStatuses": []any{map[string]any{
+		"name": "web", "imageID": "registry.example:5000/shop/web@" + testDigest,
+	}}})
+	w := workloadSpecOf(raw, "web")
+	pod := roundTrip(k8sMountPod("shop", "plug-mnt-web-abcd1234", "web", "/data", "web-data",
+		"softwarity/plug:2.20.0", "10.1.2.3:40001", "s3cret", []string{"10.1.2.3"}, w))
+	meta := anyMap(pod["metadata"])
+	labels, ann := anyMap(meta["labels"]), anyMap(meta["annotations"])
+	if labels[mountLabel] != "1" || labels[mountOfLabel] != "web" || labels["app"] != "plug-mount" || labels[mountHelperLabel] != "plug-mnt-web-abcd1234" {
 		t.Fatalf("labels %v", labels)
 	}
-	if strings.Contains(labels[mountVolumeLabel], "/") || ann[mountVolumeLabel] != "/data" {
+	if strings.Contains(labels[mountVolumeLabel].(string), "/") || ann[mountVolumeLabel] != "/data" {
 		t.Fatalf("volume: label %q, annotation %q", labels[mountVolumeLabel], ann[mountVolumeLabel])
 	}
-	if ann[sessionOwnerLabel] != "10.1.2.3:40001" {
-		t.Fatalf("owner annotation %q", ann[sessionOwnerLabel])
+	if ann[sessionOwnerLabel] != "10.1.2.3:40001" || ann[carriesSpecAnn] != "web" {
+		t.Fatalf("annotations %v", ann)
 	}
-	spec := pod["spec"].(map[string]any)
-	if spec["nodeName"] != "node-2" {
-		t.Fatalf("nodeName %v", spec["nodeName"])
+	spec := anyMap(pod["spec"])
+	if spec["nodeName"] != "node-2" || spec["automountServiceAccountToken"] != false {
+		t.Fatalf("nodeName %v, automount %v", spec["nodeName"], spec["automountServiceAccountToken"])
 	}
-	vols := spec["volumes"].([]map[string]any)
-	if len(vols) != 1 || vols[0]["persistentVolumeClaim"].(map[string]any)["claimName"] != "web-data" {
-		t.Fatalf("volumes %v", vols)
+	if !reflect.DeepEqual(spec["imagePullSecrets"], []any{map[string]any{"name": "regcred"}}) || len(anySlice(spec["tolerations"])) != 1 {
+		t.Fatalf("pull secrets %v, tolerations %v", spec["imagePullSecrets"], spec["tolerations"])
 	}
-	c := spec["containers"].([]map[string]any)[0]
-	if c["image"] != "softwarity/plug:2.20.0" {
-		t.Fatalf("image %v", c["image"])
+	vols := anySlice(spec["volumes"])
+	if len(vols) != 2 || anyMap(anyMap(vols[0])["persistentVolumeClaim"])["claimName"] != "web-data" ||
+		anyMap(vols[1])["name"] != plugBinVolume || anyMap(vols[1])["emptyDir"] == nil {
+		t.Fatalf("volumes %v: the claim, and the emptyDir the binary arrives in", vols)
 	}
-	if cmd := c["command"].([]string); len(cmd) != 2 || cmd[1] != "mount-serve" {
-		t.Fatalf("command %v", cmd)
+	c := anyMap(anySlice(spec["containers"])[0])
+	if c["image"] != "registry.example:5000/shop/web@"+testDigest || c["imagePullPolicy"] != "Always" {
+		t.Fatalf("image %v (%v): the workload's, pinned to what its pod runs", c["image"], c["imagePullPolicy"])
 	}
-	if vm := c["volumeMounts"].([]map[string]any); vm[0]["mountPath"] != mountVolumePath {
-		t.Fatalf("volumeMounts %v", vm)
+	if helperBinary != "/.plug/plug-agent" || !reflect.DeepEqual(anyStrings(c["command"]), []string{helperBinary, "mount-serve"}) {
+		t.Fatalf("command %v", c["command"])
+	}
+	var mounts []string
+	for _, m := range anySlice(c["volumeMounts"]) {
+		mounts = append(mounts, anyMap(m)["name"].(string)+"@"+anyMap(m)["mountPath"].(string))
+	}
+	if !reflect.DeepEqual(mounts, []string{"vol@" + mountVolumePath, plugBinVolume + "@" + plugBinDir}) {
+		t.Fatalf("volumeMounts %v", mounts)
 	}
 	env := map[string]string{}
-	for _, e := range c["env"].([]map[string]string) {
-		env[e["name"]] = e["value"]
+	for _, e := range anySlice(c["env"]) {
+		env[anyMap(e)["name"].(string)] = anyMap(e)["value"].(string)
 	}
 	if env[smbUserEnv] != "plug" || env[smbPassEnv] != "s3cret" || env[smbShareEnv] != mountShare || env[smbAllowEnv] != "10.1.2.3" {
 		t.Fatalf("env %v", env)
 	}
 	// On Kubernetes the password stays in the environment: a Secret would
-	// need a verb the manifest's RBAC does not grant.
+	// need a verb the manifest's RBAC does not grant. The refusal is noted
+	// where the binary is, the workload's image may have no /tmp. Nobody
+	// guessed the uid, so the log is told of no fallback.
 	if _, viaFile := env[smbPassFileEnv]; viaFile {
 		t.Fatal("the k8s helper must not be pointed at a password file nothing mounts")
 	}
-	// No node known: nothing pinned, the scheduler decides.
-	free := k8sMountPod("shop", "h", "web", "data", "c", "", "img", "o", "p", nil, ids(1000, 1000), true, nil)
-	if _, pinned := free["spec"].(map[string]any)["nodeName"]; pinned {
-		t.Fatal("an unknown node must not be pinned to \"\"")
+	if env[smbRefusedEnv] != plugBinDir+"/mount-refused" {
+		t.Fatalf("refusal file %q", env[smbRefusedEnv])
+	}
+	if _, told := env[smbNoteEnv]; told {
+		t.Fatalf("a clone runs as the workload by construction, no note: %v", env)
+	}
+	if ports := anySlice(c["ports"]); len(ports) != 1 || anyMap(ports[0])["containerPort"] != float64(1445) {
+		t.Fatalf("ports %v", ports)
+	}
+	// The workload's identity, and nothing else of its securityContext: the
+	// pod's user fields (not its SELinux level), the container's uid and
+	// gid, under the plug pod's own hardening (no escalation, no capability,
+	// the runtime's seccomp profile), which the workload's own escalation
+	// and capability do not loosen.
+	if psc := anyMap(spec["securityContext"]); !reflect.DeepEqual(psc, map[string]any{"runAsNonRoot": true, "fsGroup": float64(2000),
+		"fsGroupChangePolicy": "OnRootMismatch", "supplementalGroups": []any{float64(3000)}}) {
+		t.Fatalf("pod securityContext %v", psc)
+	}
+	sc := anyMap(c["securityContext"])
+	if len(sc) != 5 || sc["runAsUser"] != float64(1000680000) || sc["runAsGroup"] != float64(0) || sc["allowPrivilegeEscalation"] != false ||
+		anyMap(sc["seccompProfile"])["type"] != "RuntimeDefault" {
+		t.Fatalf("container securityContext %v", sc)
+	}
+	if caps := anyMap(sc["capabilities"]); len(caps) != 1 || !reflect.DeepEqual(caps["drop"], []any{"ALL"}) {
+		t.Fatalf("every capability dropped and none added, got %v", caps)
+	}
+	// The init containers: the agent's image, copying itself into /.plug as
+	// the workload's uid, hardened the same way; then the workload's image
+	// writing down its ENV, as the workload's user, with none of the spec's
+	// variables.
+	inits := anySlice(spec["initContainers"])
+	if len(inits) != 2 {
+		t.Fatalf("initContainers %v", inits)
+	}
+	if ie := anyMap(inits[1]); ie["image"] != c["image"] || ie["env"] != nil || ie["envFrom"] != nil ||
+		!reflect.DeepEqual(anyStrings(ie["command"]), []string{helperBinary, "env-dump", imageEnvFile}) ||
+		anyMap(ie["securityContext"])["runAsUser"] != float64(1000680000) {
+		t.Fatalf("image-env init container %v", ie)
+	}
+	ic := anyMap(inits[0])
+	if ic["image"] != "softwarity/plug:2.20.0" || !reflect.DeepEqual(anyStrings(ic["command"]), []string{agentBinary, "copy-self", helperBinary}) {
+		t.Fatalf("init container %v", ic)
+	}
+	if m := anyMap(anySlice(ic["volumeMounts"])[0]); m["name"] != plugBinVolume || m["mountPath"] != plugBinDir {
+		t.Fatalf("init container mounts %v", ic["volumeMounts"])
+	}
+	isc := anyMap(ic["securityContext"])
+	if isc["runAsUser"] != float64(1000680000) || isc["runAsNonRoot"] != true || isc["allowPrivilegeEscalation"] != false ||
+		!reflect.DeepEqual(anyMap(isc["capabilities"]), map[string]any{"drop": []any{"ALL"}}) || anyMap(isc["seccompProfile"])["type"] != "RuntimeDefault" {
+		t.Fatalf("init container securityContext %v", isc)
 	}
 	if labelSafe("web-data") != "web-data" || !strings.HasPrefix(labelSafe("/a/b"), "path-") {
 		t.Fatal("labelSafe")
 	}
-	// The one shape, which a restricted admission lets in (OpenShift's SCC, Pod
-	// Security): the server's port above 1024, the workload's uid and gid said on the
-	// pod, non-root said since it is so, the workload's fsGroup carried over,
-	// and on the container no escalation, no capability, the runtime's seccomp
-	// profile. Would have caught: a containerPort the Service does not target,
-	// a helper writing as another uid than the workload's, a capability left.
-	if ports := c["ports"].([]map[string]any); len(ports) != 1 || ports[0]["containerPort"] != 1445 {
-		t.Fatalf("ports %v", ports)
-	}
-	if _, told := env[smbNoteEnv]; told {
-		t.Fatalf("ids read on the workload's process need no note: %v", env)
-	}
-	psc, _ := spec["securityContext"].(map[string]any)
-	if len(psc) != 4 || psc["runAsUser"] != 1000680000 || psc["runAsGroup"] != 0 || psc["runAsNonRoot"] != true || psc["fsGroup"] != int64(2000) {
-		t.Fatalf("pod securityContext %v", psc)
-	}
-	sc, _ := c["securityContext"].(map[string]any)
-	if len(sc) != 3 || sc["allowPrivilegeEscalation"] != false || sc["seccompProfile"].(map[string]any)["type"] != "RuntimeDefault" {
-		t.Fatalf("container securityContext %v", sc)
-	}
-	if caps := sc["capabilities"].(map[string]any); len(caps) != 1 || !reflect.DeepEqual(caps["drop"], []string{"ALL"}) {
-		t.Fatalf("every capability dropped and none added, got %v", caps)
-	}
-	if _, sysctls := psc["sysctls"]; sysctls {
-		t.Fatal("a port above 1024 needs no sysctl")
-	}
-	// No fsGroup on the workload: none invented.
-	if psc := free["spec"].(map[string]any)["securityContext"].(map[string]any); len(psc) != 3 || psc["runAsUser"] != 1000 || psc["runAsGroup"] != 1000 {
-		t.Fatalf("pod securityContext without fsGroup %v", psc)
-	}
-	// A workload that runs as root: the helper too, runAsNonRoot is not said
-	// (true would be a pod that never starts), and the capabilities a root
-	// a root helper cannot do without are kept (it becomes the volume's owner).
-	root := k8sMountPod("shop", "h", "web", "data", "c", "", "img", "o", "p", nil, ids(0, 0), true, nil)
-	psc = root["spec"].(map[string]any)["securityContext"].(map[string]any)
-	if _, said := psc["runAsNonRoot"]; said || psc["runAsUser"] != 0 || psc["runAsGroup"] != 0 {
-		t.Fatalf("root pod securityContext %v", psc)
-	}
-	rootCaps := root["spec"].(map[string]any)["containers"].([]map[string]any)[0]["securityContext"].(map[string]any)["capabilities"].(map[string]any)
-	if !reflect.DeepEqual(rootCaps["drop"], []string{"ALL"}) || !reflect.DeepEqual(rootCaps["add"], []string{"SETUID", "SETGID"}) {
-		t.Fatalf("a root helper keeps what it needs to become the owner and nothing else: %v", rootCaps)
-	}
 	// Everything the sweep and the Service rely on is the same whoever it runs as.
-	if !reflect.DeepEqual(pod["metadata"], k8sMountPod("shop", "plug-mnt-web-abcd1234", "web", "/data", "web-data", "node-2",
-		"softwarity/plug:2.20.0", "10.1.2.3:40001", "s3cret", []string{"10.1.2.3"}, helperIDs{}, false, nil)["metadata"]) {
-		t.Fatal("labels and annotations must not depend on the ids")
+	other := roundTrip(k8sMountPod("shop", "plug-mnt-web-abcd1234", "web", "/data", "web-data",
+		"softwarity/plug:2.20.0", "10.1.2.3:40001", "s3cret", []string{"10.1.2.3"}, cloneOf(t, nil, nil)))
+	if !reflect.DeepEqual(labels, anyMap(anyMap(other["metadata"])["labels"])) {
+		t.Fatal("labels must not depend on the workload's identity")
 	}
 }
 
-// The pod when nobody could tell the workload's uid (no exec, nothing
-// declared): no uid is named, so the image's user or the platform's stands,
-// and the two capabilities mount-serve needs to become the volume's
-// owner are kept, in case that user is root (as for a workload known to be). The helper's log is told. A uid
-// declared without a gid names the uid alone. Would have caught: a
-// runAsNonRoot on a pod whose image is root (never starts), a runAsUser 0
-// invented, a root helper with no way to become the volume's owner.
-func TestK8sMountPodWithoutAKnownUID(t *testing.T) {
-	pod := k8sMountPod("shop", "h", "web", "data", "c", "", "img", "o", "p", nil, helperIDs{}, false, nil)
-	spec := pod["spec"].(map[string]any)
-	if psc, named := spec["securityContext"]; named {
-		t.Fatalf("nothing is known, nothing is said on the pod: %v", psc)
-	}
-	c := spec["containers"].([]map[string]any)[0]
-	sc := c["securityContext"].(map[string]any)
-	caps := sc["capabilities"].(map[string]any)
-	if !reflect.DeepEqual(caps["drop"], []string{"ALL"}) || !reflect.DeepEqual(caps["add"], []string{"SETUID", "SETGID"}) {
-		t.Fatalf("capabilities %v", caps)
-	}
-	if sc["allowPrivilegeEscalation"] != false || sc["seccompProfile"].(map[string]any)["type"] != "RuntimeDefault" {
-		t.Fatalf("the rest of the securityContext does not move: %v", sc)
-	}
-	note := ""
-	for _, e := range c["env"].([]map[string]string) {
-		if e["name"] == smbNoteEnv {
-			note = e["value"]
+// Who the clone runs as, and the capabilities it keeps, from what the
+// workload's spec says. A non-root uid or runAsNonRoot: the workload's user,
+// no capability, the init container non-root too (a restricted admission
+// asks it of every container), as the workload's uid or, when only the
+// image's USER names it, as nonroot. Root, or nothing said (the image's USER
+// stands, and may be root): SETUID and SETGID kept, for a root mount-serve to
+// become the volume's owner (an image whose entrypoint would drop to its
+// user), and the init container as the pod says. Would have caught: a
+// runAsNonRoot invented on a pod whose image is root (never starts), a
+// restricted pod refused for a capability, an init container a restricted
+// admission refuses.
+func TestK8sMountPodIdentityFollowsTheWorkload(t *testing.T) {
+	type sc = map[string]any
+	for _, tc := range []struct {
+		name               string
+		psc, csc           sc
+		wantAdd            bool
+		wantInitUID        any // nil: none said on the init container
+		wantPodSC, wantCSC sc
+	}{
+		{name: "nothing said", wantAdd: true},
+		{name: "root said", psc: sc{"runAsUser": 0}, wantAdd: true, wantPodSC: sc{"runAsUser": float64(0)}},
+		{name: "the image's non-root USER", psc: sc{"runAsNonRoot": true}, wantInitUID: float64(initNonRootUID),
+			wantPodSC: sc{"runAsNonRoot": true}},
+		{name: "a uid on the container", csc: sc{"runAsUser": 1001}, wantInitUID: float64(1001), wantCSC: sc{"runAsUser": float64(1001)}},
+		{name: "the container's word over the pod's", psc: sc{"runAsUser": 1002, "runAsNonRoot": true}, csc: sc{"runAsUser": 0, "runAsNonRoot": false},
+			wantAdd: true, wantPodSC: sc{"runAsUser": float64(1002), "runAsNonRoot": true}, wantCSC: sc{"runAsUser": float64(0), "runAsNonRoot": false}},
+	} {
+		pod := roundTrip(k8sMountPod("shop", "h", "web", "data", "c", "img", "o", "p", nil, cloneOf(t, tc.psc, tc.csc)))
+		spec := anyMap(pod["spec"])
+		if got := anyMap(spec["securityContext"]); !reflect.DeepEqual(got, map[string]any(tc.wantPodSC)) && (len(got) != 0 || len(tc.wantPodSC) != 0) {
+			t.Errorf("%s: pod securityContext %v, want %v", tc.name, got, tc.wantPodSC)
+		}
+		csc := anyMap(anyMap(anySlice(spec["containers"])[0])["securityContext"])
+		for k, v := range tc.wantCSC {
+			if csc[k] != v {
+				t.Errorf("%s: container %s = %v, want %v", tc.name, k, csc[k], v)
+			}
+		}
+		caps := anyMap(csc["capabilities"])
+		if _, added := caps["add"]; added != tc.wantAdd || !reflect.DeepEqual(caps["drop"], []any{"ALL"}) {
+			t.Errorf("%s: capabilities %v, added want %v", tc.name, caps, tc.wantAdd)
+		}
+		if tc.wantAdd && !reflect.DeepEqual(caps["add"], []any{"SETUID", "SETGID"}) {
+			t.Errorf("%s: a clone that may be root keeps what it needs to become the owner and nothing else: %v", tc.name, caps)
+		}
+		isc := anyMap(anyMap(anySlice(spec["initContainers"])[0])["securityContext"])
+		if isc["runAsUser"] != tc.wantInitUID || (tc.wantInitUID != nil) != (isc["runAsNonRoot"] == true) {
+			t.Errorf("%s: init container securityContext %v, want uid %v", tc.name, isc, tc.wantInitUID)
 		}
 	}
-	if !strings.Contains(note, "image's user") {
-		t.Fatalf("the helper's log must say whose uid it runs as, got %q", note)
-	}
-	half := k8sMountPod("shop", "h", "web", "data", "c", "", "img", "o", "p", nil, helperIDs{uid: 1001, hasUID: true}, false, nil)
-	psc := half["spec"].(map[string]any)["securityContext"].(map[string]any)
-	if len(psc) != 2 || psc["runAsUser"] != 1001 || psc["runAsNonRoot"] != true {
-		t.Fatalf("a declared uid without a gid names the uid alone: %v", psc)
-	}
-	if _, added := half["spec"].(map[string]any)["containers"].([]map[string]any)[0]["securityContext"].(map[string]any)["capabilities"].(map[string]any)["add"]; added {
-		t.Fatal("a declared uid that is not root is a known one: no capability kept")
+}
+
+// The image a clone runs: the workload's, pinned to the digest its pod runs
+// when the runtime reports one for the same repository, whatever the
+// spelling; the spec as written otherwise.
+func TestWorkloadImagePinsToWhatThePodRuns(t *testing.T) {
+	other := "sha256:" + strings.Repeat("f", 64)
+	for _, tc := range []struct{ spec, id, want string }{
+		{"hashicorp/http-echo:1.0.0", "docker.io/hashicorp/http-echo@" + testDigest, "hashicorp/http-echo@" + testDigest},
+		{"nginx", "docker.io/library/nginx@" + testDigest, "nginx@" + testDigest},
+		{"nginx:1.27", "docker-pullable://nginx@" + testDigest, "nginx@" + testDigest},
+		{"index.docker.io/library/nginx:1.27", "docker.io/library/nginx@" + testDigest, "index.docker.io/library/nginx@" + testDigest},
+		{"registry.example:5000/a/b:1", "registry.example:5000/a/b@" + testDigest, "registry.example:5000/a/b@" + testDigest},
+		{"registry.example:5000/a/b", "registry.example:5000/a/b@" + testDigest, "registry.example:5000/a/b@" + testDigest},
+		{"localhost/app:dev", "localhost/app@" + testDigest, "localhost/app@" + testDigest},
+		// Another repository, a locally loaded image, a digest already, nothing reported, a digest cut short.
+		{"mirror.example/b:1", "docker.io/library/b@" + testDigest, "mirror.example/b:1"},
+		{"app:dev", testDigest, "app:dev"},
+		{"app@" + other, "docker.io/library/app@" + testDigest, "app@" + other},
+		{"app:1", "", "app:1"},
+		{"app:1", "docker.io/library/app@sha256:abc", "app:1"},
+	} {
+		if got := workloadImage(tc.spec, tc.id); got != tc.want {
+			t.Errorf("workloadImage(%q, %q) = %q, want %q", tc.spec, tc.id, got, tc.want)
+		}
 	}
 }
 
@@ -666,13 +759,13 @@ func TestK8sMountServiceShape(t *testing.T) {
 	if spec["selector"].(map[string]string)[mountHelperLabel] != "plug-mnt-web-abcd1234" {
 		t.Fatalf("selector %v", spec["selector"])
 	}
-	pod := k8sMountPod("shop", "plug-mnt-web-abcd1234", "web", "/data", "c", "", "img", "o", "p", nil, ids(1000, 1000), true, nil)
+	pod := k8sMountPod("shop", "plug-mnt-web-abcd1234", "web", "/data", "c", "img", "o", "p", nil, cloneOf(t, nil, nil))
 	if pod["metadata"].(map[string]any)["labels"].(map[string]string)[mountHelperLabel] != "plug-mnt-web-abcd1234" {
 		t.Fatal("the pod must carry the label the Service selects")
 	}
 	port := spec["ports"].([]map[string]any)[0]
 	if port["port"] != 445 || port["targetPort"] != 1445 ||
-		pod["spec"].(map[string]any)["containers"].([]map[string]any)[0]["ports"].([]map[string]any)[0]["containerPort"] != port["targetPort"] {
+		anyMap(anySlice(anyMap(roundTrip(pod)["spec"])["containers"])[0])["ports"].([]any)[0].(map[string]any)["containerPort"] != float64(1445) {
 		t.Fatalf("the Service answers 445 and targets the port the container listens on, got %v", port)
 	}
 }
@@ -763,7 +856,7 @@ func TestARefusedSourceReachesMountStatus(t *testing.T) {
 	if got := mountStatus(helper); got != "status running" {
 		t.Errorf("a helper that refused nothing: %q", got)
 	}
-	fa.execAnswers("/usr/local/bin/plug-agent mount-refused", "10.1.0.8 10.0.0.5\n")
+	fa.execAnswers(helperBinary+" mount-refused", "10.1.0.8 10.0.0.5\n")
 	if got, want := mountStatus(helper), "status refused: 10.1.0.8, while only 10.0.0.5 may connect"; got != want {
 		t.Errorf("mount-status = %q, want %q", got, want)
 	}

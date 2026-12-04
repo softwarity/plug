@@ -6,8 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -117,48 +115,6 @@ func namesIn(t *testing.T, tb []byte) []string {
 		out = append(out, h.Name)
 	}
 	return out
-}
-
-// mergeTars combines a Swarm reply's configs (built in-agent) with its secrets
-// (stashed at park), each a tar, into the one tar files-of returns.
-func TestMergeTarsCombinesBoth(t *testing.T) {
-	a := tarFromFiles(map[string][]byte{"/etc/cfg/app.conf": []byte("CFG")})
-	b := tarFromFiles(map[string][]byte{"/run/secrets/tls": []byte("SECRET")})
-	got := namesIn(t, mergeTars(a, b))
-	want := map[string]bool{"etc/cfg/app.conf": true, "run/secrets/tls": true}
-	if len(got) != 2 || !want[got[0]] || !want[got[1]] {
-		t.Fatalf("merged names = %v, want both members", got)
-	}
-	// Either side empty is a no-op that returns the other's entries.
-	if n := namesIn(t, mergeTars(a, nil)); len(n) != 1 || n[0] != "etc/cfg/app.conf" {
-		t.Fatalf("merge with empty = %v", n)
-	}
-}
-
-// The Swarm secret stash lives under the agent's state directory, one file per
-// name, and the boot clear removes every one of them: each was written by a
-// session of this container, and a restart took every session down.
-func TestSwarmSecretStashUnderStateDirAndClearedAtBoot(t *testing.T) {
-	old := swarmSecretStashDir
-	swarmSecretStashDir = filepath.Join(t.TempDir(), "swarm-secrets")
-	defer func() { swarmSecretStashDir = old }()
-
-	p := swarmSecretStash("web")
-	if filepath.Dir(p) != swarmSecretStashDir || filepath.Base(p) != "plug-secrets-web.tar" {
-		t.Fatalf("stash path = %q", p)
-	}
-	if err := os.MkdirAll(swarmSecretStashDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte("TAR"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	clearSwarmSecretStashes()
-	if _, err := os.Stat(p); !os.IsNotExist(err) {
-		t.Fatalf("the stash must be gone after the boot clear, stat err = %v", err)
-	}
-	// Nothing to clear is not an error either.
-	clearSwarmSecretStashes()
 }
 
 // fakeRun answers ls and cat from a script: argv joined by spaces to stdout,

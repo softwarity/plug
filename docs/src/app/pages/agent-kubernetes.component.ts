@@ -49,11 +49,58 @@ import { FileComponent } from '../file/file.component';
         <tr><td><code>endpoints</code> get, create, update, delete</td><td>a served name points at the ONE agent pod holding the session, through Endpoints the agent writes (no selector).</td><td>2.12.0</td><td>"endpoints grant"</td></tr>
         <tr><td><code>discovery.k8s.io/endpointslices</code> list, deletecollection</td><td>a taken-over Service keeps the EndpointSlice Kubernetes built for its pod; kube-proxy routes over every slice, so without this half the requests still reach the deployed pod. The agent deletes it at park.</td><td>2.20.1</td><td>"endpointslices grant", and "taken-over names" still doubled</td></tr>
         <tr><td><code>apps/deployments</code> get, list, patch</td><td><code>plug update</code> rolls the agent's own Deployment so the node re-pulls the tag.</td><td>2.9</td><td>update by hand</td></tr>
-        <tr><td><code>pods</code> get, list · <code>pods/exec</code> get, create</td><td>a plugged process inherits the parked pod's environment (<code>exec cat /proc/1/environ</code>) and its mounted secret files.</td><td>2.16.0</td><td>"exec grant"</td></tr>
+        <tr><td><code>pods</code> get, list · <code>pods/exec</code> get, create</td><td>a plugged process inherits the workload's environment (<code>exec cat /proc/1/environ</code>, or in the plug pod for an image with no shell), and its files when they are copied instead of served.</td><td>2.16.0</td><td>"exec grant"</td></tr>
         <tr><td><code>secrets</code> get, patch, on <code>plug-members</code> only</td><td>an agent deployed with <code>PLUG_ADMISSION=invite</code> keeps its members in that Secret, which the manifest creates empty (<a routerLink="/security" fragment="admission">admission by approval</a>). Unused otherwise.</td><td>2.26.0</td><td>an invite agent refuses to start</td></tr>
-        <tr><td><code>pods</code> create, delete · <code>persistentvolumeclaims</code> get</td><td>the live mount: a helper pod beside the workload serves its PersistentVolumeClaim over SMB for the session; the claim is read to refuse a ReadWriteOncePod one with the reason.</td><td>2.20.0</td><td>"mount grant"</td></tr>
+        <tr><td><code>pods</code> create, delete · <code>persistentvolumeclaims</code> get</td><td>the plug pod (below): a clone of the workload serves its volumes and its Secret, ConfigMap and token files over SMB for the session, and reads a workload whose image has no shell; a claim is read to refuse a ReadWriteOncePod one with the reason.</td><td>2.20.0</td><td>"mount grant"</td></tr>
       </tbody>
     </table>
+
+    <h3 id="plug-pod">The plug pod</h3>
+    <p>
+      For a session, the agent starts one pod beside the workload: a <strong>clone</strong> of it.
+      It runs the workload container's own image, pinned to the digest the workload runs, with its
+      <code>env</code>, <code>envFrom</code>, its Secret, ConfigMap, projected and downwardAPI
+      volumes, its service account, its uid, gid and <code>fsGroup</code>, on its node. Only the
+      command differs: an init container copies plug's static binary into an
+      <code>emptyDir</code>, and the pod runs that binary instead of the application, so nothing
+      of the application starts.
+    </p>
+    <p>
+      It serves, as one SMB share, the workload's PersistentVolumeClaims read-write and its
+      Secret, ConfigMap, token and downwardAPI files read-only, at their paths. The kubelet keeps
+      those files current in the clone as it does in the workload, so a rotated Secret or a
+      renewed token reaches your process within about a minute, and nothing of them is written to
+      your disk. The downwardAPI files carry the workload's values (its name, its labels, its
+      limits). The clone lives as long as the session, and the agent's sweep removes it once the
+      session stops answering. An agent older than 2.34, a machine that cannot mount the share,
+      or a clone that cannot start falls back to the copy made at the start of the session, and
+      the session says why.
+    </p>
+
+    <h3 id="distroless">A workload with no shell</h3>
+    <p>
+      The environment of a workload is read in its running process
+      (<code>exec cat /proc/1/environ</code>): the values it has, Secrets included, and no right to
+      read a Secret is asked for. A <strong>distroless</strong> image has no <code>cat</code>. The
+      agent then reads it in the plug pod, where the runtime has merged the ENV the image declares
+      with the spec's, exactly as for the workload, and the kubelet has resolved
+      <code>envFrom</code>, <code>$(VAR)</code> and <code>optional</code>. What describes the pod
+      itself (a <code>fieldRef</code> such as <code>metadata.name</code> or
+      <code>status.podIP</code>, a <code>resourceFieldRef</code>) is put back to the workload's
+      value. A variable only the image sets to a path inside the image, such as the
+      <code>SSL_CERT_FILE</code> of a distroless base, is left out: that file is not on your
+      machine, and the session names it.
+    </p>
+    <p>
+      When the session has nothing to serve, a clone named <code>plug-read-&lt;name&gt;</code> is
+      started for the read alone and removed by the agent's sweep two minutes after its last use.
+      A Secret the spec names that is not there, or an image that cannot be pulled, stops it, and
+      the session says so in the kubelet's words. Nothing is added to the Role:
+      <code>pods</code> create and <code>pods/exec</code> are the rules above. Without the right
+      to create a pod, the variables come from the spec: literal values, <code>$(VAR)</code> and
+      <code>fieldRef</code> resolved, Secret and ConfigMap references named, empty, and every
+      <code>envFrom</code> source named as not applied.
+    </p>
 
     <h3 id="openshift">OpenShift and OKD</h3>
     <p>
@@ -64,18 +111,18 @@ import { FileComponent } from '../file/file.component';
       from OKD at every commit, installs plug from it and opens sessions through it.
     </p>
     <p>
-      The mount works under the same SCC, with nothing particular to it: the helper has one shape
-      on every cluster. It runs with
-      the uid and gid of the workload whose volume it serves, which the agent reads on the
-      workload's own process (<code>exec cat /proc/1/status</code>, the <code>pods/exec</code> rule
-      above) or, failing that, in its <code>securityContext</code>; it carries the workload's
-      <code>fsGroup</code>, no capability, no privilege escalation, the runtime's seccomp profile.
-      The helper listens on 1445 and the helper's Service answers on 445, the port the client is told.
-      Files are written under the workload's uid, so what you save is what it reads back. On
-      OpenShift and OKD that uid is one of the namespace's range, which is all the SCC asks of a
-      pod that names its own; the same pod passes Pod Security <code>restricted</code> elsewhere.
-      Two cases keep two capabilities (<code>SETUID</code>, <code>SETGID</code>), which a restricted admission refuses: a workload that runs as root, and
-      one whose uid could be read nowhere; the helper then writes as the owner of the volume's root.
+      The plug pod works under the same SCC, with nothing particular to it: it has one shape on
+      every cluster. It runs as the workload: the workload's <code>runAsUser</code>,
+      <code>runAsGroup</code>, <code>fsGroup</code> and <code>supplementalGroups</code>, and,
+      when the spec names no uid, the <code>USER</code> its image declares, as for the workload;
+      no capability, no privilege escalation, the runtime's seccomp profile. It listens on 1445
+      and its Service answers on 445, the port the client is told. Files are written as the
+      workload writes them, so what you save is what it reads back. On OpenShift and OKD that uid
+      is one of the namespace's range, which is all the SCC asks of a pod that names its own; the
+      same pod passes Pod Security <code>restricted</code> elsewhere. One case keeps two
+      capabilities (<code>SETUID</code>, <code>SETGID</code>), which a restricted admission
+      refuses: a workload whose spec does not say it runs as non-root, which may start as root;
+      the server then writes as the owner of the volume's root.
     </p>
 
     <h3>Reaching it</h3>

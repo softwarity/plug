@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 )
@@ -84,9 +85,11 @@ func envNote(format string, a ...any) { envNotes = append(envNotes, fmt.Sprintf(
 
 // dockerEnvOf reads Config.Env of the containers the name resolves to, which
 // docker hands back already resolved (Compose has substituted its ${VAR} and
-// env_file by then) and hands back for a STOPPED container too - the parked
-// one. On Swarm the service spec carries the same list. Secrets are not in
-// either: Swarm mounts them under /run/secrets, and that is where they stay.
+// env_file by then), merged over the image's own ENV, and for a STOPPED
+// container too - the parked one. No exec, so a distroless image is read the
+// same. On Swarm the service spec carries the service's own list and the
+// image's is merged under it (swarmEnvOf). Secrets are not in either: Swarm
+// mounts them under /run/secrets, and that is where they stay (files-of).
 func dockerEnvOf(name string) []string {
 	self, err := dockerSelf()
 	if err != nil {
@@ -94,17 +97,8 @@ func dockerEnvOf(name string) []string {
 	}
 	if self.service != "" && swarmManager() {
 		if own := swarmWorkloadOwner(name, self); own != nil {
-			var s struct {
-				Spec struct {
-					TaskTemplate struct {
-						ContainerSpec struct {
-							Env []string `json:"Env"`
-						} `json:"ContainerSpec"`
-					} `json:"TaskTemplate"`
-				} `json:"Spec"`
-			}
-			if _, err := dockerAPI("GET", "/services/"+own.id, nil, &s); err == nil {
-				return s.Spec.TaskTemplate.ContainerSpec.Env
+			if env, ok := swarmEnvOf(name, own); ok {
+				return env
 			}
 		}
 	}
@@ -115,9 +109,12 @@ func dockerEnvOf(name string) []string {
 	// the name itself finds nothing; the receipt is what finds it.
 	var out []string
 	seen := map[string]bool{}
+	var left []string
 	for _, id := range dockerNameCandidates(name, self) {
 		var insp struct {
-			ID     string `json:"Id"`
+			ID     string        `json:"Id"`
+			Image  string        `json:"Image"`
+			Mounts []dockerMount `json:"Mounts"`
 			Config struct {
 				Env    []string          `json:"Env"`
 				Labels map[string]string `json:"Labels"`
@@ -130,8 +127,50 @@ func dockerEnvOf(name string) []string {
 			continue
 		}
 		seen[insp.ID] = true
-		out = append(out, insp.Config.Env...)
+		env, l := dockerLeaveOutImagePaths(insp.Config.Env, insp.Image, insp.Mounts)
+		out = append(out, env...)
+		left = append(left, l...)
 	}
+	noteLeftOut(name, uniqueSorted(left))
+	return out
+}
+
+// dockerLeaveOutImagePaths applies leaveOutImagePaths to a container's
+// Config.Env, which the daemon has merged over its image's ENV: a key whose
+// value is still the image's is the image's (Compose keeps no record of what
+// it set; one it set to the image's own value is the image's here too, a path
+// of the image either way). The paths handed over are its mounts: the secrets
+// files-of copies and the volumes the live mount serves.
+func dockerLeaveOutImagePaths(env []string, image string, mounts []dockerMount) ([]string, []string) {
+	var img struct {
+		Config struct {
+			Env []string `json:"Env"`
+		} `json:"Config"`
+	}
+	if image == "" {
+		return env, nil
+	}
+	if code, err := dockerAPI("GET", "/images/"+image+"/json", nil, &img); err != nil || code != 200 {
+		return env, nil
+	}
+	paths := []string{secretsMount}
+	for _, m := range mounts {
+		paths = append(paths, m.Destination)
+	}
+	return leaveOutImagePaths(env, imageOnlyByValue(envMapOf(img.Config.Env), nil), paths)
+}
+
+// uniqueSorted is the distinct strings of s, sorted.
+func uniqueSorted(s []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, x := range s {
+		if !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 
@@ -207,54 +246,150 @@ func k8sEnvOf(ns, name string) []string {
 		}
 		return nil
 	}
-	var pod string
-	var containers []string
-	for _, p := range pods {
-		if p.Status.Phase == "Running" {
-			pod = p.Metadata.Name
-			for _, c := range p.Spec.Containers {
-				containers = append(containers, c.Name)
-			}
+	var wpod *k8sWorkloadPod
+	for i := range pods {
+		if pods[i].Status.Phase == "Running" && len(pods[i].Spec.Containers) > 0 {
+			wpod = &pods[i]
 			break
 		}
 	}
-	if pod == "" {
+	if wpod == nil {
 		envNote("note: %s: no Running pod behind selector %s (%d pod(s) seen), so no environment to read", name, labelSelector(sel), len(pods))
 		return nil
 	}
-	if env, code, err := k8sExecEnviron(ns, pod, containers[0]); err == nil {
-		return env
+	pod, container := wpod.Metadata.Name, wpod.Spec.Containers[0].Name
+	if env, code, err := k8sExecEnviron(ns, pod, container); err == nil {
+		raw, _ := k8sRawPod(ns, pod)
+		return k8sLeaveOutImagePaths(ns, name, wpod, raw, nil, env)
 	} else if code == 403 {
 		envNote("note: the agent may not exec into pods in %s, so %s gets its variables from the pod SPEC: "+
 			"values that come from a Secret or ConfigMap arrive empty. Grant it: kubectl -n %s patch role plug-serve-names "+
 			"--type=json -p '[{\"op\":\"add\",\"path\":\"/rules/-\",\"value\":{\"apiGroups\":[\"\"],\"resources\":[\"pods/exec\"],\"verbs\":[\"get\",\"create\"]}}]'", ns, name, ns)
-	} else if strings.Contains(err.Error(), "executable file not found") {
-		// A distroless image: no /bin/cat to run. Nothing to grant, nothing to
-		// fix on the cluster; the spec is what there is, and the note says so.
-		envNote("note: %s's image has no `cat` (distroless), so the running process cannot be read: %s gets its variables from the pod SPEC, "+
-			"and values that come from a Secret or ConfigMap arrive empty", name, name)
+	} else if execNotFound(err) {
+		// A distroless image: no `cat` to run. The kubelet resolves the same
+		// spec into a clone of the workload, its own image, which the agent
+		// reads with its own binary (workloadreader.go): Secrets,
+		// ConfigMaps, envFrom and the image's ENV, all.
+		r, rerr := k8sWorkloadReader(ns, name, wpod, 0)
+		if rerr == nil {
+			raw, perr := k8sRawPod(ns, pod)
+			if perr == nil {
+				env, xerr := k8sReadEnvThrough(ns, r, raw, container)
+				if xerr == nil {
+					envNote("note: %s's image has no `cat` (distroless): its variables were resolved by Kubernetes into the plug pod %s, "+
+						"a clone of it (the same image, the same spec), and read there", name, r.pod)
+					return k8sLeaveOutImagePaths(ns, name, wpod, raw, &r, env)
+				}
+				rerr = xerr
+			} else {
+				rerr = perr
+			}
+		}
+		envNote("note: %s's image has no `cat` (distroless), and reading it through a plug pod failed: %v. %s gets its variables from the pod SPEC", name, rerr, name)
 	} else {
 		envNote("note: reading %s's environment from pod %s failed (%v); using the pod spec instead", name, pod, err)
 	}
-	// The spec fallback.
-	var out, missing []string
-	for _, p := range pods {
-		if p.Metadata.Name != pod {
-			continue
-		}
-		for _, e := range p.Spec.Containers[0].Env {
-			if len(e.ValueFrom) > 0 {
-				missing = append(missing, e.Name)
-				out = append(out, e.Name+"=")
-				continue
-			}
-			out = append(out, e.Name+"="+e.Value)
+	return k8sSpecFallback(ns, name, pod, container)
+}
+
+// k8sLeaveOutImagePaths applies leaveOutImagePaths to what was read of the
+// workload's first container. Which variables are the image's alone is read in
+// a plug pod (k8sImageEnv): r when the environment was read through one, else
+// the one a session's share keeps running. Without one the spec says it: a key
+// it does not declare is the image's, unless an envFrom may have brought it,
+// whose keys are a Secret's or a ConfigMap's to know (k8sImageOnly).
+func k8sLeaveOutImagePaths(ns, name string, wpod *k8sWorkloadPod, raw k8sPodObject, r *workloadReader, env []string) []string {
+	c := podContainer(raw, wpod.Spec.Containers[0].Name)
+	if c == nil {
+		return env
+	}
+	if r == nil {
+		if found, ok := k8sFindClone(ns, name, asString(c["name"])); ok {
+			r = &found
 		}
 	}
-	if len(missing) > 0 {
-		envNote("note: %s: empty because they come from a Secret or ConfigMap: %s", name, strings.Join(missing, ", "))
+	var image map[string]string
+	known := false
+	if r != nil {
+		image, known = k8sImageEnv(ns, *r)
+	}
+	kept, left := leaveOutImagePaths(env, k8sImageOnly(c, image, known), k8sHandedOver(wpod))
+	noteLeftOut(name, left)
+	return kept
+}
+
+// k8sImageOnly is the image-only rule for the container c: by value when the
+// image's ENV is known, else by the spec's names. An envFrom without a prefix
+// may have brought any key, so nothing is the image's alone then; one with a
+// prefix may have brought the keys that start with it.
+func k8sImageOnly(c map[string]any, image map[string]string, known bool) func(k, v string) bool {
+	spec := map[string]bool{}
+	for _, e := range asSlice(c["env"]) {
+		spec[asString(asMap(e)["name"])] = true
+	}
+	if known {
+		return imageOnlyByValue(image, spec)
+	}
+	var prefixes []string
+	for _, f := range asSlice(c["envFrom"]) {
+		p := asString(asMap(f)["prefix"])
+		if p == "" {
+			return func(string, string) bool { return false }
+		}
+		prefixes = append(prefixes, p)
+	}
+	return func(k, _ string) bool {
+		if spec[k] {
+			return false
+		}
+		for _, p := range prefixes {
+			if strings.HasPrefix(k, p) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// k8sHandedOver is every path of the pod plug hands over: the first
+// container's file mounts (what files-of copies or the share serves) and the
+// claims any container mounts (the data volumes).
+func k8sHandedOver(p *k8sWorkloadPod) []string {
+	out := projectableMounts(p.Spec.Volumes, p.Spec.Containers[0].VolumeMounts)
+	claim := map[string]bool{}
+	for _, v := range p.Spec.Volumes {
+		if v.PVC != nil && v.PVC.ClaimName != "" {
+			claim[v.Name] = true
+		}
+	}
+	for _, c := range p.Spec.Containers {
+		for _, m := range c.VolumeMounts {
+			if claim[m.Name] {
+				out = append(out, m.MountPath)
+			}
+		}
 	}
 	return out
+}
+
+// k8sSpecFallback is what the pod spec alone gives: every literal value with
+// its $(VAR) expanded, every fieldRef and resourceFieldRef read off the pod,
+// and, named so the session says it, what only a Secret or a ConfigMap holds:
+// a key reference handed over empty, an envFrom source not applied at all.
+func k8sSpecFallback(ns, name, pod, container string) []string {
+	raw, err := k8sRawPod(ns, pod)
+	if err != nil {
+		envNote("note: %s: pod %s could not be read (%v), so no environment was projected", name, pod, err)
+		return nil
+	}
+	r := specEnv(raw, podContainer(raw, container))
+	if len(r.unresolved) > 0 {
+		envNote("note: %s: empty because they come from a Secret or ConfigMap: %s", name, strings.Join(r.unresolved, ", "))
+	}
+	if len(r.skippedFrom) > 0 {
+		envNote("note: %s: not applied, every variable they hold is missing: envFrom %s", name, strings.Join(r.skippedFrom, ", envFrom "))
+	}
+	return r.vars
 }
 
 func labelSelector(sel map[string]string) string {

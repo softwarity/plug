@@ -6,7 +6,8 @@
 # one takeover each: the workload's variable reaches the command; a variable
 # the caller set with the same key loses to the cluster; --no-env hands over
 # nothing. The 5th field is the same mounted file named by an ARGUMENT at its
-# cluster path, which plug repoints at the copy it brought over. Then --no-env=KEY (one key held back) and -c --env-of (a running
+# cluster path, which plug repoints at the copy it brought over (on Kubernetes,
+# at the workload's share, which serves the file live). Then --no-env=KEY (one key held back) and -c --env-of (a running
 # workload read without parking it). Each session is bounded and ends by
 # itself. Sourced by scripts/ci/e2e-matrix.sh after lib.sh.
 do_workloadenv() {
@@ -62,16 +63,92 @@ do_workloadenv() {
   restored || true
   r4="$(env $noconv perl -e 'alarm 60; exec @ARGV or exit 127' "$PLUG" --host "$ip" --port "$port" -c --env-of "$tname" \
     bash -c "$probe" _ "$certarg" 2>>/tmp/wenv.err | tr -d '\r' | tail -1)"
+  # Kubernetes only: a DISTROLESS workload (tko-dl, no cat, no ls), read with
+  # -c --env-of, so the legs share it without parking it. Its envFrom
+  # ConfigMap, Secret key, fieldRef (the WORKLOAD's pod name, not the plug
+  # pod's) and the $(VAR) built on it, an optional reference to a Secret that
+  # does not exist (absent), its mounted file through the variable and through
+  # an argument. Then what only the workload's IMAGE knows, since the plug pod
+  # it is read through is its clone: ECHO_TEXT, an ENV of http-echo's
+  # Dockerfile, and SSL_CERT_FILE, an ENV of it too that the spec overrides
+  # (the spec's value wins, as in the workload). Elsewhere the field reads as
+  # passed.
+  local r6="skipped" want6="skipped"
+  if [ "$family" = k8s ]; then
+    want6="from-a-configmap/from-a-secret/workload/expanded/absent/from-a-file/from-a-file/hello-world/spec-wins"
+    local dlprobe='echo "${DL_FROM_CM:-unset}/${DL_SECRET:-unset}/$(case "$POD_NAME" in tko-dl-*) echo workload;; *) echo "pod:${POD_NAME:-unset}";; esac)/$([ "$DL_EXPANDED" = "pod=$POD_NAME" ] && echo expanded || echo "not:$DL_EXPANDED")/${DL_OPT-absent}/$(cat "${CERT_FILE:-/none}" 2>/dev/null || echo unset)/$(cat "$1" 2>/dev/null || echo unset)/${ECHO_TEXT:-unset}/${SSL_CERT_FILE:-unset}"'
+    r6="$(env $noconv perl -e 'alarm 120; exec @ARGV or exit 127' "$PLUG" --host "$ip" --port "$port" -c --env-of tko-dl \
+      bash -c "$dlprobe" _ /run/plug-test/ca 2>>/tmp/wenv.err | tr -d '\r' | tail -1)"
+  fi
   # FROM_SECRET is the one that proves the read is of the RUNNING process: on
   # Kubernetes it is a secretKeyRef, which the pod spec cannot answer, so a
   # collector that fell back to the spec (no pods/exec, or a handshake the API
   # server maps to the wrong verb) hands it over empty and this cell goes red.
-  if [ "$r1" = "from-the-cluster/cluster-value/from-a-secret/from-a-file/from-a-file" ] && [ "$r2" = "from-the-cluster/cluster-value/from-a-secret/from-a-file/from-a-file" ] && [ "$r3" = "unset/unset/unset/unset/unset" ] && [ "$r4" = "from-the-cluster/cluster-value/from-a-secret/from-a-file/from-a-file" ] && [ "$r5" = "from-the-cluster/from-the-caller/from-a-secret/from-a-file/from-a-file" ]; then
-    echo "workload env OK: projected ($r1), the CLUSTER wins over the caller ($r2), --no-env hands over nothing ($r3), -c --env-of reads a running one ($r4), --no-env=SHARED_KEY keeps the caller value ($r5); the 4th field is a MOUNTED FILE, projected and read at its path, the 5th the same file named by an argument at its cluster path"
-    sum "**workload env (projected+file, cluster wins, --no-env, --no-env=KEY, -c --env-of)** ✅"
+  if [ "$r1" = "from-the-cluster/cluster-value/from-a-secret/from-a-file/from-a-file" ] && [ "$r2" = "from-the-cluster/cluster-value/from-a-secret/from-a-file/from-a-file" ] && [ "$r3" = "unset/unset/unset/unset/unset" ] && [ "$r4" = "from-the-cluster/cluster-value/from-a-secret/from-a-file/from-a-file" ] && [ "$r5" = "from-the-cluster/from-the-caller/from-a-secret/from-a-file/from-a-file" ] && [ "$r6" = "$want6" ]; then
+    echo "workload env OK: projected ($r1), the CLUSTER wins over the caller ($r2), --no-env hands over nothing ($r3), -c --env-of reads a running one ($r4), --no-env=SHARED_KEY keeps the caller value ($r5); the 4th field is a MOUNTED FILE, projected and read at its path, the 5th the same file named by an argument at its cluster path; distroless ($r6)"
+    sum "**workload env (projected+file, cluster wins, --no-env, --no-env=KEY, -c --env-of, distroless)** ✅"
   else
-    echo "--- workload env FAIL: projected='$r1' (want from-the-cluster/cluster-value/from-a-secret/from-a-file/from-a-file) cluster-wins='$r2' (want from-the-cluster/cluster-value/from-a-secret/from-a-file/from-a-file) no-env='$r3' (want unset/unset/unset/unset/unset) env-of='$r4' (want from-the-cluster/cluster-value/from-a-secret/from-a-file/from-a-file) no-env-key='$r5' (want from-the-cluster/from-the-caller/from-a-secret/from-a-file/from-a-file)"
+    echo "--- workload env FAIL: projected='$r1' (want from-the-cluster/cluster-value/from-a-secret/from-a-file/from-a-file) cluster-wins='$r2' (want from-the-cluster/cluster-value/from-a-secret/from-a-file/from-a-file) no-env='$r3' (want unset/unset/unset/unset/unset) env-of='$r4' (want from-the-cluster/cluster-value/from-a-secret/from-a-file/from-a-file) no-env-key='$r5' (want from-the-cluster/from-the-caller/from-a-secret/from-a-file/from-a-file) distroless='$r6' (want $want6)"
     echo "    --- what plug said across the four sessions ---"; grep -E "^\[plug\]" /tmp/wenv.err | grep -vE "using cluster version|serving |path verified|proving the path" | head -24 | sed "s/^/    /"
-    sum "**workload env (projected+file, caller wins, --no-env, -c --env-of)** ❌: \`$r1\` · \`$r2\` · \`$r3\` · \`$r4\`"; return 1
+    sum "**workload env (projected+file, caller wins, --no-env, -c --env-of)** ❌: \`$r1\` · \`$r2\` · \`$r3\` · \`$r4\` · distroless \`$r6\`"; return 1
+  fi
+  # Kubernetes only: the workload's files are LIVE. A takeover or an --env-of
+  # mounts the workload's share (its Secret and ConfigMap files, its volumes,
+  # served by its clone), so a Secret rotated in the middle of the session is
+  # what the process reads next, once the kubelet has synced it (a minute or
+  # so), without restarting anything. The session's own process rotates this
+  # leg's key of live-files through chaos (in the cluster, reached by name
+  # like any service), then reads $LIVE_DIR/<leg>, repointed at the share,
+  # every 2s for up to 150s. The value is new for every run, so a previous
+  # run's rotation can never pass for this one.
+  if [ "$family" = k8s ]; then
+    local fresh r9
+    fresh="rotated-$leg-$$-$(date +%s)"
+    local liveprobe='f="$LIVE_DIR/'"$leg"'"; before="$(cat "$f" 2>/dev/null)"
+      [ -n "$before" ] || { echo "unread:${LIVE_DIR:-unset}"; exit 0; }
+      curl -s --max-time 15 "http://chaos:8095/rotate-secret?name=live-files&key='"$leg"'&value='"$fresh"'" | grep -q rotated || { echo "not-rotated"; exit 0; }
+      i=0; while [ "$i" -lt 75 ]; do
+        [ "$(cat "$f" 2>/dev/null)" = "'"$fresh"'" ] && { echo "seen after $((i * 2))s"; exit 0; }
+        sleep 2; i=$((i + 1))
+      done; echo "stale:$(cat "$f" 2>/dev/null)"'
+    r9="$(env $noconv perl -e 'alarm 240; exec @ARGV or exit 127' "$PLUG" --host "$ip" --port "$port" -c --env-of live-files \
+      bash -c "$liveprobe" 2>>/tmp/wenv.err | tr -d '\r' | tail -1)"
+    case "$r9" in
+      "seen after "*)
+        echo "workload env OK: a Secret rotated mid-session reached the process through the workload's share, $r9"
+        sum "**workload env, live files (a Secret rotated mid-session, read through the share: $r9)** ✅" ;;
+      *)
+        echo "--- workload env FAIL: the Secret rotated mid-session never reached the process: '$r9' (want 'seen after Ns')"
+        echo "    --- what plug said ---"; grep -E "^\[plug\]" /tmp/wenv.err | grep -vE "using cluster version|serving |path verified|proving the path" | tail -16 | sed "s/^/    /"
+        sum "**workload env, live files** ❌: \`$r9\`"; return 1 ;;
+    esac
+  fi
+  # Swarm only: a DISTROLESS service (tko-dl in e2e/swarm.cluster.yml: no
+  # shell, no ls, no cat). Its secret is read in a reader service of the
+  # agent's own, never in its task; the ENV its IMAGE declares (ECHO_TEXT)
+  # arrives beside its spec's; the spec's SSL_CERT_FILE wins over the image's
+  # and, naming the secret, is repointed at the copy plug brought over; the
+  # config is named by an argument. With -c --env-of on every leg (nothing is
+  # parked, so the legs share it), and taken over (-s) on the Linux leg alone
+  # (one service, so one leg parks it): there it is at 0 replicas while it is
+  # read, with no task to read anything in.
+  if [ "$family" = swarm ]; then
+    local want7="hello-world/from-a-file/from-a-file" r7 r8="skipped" want8="skipped"
+    local swprobe='echo "${ECHO_TEXT:-unset}/$(cat "${SSL_CERT_FILE:-/none}" 2>/dev/null || echo unset)/$(cat "$1" 2>/dev/null || echo unset)"'
+    r7="$(env $noconv perl -e 'alarm 120; exec @ARGV or exit 127' "$PLUG" --host "$ip" --port "$port" -c --env-of tko-dl \
+      bash -c "$swprobe" _ /run/plug-test/ca 2>>/tmp/wenv.err | tr -d '\r' | tail -1)"
+    if [ "$leg" = linux ]; then
+      want8="$want7"
+      r8="$(env $noconv perl -e 'alarm 120; exec @ARGV or exit 127' "$PLUG" --host "$ip" --port "$port" -s "tko-dl:$tfwd:$tfwd" \
+        bash -c "$swprobe" _ /run/plug-test/ca 2>>/tmp/wenv.err | tr -d '\r' | tail -1)"
+    fi
+    if [ "$r7" = "$want7" ] && [ "$r8" = "$want8" ]; then
+      echo "workload env OK on a distroless Swarm service: -c --env-of ($r7), takeover ($r8): the image's ENV, the spec's over the image's, the secret through a reader service, the config through an argument"
+      sum "**workload env, distroless Swarm service (image ENV, secret through a reader service, -c --env-of and -s)** ✅"
+    else
+      echo "--- workload env FAIL on the distroless Swarm service: env-of='$r7' (want $want7) takeover='$r8' (want $want8)"
+      echo "    --- what plug said ---"; grep -E "^\[plug\]" /tmp/wenv.err | grep -vE "using cluster version|serving |path verified|proving the path" | tail -16 | sed "s/^/    /"
+      sum "**workload env, distroless Swarm service** ❌: env-of \`$r7\` · takeover \`$r8\`"; return 1
+    fi
   fi
 }

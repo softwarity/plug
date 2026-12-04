@@ -96,15 +96,21 @@ Options:
                          variables naming it repointed - the process finds its
                          data where its environment says. --mount is the explicit
                          form, at the exact path, for a process that hard-codes one.
-      --no-mount [/a,/b] do NOT mount the workload's volumes; --no-mount /a,/b
-                         leaves out those cluster paths and mounts the rest.
+      --no-mount [/a,/b] bring NOTHING the workload mounts: no volume mounted,
+                         no Secret or ConfigMap file served or copied; the
+                         variables and arguments naming them keep the pod's
+                         paths, for you to provide. --no-mount /a,/b leaves out
+                         what is at or under those cluster paths, files and
+                         volumes alike, and brings the rest.
       --no-repoint       leave your command's ARGUMENTS as written. The secret
-                         and config files the workload mounts are copied into
-                         the session's temp dir when it starts (a Secret
-                         renewed afterwards, by cert-manager say, is seen by
-                         the next session, not this one), and by default an
-                         argument naming one names that copy instead, as the
-                         variables do; one under a volume names the mount:
+                         and config files the workload mounts are brought
+                         over with its volumes: on Kubernetes served LIVE
+                         from its clone (a Secret renewed by cert-manager, a
+                         rotated token, arrives as the pod gets it), elsewhere
+                         copied into the session's temp dir when it starts. By
+                         default an argument naming one names what was brought
+                         instead, as the variables do; one under a volume names
+                         the mount:
                            plug -s ui:443:PORT polyglot --port={PORT} \
                              --ssl-cert=/etc/tls/tls.crt
                          runs with the certificate brought from the pod's

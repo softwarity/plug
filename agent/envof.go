@@ -13,10 +13,12 @@ import (
 // package.json, in the clear, retyped from the deployment.
 //
 // Read from the RUNNING process where the platform allows it (docker inspect
-// hands Config.Env already resolved; on Kubernetes /proc/1/environ inside the
-// parked pod), so what came from a Secret arrives as the pod already has it,
-// with no extra right to read Secrets. The verb answers "KEY=VALUE" lines,
-// one per variable, values as they are; the client does the merging.
+// hands Config.Env already resolved; on Swarm a task's inspect, or the service
+// spec over its image's ENV when no task runs on the agent's node; on
+// Kubernetes /proc/1/environ inside the parked pod), so what came from a
+// Secret arrives as the pod already has it, with no extra right to read
+// Secrets. The verb answers "KEY=VALUE" lines, one per variable, values as
+// they are; the client does the merging.
 
 // envExcluded is what a process must NOT inherit from a container: what
 // describes the container's own runtime rather than the application, and
@@ -103,4 +105,85 @@ func procEnviron(b []byte) []string {
 		}
 	}
 	return out
+}
+
+// leaveOutImagePaths drops the variables only the IMAGE sets whose value is an
+// absolute path, and returns their names, sorted. Such a value names a file of
+// the image (distroless's SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt, a
+// base image's CONFIG_DIR) that is not on the developer's machine, and handed
+// to the local process it breaks what it configures: TLS in Python, curl and
+// OpenSSL fails on a CA bundle that is not there, where without the variable
+// they use the machine's own. Two exceptions. A path under a mount plug hands
+// over (mounts: the workload's file mounts and data volumes) stays, and the
+// client repoints it as it repoints the spec's. A variable the spec, the
+// Compose file or the service sets stays whatever it says: it is the
+// workload's configuration, not its base image's, and a spec SSL_CERT_FILE
+// naming a mounted CA is the case that must arrive. imageOnly tells the two
+// apart, per backend.
+func leaveOutImagePaths(env []string, imageOnly func(k, v string) bool, mounts []string) (kept, left []string) {
+	seen := map[string]bool{}
+	for _, kv := range env {
+		k, v, ok := strings.Cut(kv, "=")
+		if ok && strings.HasPrefix(v, "/") && !envExcluded(k) && !underMount(v, mounts) && imageOnly(k, v) {
+			if !seen[k] {
+				seen[k] = true
+				left = append(left, k)
+			}
+			continue
+		}
+		kept = append(kept, kv)
+	}
+	sort.Strings(left)
+	return kept, left
+}
+
+// underMount: v is one of the paths, or under one.
+func underMount(v string, mounts []string) bool {
+	for _, m := range mounts {
+		m = strings.TrimRight(m, "/")
+		if v == m || strings.HasPrefix(v, m+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// imageOnlyByValue is the rule where the image's ENV is known: a key the image
+// declares, holding the image's very value, that the declared variables
+// (spec) do not name. A key the spec sets to the image's own value is the
+// spec's, and is kept.
+func imageOnlyByValue(image map[string]string, spec map[string]bool) func(k, v string) bool {
+	return func(k, v string) bool {
+		iv, ok := image[k]
+		return ok && iv == v && !spec[k]
+	}
+}
+
+// envMapOf reads KEY=VALUE entries into a map, the last one winning.
+func envMapOf(env []string) map[string]string {
+	m := map[string]string{}
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			m[k] = v
+		}
+	}
+	return m
+}
+
+// envKeysOf is the set of keys KEY=VALUE entries declare.
+func envKeysOf(env []string) map[string]bool {
+	m := map[string]bool{}
+	for _, kv := range env {
+		if k, _, ok := strings.Cut(kv, "="); ok {
+			m[k] = true
+		}
+	}
+	return m
+}
+
+// noteLeftOut says, once, which variables leaveOutImagePaths dropped.
+func noteLeftOut(name string, left []string) {
+	if len(left) > 0 {
+		envNote("note: %s: left out %s: set by the image to a path of the image, which is not on your machine", name, strings.Join(left, ", "))
+	}
 }

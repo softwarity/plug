@@ -15,9 +15,25 @@ machine, live and read-write, for the length of the session, without being
 told which. Each volume lands under the session's temp directory at its
 cluster path (`/tmp/plug-vol-XXXX/opt/geoserver/data_dir`), and the variables
 that name that path are repointed there, so the process finds its data where
-its environment says and knows nothing. `--no-mount` turns it off,
-`--no-mount=/a,/b` leaves those out; `--mount [<name>:]<volume-or-path>[:<local>]`
-is the explicit form, at the exact path, for a process that hard-codes one.
+its environment says and knows nothing.
+
+On Kubernetes the workload's FILES come the same way: its Secret, ConfigMap,
+projected (a service account token for Vault, AWS, GCP) and downwardAPI
+mounts are served live beside its volumes, by one clone of the workload per
+session, as ONE share mounted once (see "The workload's share" below). What
+the kubelet updates in the pod (a rotated Secret, a renewed token) is what
+the process reads next. Elsewhere, and wherever the share cannot be had, the
+files are copied once at session start (files-of), as before.
+
+`--no-mount` means "bring nothing of what the workload mounts": no volume
+mounted, no file served nor copied; the variables and arguments naming those
+cluster paths keep the pod's paths (the developer provides the files), and the
+session says so in one line. `--no-mount=/a,/b` does the same for what is at
+or under those paths, files and volumes alike. The copy is never what
+`--no-mount` falls back to: it is only the automatic fallback when live
+serving is impossible. `--mount [<name>:]<volume-or-path>[:<local>]` is the
+explicit form, at the exact path, for a process that hard-codes one; it keeps
+a helper per volume on every backend.
 
 ## The architecture, and the decisions behind it
 
@@ -71,9 +87,98 @@ process ─ OS's own SMB client ─ 127.0.0.1:<port> (plug's forward) ─ tunnel
   names the mount (`cli/workloadargs.go`; `--no-repoint` leaves them as
   written).
 
+## The workload's share (Kubernetes)
+
+Why: the copy went stale. The kubelet updates a Secret, ConfigMap or
+projected volume in a running pod (not a subPath one) and renews a projected
+service account token, and a copy kept the first one. Worse, a token read in a
+short-lived reader pod (the distroless path) is BOUND to that pod, and the API
+refuses it once the pod is gone. And the copy left the workload's Secrets in
+clear on the developer's disk.
+
+```
+process ─ OS SMB client ─ R (one mount) ─ forward ─ tunnel ─ agent ─ the clone: mount-serve on /.plug/live
+                                                                       /.plug/live/etc/tls     Secret, readOnly
+                                                                       /.plug/live/etc/app     ConfigMap, readOnly
+                                                                       /.plug/live/var/run/…   projected token, readOnly
+                                                                       /.plug/live/data        PVC, as the workload has it
+```
+
+- `mount-workload <name> <agent-port> <password> [<path>,…]`
+  (`agent/mountworkload.go`): ONE clone of the workload for the session
+  (`workloadreader.go`: its image pinned by digest, its env and envFrom, its
+  API-backed volumes, its service account with automount off, its identity,
+  on its node, plug-agent brought by an init container). Every file mount the
+  clone carries is mounted a SECOND time under `/.plug/live/<cluster path>`,
+  `readOnly: true`; every data volume (the claims of any container, what
+  volumes-of lists) there too, as the workload mounts it. One mount-serve
+  serves `/.plug/live` (`PLUG_SMB_ROOT`) as one share. Answers "# " notes
+  (what is not served and why: a path the clone needs for itself, a
+  ReadWriteOncePod claim), then `mounted host=… port=445 share=vol user=plug
+  file=/etc/tls … volume=/data …`; `none` when there is nothing to serve (or no
+  workload behind the name); `error: unsupported: …` off Kubernetes. The
+  paths listed last are left out (`--no-mount=/a,/b`), files and volumes.
+- It is a mount helper like a volume's: named `mountHelperName(name,
+  "_workload", port)`, labelled `plug.mount=1` with the session owner, a
+  Service in front for the name. So `mount-status`, `unmount-volume` (volume
+  token `_workload`), the dial (`mountDialAddr`), the re-provision after a
+  reconnect and the sweep (`sweepMountHelpers`) treat it as any other: its
+  lifetime is the session's, not the reader pod's 2 min TTL.
+- It is also the plug pod env-of and files-of read the workload through when
+  its image has no `cat` (`k8sFindClone`): no reader pod beside it.
+- Read-only by the kernel: a file mount is `readOnly`, so a write through SMB
+  is refused by the clone's kernel (EROFS, "Read-only file system" on the
+  client). A data volume is read-write. The kubelet's `..data` links are
+  relative and inside the share, and smbserver's root is an `os.Root`, which
+  follows a link that stays inside it; the nested mount points are plain
+  directories to it.
+- Downward files say the WORKLOAD's values: every plug pod's downwardAPI item
+  (a downwardAPI volume, a projected one's source) is rewritten to read an
+  annotation of the plug pod, `plug.downward/<n>`, that carries the value the
+  workload's pod has (`downwardItems`). The kubelet writes it as it would the
+  workload's own; the former override of the copied files is gone.
+- Identity: the clone runs as the workload (its securityContext), so what a
+  developer writes to a data volume is the workload's. Started as root, it
+  becomes the owner of the first data volume (`PLUG_SMB_OWNER_OF`); a share of
+  files alone stays as it started.
+- Client (`cli/mountshare.go`): `startMounts` asks for the share first, for
+  each workload whose volumes are mounted by default, and mounts it ONCE at
+  `R = <session dir>/<name>` (a drive letter on Windows), so a cluster path P
+  is R/P, the layout the copy and the per-volume mounts had. The volumes go
+  into `autoMounts` (R/P), the files are recorded by the projection
+  (`recordLiveFiles`: the arguments follow them, and `removeProjectedFiles`
+  only forgets them, never deletes through a mount). One record
+  (`markMounted`), so `plug mounts` ("name (files and volumes)"), the sweep of
+  a dead session's mounts and `plug doctor` cover it. Teardown: unmount R,
+  `unmount-volume <name> _workload <port>`, and the session directory is
+  removed only once no mount point of the session is still mounted.
+- Fallback, which is today's code and no third path: an agent before 2.34
+  ("unknown command", said in one line), a Docker or Swarm agent (said
+  nothing: those backends keep a helper per volume and the copy; a Swarm
+  secret is immutable, a Compose one a host file), a clone that cannot start,
+  or a share this machine cannot mount (said, with the reason, and the clone
+  released). Then: volumes-of, a helper per volume, and files-of copies.
+- Not under `--dockerrun`: its container is given the copy (`-v … :ro`) and a
+  cifs docker volume per data volume, as before.
+
+Image-only variables. The clone (and Swarm's image merge, and Compose's
+inspect) hand over the ENV the IMAGE declares; distroless's
+`SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt` names a file that is not on
+the developer's machine and breaks TLS in Python, curl and OpenSSL. So a
+variable only the image sets, to an absolute path, outside what plug hands
+over, is left out, with one note (`leaveOutImagePaths`, `agent/envof.go`).
+Which ones are the image's: on Kubernetes what a second init container of
+the workload's image, with none of the spec's variables, writes down
+(`/.plug/image.env`, `plug-agent env-dump`), read in a clone when one runs,
+else the spec's names (an envFrom without a prefix may bring any key, so then
+nothing is); on Swarm the image read on the node against the spec's keys; on
+Compose the image's Config.Env, a key whose value is still the image's. A
+variable the spec sets stays, whatever it says.
+
 ## The pieces
 
 Agent (`agent/mount.go`, `agent/mountserve.go`):
+- `mount-workload` - on Kubernetes, the workload's share (above).
 - `volumes-of <name>` - the workload's data-volume paths (never a tmpfs,
   never `/run/secrets`, which files-of owns). Docker: the container's
   `Mounts` (through the same candidates env-of uses: parking receipt, running
@@ -127,7 +232,8 @@ Client (`cli/mount.go`, `cli/mount_{darwin,linux,windows}.go`):
   Linux it clones its mount namespace from this one). It dials its own
   transport, opens a liveness forward (`Expose` of a spec whose local port
   refuses: nothing connects, the agent's sweep only asks whether it answers),
-  asks `volumes-of` for the automatic names (`-s` names and `--env-of`), then
+  asks for each automatic name (`-s` names and `--env-of`) the workload's
+  share (`mount-workload`), and where there is none `volumes-of`, then
   for each mount: `mount-volume`, wait for the helper's port, start the local
   forward, mount, record. A reconnect during that wait moves the liveness
   port: the helper is asked for again under the new one before it is
@@ -164,7 +270,12 @@ Client (`cli/mount.go`, `cli/mount_{darwin,linux,windows}.go`):
   no `vers=` (the dialect is negotiated), lazy detach on a busy unmount.
 
 The wire: `--mount` and `--no-mount` cross the launcher→core exec raw, like
-`-s` and `--no-env`, and are stripped back by `stripLeadingAll`. An agent
+`-s` and `--no-env`, and are stripped back by `stripLeadingAll`. A bare
+`--no-mount` dials nothing for mounts and copies nothing (the projection skips
+files-of); `--no-mount=/a,/b` is passed to `mount-workload` as its last
+argument, dropped from the per-volume list and from a fallback copy
+(`leaveOutCopied`), and the variables and arguments at or under those paths
+are put back to the pod's paths (`mountPolicy.leaves`). An agent
 older than the verbs answers "unknown command": the automatic mounts then
 mount nothing (the session is as before), an explicit `--mount` says which
 version to upgrade to.
@@ -189,6 +300,27 @@ version to upgrade to.
   (Docker Desktop's kernel has cifs built in): the real binary,
   `plug -c --env-of vol-linux` with no flag - `$VOL_DIR` repointed, seed
   read, file written and served by the workload by name.
+- The workload's share on a real cluster (kind, v1.36, a Linux container
+  mounting the clone's port through `kubectl port-forward` with `mount -t
+  cifs`, the options plug's Linux client uses; mounting SMB from the macOS
+  shell under the editor answers EPERM, TCC): a workload with a Secret, a
+  ConfigMap, a downwardAPI volume, a projected token (audience vault, 600 s)
+  and a PVC, running as 1000:1000. Read at their cluster paths under the
+  share; the downward files said the WORKLOAD's name and labels; a write to
+  the Secret's mount refused ("Read-only file system"), a write to the PVC
+  accepted, owned 1000:1000 and read back by the workload. `kubectl patch` of
+  the Secret: the new value through the mounted share 47 s later, without
+  remounting; a ConfigMap patch: in the clone and through the share in the
+  same second (54 s, the kubelet's sync), so the SMB client adds no visible
+  lag (smbserver breaks a level II oplock when the file moves under it). The
+  token was renewed by the kubelet (at 80% of its TTL) and the new one read
+  through the share, bound to the clone, which lives as long as the session.
+  A distroless workload (static-debian12:nonroot): the clone started, its
+  `image.env` named SSL_CERT_FILE, the spec's variable was not in it.
+- In CI, the workload env cell on Kubernetes adds the live files: the
+  session's process rotates its leg's key of the `live-files` Secret through
+  chaos (`/rotate-secret`) and reads the new value through `$LIVE_DIR`,
+  repointed at the share, within 150 s.
 - In CI, the "Live mount" cell on the three families × three OSes: automatic
   (`-c --env-of vol-<os>`, `$VOL_DIR` repointed) and explicit (`--mount`),
   each reading the workload's seed through the mount and writing a file the
@@ -242,3 +374,16 @@ sensitive one.
   mount-status ("no suitable node …") rather than timing out mute.
 - Throughput and per-operation latency are those of SMB over an SSH tunnel:
   fine for a development session, not a data pipeline.
+- The share's files are as fresh as the kubelet makes them (its sync period,
+  about a minute), and a subPath mount is never updated, in the clone as in
+  the workload. A process that keeps a file open keeps reading what it opened.
+- A projected token read through the share is bound to the CLONE, not to the
+  workload's pod: valid while the session lasts, renewed by the kubelet. A
+  verifier that checks the pod name in the token's claims sees the clone's.
+- Two workloads of one session whose share roots would collide (a workload
+  named like the first component of another's fallback volume path) are not
+  guarded against.
+- The image-only rule cannot tell, on Kubernetes without a clone, a key an
+  envFrom without a prefix brought from one the image set: nothing is left
+  out then. With a clone, a key the spec's envFrom sets to the image's very
+  value counts as the image's.

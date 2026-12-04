@@ -120,6 +120,12 @@ import { CodeComponent } from '../code/code.component';
       that helper: its files are the real volume, <strong>nothing is copied</strong>. The helper
       is removed when the session ends, and the workload gets its claim back.
     </p>
+    <p>
+      On Kubernetes the helper is a clone of the workload, its own image and its own spec, and it
+      serves the service's secret and config files the same way, read-only: a certificate renewed
+      or a token rotated during your session reaches your process as it reaches the workload, and
+      none of it is written to your disk.
+    </p>
 
     <h3>What it asks of your machine</h3>
     <p>

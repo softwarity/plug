@@ -258,6 +258,18 @@ func verifyExposed(ex pathVerifier, name string, stopped func() bool) error {
 // user is launching.
 // Returns the transport teardown (a no-op when nothing is exposed).
 func startExposes(cfg config) (func(), error) {
+	// The workload's files, copied into session temps by the projections
+	// below where they are not served live, go with the session: they are a
+	// workload's Secrets in clear.
+	stop, err := armExposes(cfg)
+	if err != nil {
+		removeProjectedFiles()
+		return nil, err
+	}
+	return func() { stop(); removeProjectedFiles() }, nil
+}
+
+func armExposes(cfg config) (func(), error) {
 	// --env-of: the environment of a workload the session does not park,
 	// asked for on its own connection before anything is served. This is how
 	// a -c gets an environment at all, and how a -s borrows another service's
@@ -267,7 +279,7 @@ func startExposes(cfg config) (func(), error) {
 		if err != nil {
 			return nil, err
 		}
-		projectWorkloadEnv(tr, from, cfg.envPolicy)
+		projectWorkloadEnv(tr, from, cfg.envPolicy, cfg.mountPolicy)
 		tr.Close()
 	}
 	if len(cfg.exposes) == 0 {
@@ -478,7 +490,7 @@ func (s *exposeSession) provision(name string) error {
 		// --env-of named another workload: its environment was projected
 		// before the takeover, and the parked one's is not wanted.
 		if !s.cfg.envPolicy.off && s.cfg.envPolicy.from == "" {
-			projectWorkloadEnv(s.tr, name, s.cfg.envPolicy)
+			projectWorkloadEnv(s.tr, name, s.cfg.envPolicy, s.cfg.mountPolicy)
 		}
 	}
 	return nil
@@ -653,7 +665,7 @@ func runCoreInProcess(cfg config, cmdArgs []string) int {
 // sets what the merge rule keeps on this process, so the command inherits it.
 // The agent's stderr notes (a missing right, keys that came through empty) are
 // relayed as info lines: they explain, they do not fail the session.
-func projectWorkloadEnv(tr envExecer, name string, p envPolicy) {
+func projectWorkloadEnv(tr envExecer, name string, p envPolicy, mp mountPolicy) {
 	reply, err := readWorkloadEnv(tr, name)
 	if err != nil {
 		info("%s: could not read the deployed workload's environment (%v); your own applies", name, err)
@@ -670,15 +682,36 @@ func projectWorkloadEnv(tr envExecer, name string, p envPolicy) {
 	for _, n := range reply.notes {
 		info("%s: %s", name, n) // the agent explaining itself
 	}
-	// The mounted secret/configMap files too (a CA in PEM, a keystore): fetched
-	// into a session temp, and the variables that name their cluster path
-	// repointed there so they resolve locally. A miss here does not fail the
-	// session - the variables come through either way, they just may point at a
-	// path that is not on this machine.
+	// The mounted secret/configMap files too (a CA in PEM, a keystore): served
+	// live by the workload's share when the session mounted one (Kubernetes),
+	// else fetched into a session temp; either way the variables that name
+	// their cluster path are repointed there so they resolve locally. A miss
+	// here does not fail the session - the variables come through either way,
+	// they just may point at a path that is not on this machine.
 	vars := reply.vars
-	if dir, paths, ferr := fetchWorkloadFiles(tr, name); ferr != nil {
+	if line := mp.said(name); line != "" {
+		info("%s", line)
+	}
+	if mp.off {
+		// --no-mount: nothing the workload mounts is brought over, not even
+		// copied; the variables keep the pod's paths.
+	} else if sh, ok := workloadShareOf(name); ok {
+		// Served live by the workload's share, mounted by startMounts: no
+		// copy, the variables point into the mount.
+		if len(sh.files) > 0 {
+			var missing []string
+			vars, missing = localizeFileEnv(vars, sh.files, sh.root)
+			// The arguments follow them, as they follow a copy: only when the
+			// environment is projected, so --no-env hands over nothing.
+			recordLiveFiles(name, sh.root, sh.files)
+			info("%s: %d mounted file path(s) served live under %s and repointed", name, len(sh.files), sh.root)
+			for _, k := range missing {
+				info("%s: %s keeps the pod's path: the file it names is not in the share", name, k)
+			}
+		}
+	} else if dir, paths, ferr := fetchWorkloadFiles(tr, name); ferr != nil {
 		info("%s: could not read the workload's mounted files (%v); a variable that names one may not resolve locally", name, ferr)
-	} else if dir != "" {
+	} else if paths = leaveOutCopied(dir, paths, mp); dir != "" && len(paths) > 0 {
 		var missing []string
 		vars, missing = localizeFileEnv(vars, paths, dir)
 		// The command's arguments follow the same files, once every
@@ -699,6 +732,13 @@ func projectWorkloadEnv(tr envExecer, name string, p envPolicy) {
 			where = append(where, m.cluster+" → "+m.local)
 		}
 		info("%s: %d volume(s) mounted live and repointed: %s", name, len(mounts), strings.Join(where, ", "))
+	}
+	// What --no-mount=/a,/b left out keeps the pod's path, even where it sits
+	// inside a mount that was brought (a file of a served Secret).
+	for i, kv := range reply.vars {
+		if _, v, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(v, "/") && mp.leaves(v) {
+			vars[i] = kv
+		}
 	}
 	set, kept, empty := mergeWorkloadEnvWithEmpty(vars, os.Environ(), p)
 	applyWorkloadEnv(set)

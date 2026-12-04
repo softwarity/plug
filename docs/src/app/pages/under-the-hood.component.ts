@@ -213,24 +213,34 @@ import { RouterLink } from '@angular/router';
       to keep YOUR value for a key), <code>--env-of &lt;name&gt;</code> to take another
       workload's instead (a <code>-c</code> script with a service's credentials, a <code>-s</code>
       borrowing its neighbour's). Its <strong>mounted secret and config files</strong> come too - a
-      CA in PEM, a keystore - read through the same exec, with the image's own <code>ls</code>
-      and <code>cat</code>, materialised for the session and the variables that name their path
-      repointed, with no FUSE mount (or mounted at their exact path under
-      <code>--dockerrun</code>). The command's <strong>arguments</strong> are repointed by the same
+      CA in PEM, a keystore, a token - and the variables that name their path are repointed. On
+      Kubernetes they are served <strong>live</strong> by the plug pod, a clone of the workload,
+      together with its volumes: a Secret renewed or a token rotated during the session reaches
+      your process within about a minute, and nothing of them lands on your disk
+      (<a routerLink="/kubernetes" fragment="plug-pod">details</a>). Elsewhere, or when the share
+      cannot be mounted, they are read through the same exec with the image's own
+      <code>ls</code> and <code>cat</code> and copied for the session (or mounted at their exact
+      path under <code>--dockerrun</code>), and a Secret renewed afterwards is seen by the next
+      session. The command's <strong>arguments</strong> are repointed by the same
       rule: an argument that is such a path, or the value after the first <code>=</code> of a
-      <code>--opt=</code> or <code>-Dkey=</code>, names the copy, so
+      <code>--opt=</code> or <code>-Dkey=</code>, names the file plug brings over, so
       <code>--ssl-cert=/etc/tls/tls.crt</code> works as written; never a piece of a longer argument
-      nor a <code>sh -c</code> line, and <code>--no-repoint</code> leaves them all as written. The
-      files are copied when the session starts: a Secret renewed afterwards is seen by the next
-      session. A file that cannot be read (an image with neither command) is
+      nor a <code>sh -c</code> line, and <code>--no-repoint</code> leaves them all as written. On
+      Kubernetes, an image with neither command (distroless) is read in the plug pod, which runs
+      that image with plug's own binary standing in for <code>cat</code> and <code>ls</code>, so
+      the ENV the image declares comes too
+      (<a routerLink="/kubernetes" fragment="distroless">details</a>).
+      A file that still cannot be read is
       named when the session starts, and the variable that names it keeps the pod's path. And its <strong>data volumes</strong> - a Docker volume,
       a bind, a PersistentVolumeClaim - are <strong>mounted on your machine, live and
       read-write</strong>, for the session, by default: the agent starts a helper beside the
-      workload (its own image, with the volume mounted, serving it over SMB), plug reaches it
+      workload, serving it over SMB (on Kubernetes the plug pod, a clone of the workload that
+      serves its secret and config files with its volumes; on Docker and Swarm the agent's image,
+      with the volume mounted), plug reaches it
       through the tunnel like any service and mounts it with the SMB client the OS already has -
       nothing to install, on macOS, Linux and Windows (a drive letter there). Each volume lands under the session's directory at its cluster path,
       the variables naming it repointed, so the process finds its data where its environment
-      says; <code>--no-mount</code> opts out, <code>--mount /data</code> puts one at the exact path.
+      says; <code>--no-mount</code> brings none of it, files included, <code>--mount /data</code> puts one at the exact path.
       The helper is tied to the session as the name is: reaped by the agent when the session
       dies, re-provisioned after a reconnect with the mount left untouched. The peers those variables name the Kubernetes way,
       <code>rabbitmq.shop.svc.cluster.local</code>, resolve through plug like the bare name does,

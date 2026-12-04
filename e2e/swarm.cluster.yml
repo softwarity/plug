@@ -354,6 +354,26 @@ services:
     networks: [internal]
     deploy: { replicas: 2 }
 
+  # A DISTROLESS takeover target: http-echo is FROM scratch, no shell, no ls,
+  # no cat, and it declares in its IMAGE what its service spec does not carry
+  # (ENV ECHO_TEXT=hello-world, ENV SSL_CERT_FILE=/etc/ssl/certs/...). The
+  # workload env cell reads it with -c --env-of on every leg, and the Linux leg
+  # also takes it over (-s), which scales it to 0: its secret is read in a
+  # reader service of the agent's own either way (swarmreader.go), its ENV
+  # from its task or from its image, and the spec's SSL_CERT_FILE wins over
+  # the image's. One replica: nothing balances across it.
+  tko-dl:
+    image: hashicorp/http-echo:1.0.0
+    command: ["-listen=:5679", "-text=deployed-tko-dl"]
+    environment:
+      SSL_CERT_FILE: /run/secrets/tkosecret
+    configs:
+      - source: tkofile
+        target: /run/plug-test/ca
+    secrets: [tkosecret]
+    networks: [internal]
+    deploy: { replicas: 1 }
+
 configs:
   rabbitmq_conf:
     file: ./services/rabbitmq/rabbitmq.conf
@@ -369,10 +389,11 @@ configs:
     file: ./tkofile.txt
 
 secrets:
-  # The SECRET canary: a Swarm secret is a file only inside a running task, so
-  # the agent reads it at PARK time (swarmStashSecrets) before the scale-down and
-  # stashes it for files-of. This is what the e2e's CERT_FILE points at, so the
-  # cell proves the read-at-park path, not just the config one.
+  # The SECRET canary: a Swarm secret is a file only inside a task that
+  # declares it, so the agent reads it in a reader service of its own that
+  # declares it too (swarmreader.go), which needs no task of the workload: the
+  # takeover has scaled it to 0 by then. This is what the e2e's CERT_FILE points
+  # at, so the cell proves the reader path, not just the config one.
   tkosecret:
     file: ./tkofile.txt
 

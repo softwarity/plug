@@ -48,6 +48,10 @@ func liveMounts(records []mountRecord, alive func(int) bool, mounted func(string
 		if i := strings.LastIndex(r.spec, ":"+r.path); i > 0 && strings.HasSuffix(r.spec, r.path) {
 			volume = r.spec[:i]
 		}
+		// A workload's share is its files and volumes, not one volume.
+		if n, ok := strings.CutSuffix(volume, ":"+workloadShareVolume); ok {
+			volume = n + " (files and volumes)"
+		}
 		session := fmt.Sprintf("pid %d", r.pid)
 		if r.auto {
 			session += ", automatic"

@@ -124,3 +124,29 @@ func untar(raw []byte, dir string) error {
 		}
 	}
 }
+
+// leaveOutCopied applies --no-mount=/a,/b to a copy fetchWorkloadFiles made:
+// what is at or under a path left out is deleted from dir (it holds Secrets in
+// clear, and nothing will name it), a mount path left out whole is dropped
+// from the list, and dir itself goes when nothing is left in the list. A bare
+// --no-mount never gets here: it copies nothing.
+func leaveOutCopied(dir string, paths []string, mp mountPolicy) []string {
+	if dir == "" || len(mp.drop) == 0 {
+		return paths
+	}
+	for d := range mp.drop {
+		if d = strings.TrimRight(d, "/"); d != "" {
+			_ = os.RemoveAll(filepath.Join(dir, filepath.FromSlash(d)))
+		}
+	}
+	var kept []string
+	for _, p := range paths {
+		if !mp.leaves(p) {
+			kept = append(kept, p)
+		}
+	}
+	if len(kept) == 0 {
+		_ = os.RemoveAll(dir)
+	}
+	return kept
+}

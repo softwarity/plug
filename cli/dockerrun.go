@@ -223,9 +223,23 @@ func dockerProjection(cfg config, exposes []string, sessionDir string) (flags, e
 	// shell - so only the policy's drops apply; a -e the user writes wins
 	// because docker reads the env files first and the -e flags after them.
 	set, _, _ := mergeWorkloadEnvWithEmpty(reply.vars, nil, cfg.envPolicy)
-	dir, paths, ferr := fetchWorkloadFiles(tr, src)
-	if ferr != nil {
-		info("%s: could not read the workload's mounted files (%v); the container starts without them", src, ferr)
+	// --no-mount: what it leaves out is not copied either; the container
+	// has the pod's paths, for the user to mount.
+	var dir string
+	var paths []string
+	if line := cfg.mountPolicy.said(src); line != "" {
+		info("%s", line)
+	}
+	if !cfg.mountPolicy.off {
+		var ferr error
+		dir, paths, ferr = fetchWorkloadFiles(tr, src)
+		if ferr != nil {
+			info("%s: could not read the workload's mounted files (%v); the container starts without them", src, ferr)
+		}
+		paths = leaveOutCopied(dir, paths, cfg.mountPolicy)
+		if len(paths) == 0 {
+			dir = ""
+		}
 	}
 	paths = leaveUserMounts(src, paths, cfg.dockerTargets)
 	envFile := filepath.Join(sessionDir, dockerRunEnvName)
