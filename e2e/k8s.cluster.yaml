@@ -196,17 +196,18 @@ spec:
     metadata: { labels: { app: mosquitto } }
     spec:
       containers:
-        # 2.0.22, the last image of before November 2026, on Kubernetes only:
-        # the images rebuilt then (2.0.23, 2.1.x, so the moving tags 2 and 2.0)
-        # exit on the runners' kind clusters with "Unable to open config file",
-        # a ConfigMap and a file the broker wrote itself in /tmp alike, while
-        # they start on Compose and Swarm on the same runners and on a local
-        # kind. The broker writes its two-line configuration and runs as its
-        # own user: nothing mounted, nothing to chown. The e2e only needs a
-        # broker that speaks MQTT; see e2e/images.txt for moving back.
+        # The broker runs as a COPY of its binary, at a path of its own. The
+        # runners moved to Ubuntu 26.04 in November 2026, whose AppArmor
+        # attaches a profile by executable path: the kind node is a
+        # privileged, unconfined container, so /usr/sbin/mosquitto started in
+        # a pod took the host's profile for that path and could open no
+        # configuration at all (2.0 and 2.1, a ConfigMap and a file in /tmp
+        # alike), while Docker's own profile on Compose and Swarm never
+        # switches. It writes its two-line configuration and starts as its own
+        # user. The e2e only needs a broker that speaks MQTT.
         - name: mosquitto
-          image: eclipse-mosquitto:2.0.22
-          command: ["sh", "-c", "printf 'listener 1883\\nallow_anonymous true\\n' > /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf"]
+          image: eclipse-mosquitto:2
+          command: ["sh", "-c", "cp /usr/sbin/mosquitto /tmp/broker && printf 'listener 1883\\nallow_anonymous true\\n' > /tmp/broker.conf && exec /tmp/broker -c /tmp/broker.conf"]
           securityContext: { runAsUser: 1883, runAsGroup: 1883 }
           ports: [{ containerPort: 1883 }]
           readinessProbe: { tcpSocket: { port: 1883 }, periodSeconds: 2 }

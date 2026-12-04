@@ -76,7 +76,7 @@ do_workloadenv() {
   local r6="skipped" want6="skipped"
   if [ "$family" = k8s ]; then
     want6="from-a-configmap/from-a-secret/workload/expanded/absent/from-a-file/from-a-file/hello-world/spec-wins"
-    local dlprobe='echo "${DL_FROM_CM:-unset}/${DL_SECRET:-unset}/$(case "$POD_NAME" in tko-dl-*) echo workload;; *) echo "pod:${POD_NAME:-unset}";; esac)/$([ "$DL_EXPANDED" = "pod=$POD_NAME" ] && echo expanded || echo "not:$DL_EXPANDED")/${DL_OPT-absent}/$(cat "${CERT_FILE:-/none}" 2>/dev/null || echo unset)/$(cat "$1" 2>/dev/null || echo unset)/${ECHO_TEXT:-unset}/${SSL_CERT_FILE:-unset}"'
+    local dlprobe='echo "${DL_FROM_CM:-unset}/${DL_SECRET:-unset}/$(case "$POD_NAME" in (tko-dl-*) echo workload;; (*) echo "pod:${POD_NAME:-unset}";; esac)/$([ "$DL_EXPANDED" = "pod=$POD_NAME" ] && echo expanded || echo "not:$DL_EXPANDED")/${DL_OPT-absent}/$(cat "${CERT_FILE:-/none}" 2>/dev/null || echo unset)/$(cat "$1" 2>/dev/null || echo unset)/${ECHO_TEXT:-unset}/${SSL_CERT_FILE:-unset}"'
     r6="$(env $noconv perl -e 'alarm 120; exec @ARGV or exit 127' "$PLUG" --host "$ip" --port "$port" -c --env-of tko-dl \
       bash -c "$dlprobe" _ /run/plug-test/ca 2>>/tmp/wenv.err | tr -d '\r' | tail -1)"
   fi
