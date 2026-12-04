@@ -24,6 +24,22 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=scripts/ci/build-e2e-images.sh
 . "$root/scripts/ci/build-e2e-images.sh"
 
+# kind_load puts images into the kind node as the runner's platform only.
+# `kind load docker-image` imports with --all-platforms, and a Docker on the
+# containerd image store keeps a multi-arch image's whole index but only the
+# content of the platform it pulled: the import then stops on the first
+# manifest it cannot find (the arm64 one of hashicorp/http-echo, on an amd64
+# runner, in December 2026, when a new month's image cache was pulled afresh).
+# Saved with --platform, the archive names only what is there.
+kind_load() {
+  local platform archive
+  platform="$(docker version -f '{{.Server.Os}}/{{.Server.Arch}}')"
+  archive="$(mktemp)"
+  docker save --platform "$platform" -o "$archive" "$@"
+  kind load image-archive "$archive"
+  rm -f "$archive"
+}
+
 # Two phases (see "Prepare the cluster" in _cluster.yml): `prepare` is all that
 # does not need the tested image, the kind cluster and the images it runs, and
 # runs while ci.yml is still building that image; the serve phase loads the
@@ -58,13 +74,13 @@ kind create cluster --config "$root/e2e/kind-config.yaml" --wait 120s
 
 build_service_images
 echo "=== load them into kind ==="
-kind load docker-image "${service_images[@]}"
+kind_load "${service_images[@]}"
 # And the fixtures' Docker Hub images, which the workflow loaded on this runner
 # from the Actions cache (e2e/images.txt): pulled by kind's own containerd they
 # would each be one more anonymous Docker Hub pull, six clusters a run.
 local fixtures
 mapfile -t fixtures < <(bash "$root/scripts/ci/image-cache.sh" runtime "$root/e2e/images.txt")
-kind load docker-image "${fixtures[@]}"
+kind_load "${fixtures[@]}"
 }
 
 if [ "${1:-}" = prepare ]; then
@@ -76,7 +92,7 @@ kind get clusters 2>/dev/null | grep -qx kind || prepare
 require_agent_image
 cd "$root/e2e"
 echo "=== load the tested image into kind ==="
-kind load docker-image softwarity/plug:e2e
+kind_load softwarity/plug:e2e
 
 echo "=== deploy the agent (the PUBLISHED manifest, this commit's image) ==="
 # This rewrite is the only thing standing between the three k8s legs and a run
