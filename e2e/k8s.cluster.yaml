@@ -558,7 +558,7 @@ spec:
             - { name: data, mountPath: /data }
         - name: owners
           image: busybox:1.37
-          command: ["sh", "-c", "mkdir -p /www && (while :; do ls -ln /data > /www/owners.txt.new && mv /www/owners.txt.new /www/owners.txt; sleep 1; done) & exec httpd -f -p 8123 -h /www"]
+          command: ["sh", "-c", "mkdir -p /www; (while :; do ls -ln /data > /www/owners.txt.new && mv /www/owners.txt.new /www/owners.txt; sleep 1; done) & exec httpd -f -p 8123 -h /www"]
           ports: [{ containerPort: 8123 }]
           volumeMounts:
             - { name: data, mountPath: /data, readOnly: true }
