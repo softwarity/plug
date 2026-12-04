@@ -242,7 +242,7 @@ services:
       retries: 30
 
   mosquitto:
-    image: eclipse-mosquitto:2
+    image: eclipse-mosquitto:2.0
     configs:
       - { source: mosquitto_conf, target: /mosquitto/config/mosquitto.conf }
     networks: [internal]

@@ -197,7 +197,7 @@ spec:
     spec:
       containers:
         - name: mosquitto
-          image: eclipse-mosquitto:2
+          image: eclipse-mosquitto:2.0
           ports: [{ containerPort: 1883 }]
           volumeMounts:
             - { name: config, mountPath: /mosquitto/config/mosquitto.conf, subPath: mosquitto.conf }

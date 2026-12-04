@@ -13,6 +13,11 @@
 # is the kernel's, 7.0.14 and later; move back to 8 once the runners have it.
 # The e2e only needs a server that speaks the wire protocol.
 #
+# eclipse-mosquitto:2.0, not 2: 2.1.4 (November 2026) exits on the kind
+# clusters of the runners with "Unable to open config file" for the ConfigMap
+# it is given, while it starts on a local kind and under Docker. The e2e only
+# needs a broker that speaks MQTT; move back to 2 once 2.1 is understood.
+#
 # Not here: softwarity/plug's own images (this commit's, pulled by the
 # workflow; the previous release, resolved at run time).
 hashicorp/http-echo:1.0.0
@@ -22,6 +27,6 @@ postgres:18-alpine
 redis:8-alpine
 mongo:7
 rabbitmq:4
-eclipse-mosquitto:2
+eclipse-mosquitto:2.0
 golang:1.26-bookworm build
 alpine:3.24 build
