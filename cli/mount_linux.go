@@ -62,17 +62,10 @@ func unmountSMBShare(path string) error {
 	return nil
 }
 
-// unmountOrphanSMB unmounts what a dead session left: its server died with
-// it, so forced first, and detached when even that is refused.
-func unmountOrphanSMB(path string) error {
-	if !mountedAt(path) {
-		return nil
-	}
-	if err := unix.Unmount(path, unix.MNT_FORCE); err == nil {
-		return nil
-	}
-	return unix.Unmount(path, unix.MNT_DETACH)
-}
+// unmountOrphanSMB unmounts what a dead session left as any other share: a
+// plain unmount, detached when refused. Not forced: on CIFS a forced unmount
+// whose server is gone waits on that server, where the plain one does not.
+func unmountOrphanSMB(path string) error { return unmountSMBShare(path) }
 
 func mountedAt(path string) bool {
 	var st, parent syscall.Stat_t
