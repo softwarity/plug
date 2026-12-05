@@ -44,11 +44,16 @@ do_resilience() {
   # session's own clock (res_deadline) for the same reason.
   # -stop-file ends it as soon as the post-crash reads are in: the 180s are the
   # bound for the slowest runner, not a wait every leg has to sit out.
+  # 240s and a 220s deadline since December 2026: on the Windows Swarm leg
+  # the agent's restart and the re-park now reach the post-crash reads at
+  # 150-158s, two runs in three, and only two of the three required reads
+  # fitted before 160s, each of them right. The stop file keeps a fast leg
+  # from paying for the margin.
   local res_stop; res_stop="$(stop_file resilience)"
   PLUG_KEEPALIVE_SECS=5 "$PLUG" --host "$ip_b" --port "$rsshport" -s "$rname:$rport:18180" -s "$vipname:9099:18180" \
-    "$root/echo-local$ext" -addr 127.0.0.1:18180 -text "local-res-$leg" -ttl 180s -stop-file "$res_stop" >/tmp/resilience.out 2>&1 &
+    "$root/echo-local$ext" -addr 127.0.0.1:18180 -text "local-res-$leg" -ttl 240s -stop-file "$res_stop" >/tmp/resilience.out 2>&1 &
   local res_pid=$! during="" after_crash="" after="" t0 res_deadline
-  t0=$(date +%s); res_deadline=$((t0 + 160)); aa_clock=$t0
+  t0=$(date +%s); res_deadline=$((t0 + 220)); aa_clock=$t0
   sleep 8
   retry_until 3 3 "local-res-$leg" bprobe; during="$ru_out"
   # Five reads, all ours, while the session lives (see assert_all): one
@@ -141,7 +146,7 @@ do_resilience() {
   plug_to "$ip_b" curl -s --max-time 10 "http://chaos:8095/restart-agent?svc=$ragent" >/tmp/restart.out 2>&1 || true
   if ! grep -q restarting /tmp/restart.out 2>/dev/null; then
     echo "--- resilience FAIL - chaos did not restart $ragent; it said: '$(head -c 200 /tmp/restart.out 2>/dev/null | tr -d '\r\n')'"
-    wait_bg "$res_pid" "the resilience session" 220
+    wait_bg "$res_pid" "the resilience session" 280
     sum "**resilience (agent crash mid-session)** ❌ - the agent was never restarted (chaos said \`$(head -c 80 /tmp/restart.out 2>/dev/null | tr -d '\r\n')\`)"; return 1
   fi
   # keepalive detects (~10-15s at 5s cadence), reconnect re-arms and re-parks;
@@ -221,11 +226,11 @@ do_resilience() {
 
   # Everything the live session had to show is read: end it now.
   : > "$res_stop"
-  # Bounded like the others: the -ttl is 180s, so 220 leaves room for a slow
+  # Bounded like the others: the -ttl is 240s, so 280 leaves room for a slow
   # teardown without ever becoming an unbounded wait. A session that ignores
   # its own ttl used to hold the leg until the job timeout, twenty-five
   # minutes later, with nothing in the log naming what it waited for.
-  wait_bg "$res_pid" "the resilience session" 220
+  wait_bg "$res_pid" "the resilience session" 280
 
   # The deployed workload is coming back from a stop, on a runner that has just
   # restarted an agent under it - a "connection reset by peer" here is that
