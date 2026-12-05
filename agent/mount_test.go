@@ -861,3 +861,32 @@ func TestARefusedSourceReachesMountStatus(t *testing.T) {
 		t.Errorf("mount-status = %q, want %q", got, want)
 	}
 }
+
+// An agent embedded in a gateway has no Deployment of plug's to read its image
+// off: the plug pods take plug's binary from the image published for its
+// release, the flavour dropped. A build that is no release has none.
+func TestReleaseTag(t *testing.T) {
+	for v, want := range map[string]string{
+		"2.34.0":         "2.34.0",
+		"2.34.0-hosted":  "2.34.0",
+		"10.1.12":        "10.1.12",
+		"dev+9f2a1c":     "",
+		"2.34":           "",
+		"2.34.0-rc1":     "",
+		"unknown":        "",
+		"2.34.0-hosted ": "",
+	} {
+		if got := releaseTag(v); got != want {
+			t.Errorf("releaseTag(%q) = %q, want %q", v, got, want)
+		}
+	}
+}
+
+// The embedder's image wins over anything the agent would read, and no API is
+// asked for it.
+func TestK8sHelperImageEmbedderFirst(t *testing.T) {
+	t.Setenv(mountImageEnv, "mirror.local/plug:2.34.0")
+	if got, err := k8sHelperImage(); err != nil || got != "mirror.local/plug:2.34.0" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}

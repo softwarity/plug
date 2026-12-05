@@ -799,11 +799,11 @@ func k8sEnsureReaderPod(ns, name string, wpod *k8sWorkloadPod, wc int, now time.
 	if w.image == "" {
 		return workloadReader{}, fmt.Errorf("pod %s names no image for its container %s", wpod.Metadata.Name, wpod.Spec.Containers[wc].Name)
 	}
-	_, _, image, _, err := k8sAgentDeployment()
-	if err != nil || image == "" {
-		return workloadReader{}, fmt.Errorf("cannot tell this agent's image, which brings the reader pod its binary (%v)", err)
+	image, err := k8sHelperImage()
+	if err != nil {
+		return workloadReader{}, fmt.Errorf("cannot tell the image that brings the reader pod plug's binary (%v)", err)
 	}
-	body := k8sReaderPod(ns, pod, name, mountImage(image), w, now)
+	body := k8sReaderPod(ns, pod, name, image, w, now)
 	code, err := k8sAPI("POST", "/api/v1/namespaces/"+ns+"/pods", body, nil)
 	switch {
 	case code == 403:

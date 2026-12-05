@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -256,6 +257,49 @@ func workloadIDs(status string, declared helperIDs) (ids helperIDs, read bool) {
 // container brings the binary from): the agent's own, since the server is in
 // plug-agent, unless an embedder says otherwise (the same reasoning as
 // signpostImage, and the same shape).
+// publishedImage is where plug publishes its image, the one every plug pod
+// can take the agent's binary from.
+const publishedImage = "docker.io/softwarity/plug"
+
+// k8sHelperImage is the image a plug pod on Kubernetes takes plug's binary
+// from (the init container's copy-self, a volume's helper): the embedder's
+// PLUG_MOUNT_IMAGE when it names one; else the agent's own image, read off its
+// Deployment (app=plug); else the image plug published for this agent's
+// release. The last one is what an agent embedded in a gateway gets: the
+// gateway's Deployment is its own, neither labelled app=plug nor running
+// plug's image, and the agent in it is a release's code ("2.34.0-hosted" is
+// 2.34.0's). Only a build that is no release (dev+…) and no Deployment to
+// read leaves nothing, and the error says which knob names one.
+func k8sHelperImage() (string, error) {
+	if img := strings.TrimSpace(os.Getenv(mountImageEnv)); img != "" {
+		return img, nil
+	}
+	_, _, img, _, err := k8sAgentDeployment()
+	if img != "" {
+		return img, nil
+	}
+	if tag := releaseTag(localVersion()); tag != "" {
+		return publishedImage + ":" + tag, nil
+	}
+	why := "no Deployment labelled app=plug in namespace " + k8sNamespace() + " runs a plug image"
+	if err != nil {
+		why = "the agent's Deployment cannot be read (" + err.Error() + ")"
+	}
+	return "", fmt.Errorf("%s, and this agent (%s) is not a published release: name the image with %s", why, localVersion(), mountImageEnv)
+}
+
+// releaseTag is the published tag of a release version, the flavour suffix
+// dropped ("2.34.0-hosted" → "2.34.0"); "" for anything else.
+func releaseTag(v string) string {
+	v = strings.TrimSuffix(v, "-hosted")
+	if releaseVersionRe.MatchString(v) {
+		return v
+	}
+	return ""
+}
+
+var releaseVersionRe = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
 func mountImage(self string) string {
 	if img := strings.TrimSpace(os.Getenv(mountImageEnv)); img != "" {
 		return img
@@ -1354,9 +1398,9 @@ func k8sMountVolume(ns, name, volume, agentPort, pass string) {
 			answer("error: claim %q is ReadWriteOncePod — one pod at a time, so no helper can mount it beside %q", claim, name)
 		}
 	}
-	_, _, image, _, err := k8sAgentDeployment()
-	if err != nil || image == "" {
-		answer("error: cannot tell this agent's image, which brings the mount helper its binary: %v", err)
+	image, err := k8sHelperImage()
+	if err != nil {
+		answer("error: cannot tell the image that brings the mount helper plug's binary: %v", err)
 	}
 	raw, err := k8sRawPod(ns, wpod.Metadata.Name)
 	if err != nil {
@@ -1368,7 +1412,7 @@ func k8sMountVolume(ns, name, volume, agentPort, pass string) {
 	}
 	helper := mountHelperName(name, volume, agentPort)
 	owner := sessionOwner(k8sSelfIP(), []portPair{{agent: agentPort}})
-	body := k8sMountPod(ns, helper, name, volume, claim, mountImage(image), owner, pass, mountAllow(k8sSelfIP()), w)
+	body := k8sMountPod(ns, helper, name, volume, claim, image, owner, pass, mountAllow(k8sSelfIP()), w)
 	if why := k8sStartHelper(ns, helper, owner, body); why != "" {
 		answer("error: %s", why)
 	}

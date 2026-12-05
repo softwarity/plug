@@ -258,13 +258,13 @@ func k8sMountWorkload(ns, name, agentPort, pass string, leaveOut map[string]bool
 	if plan.empty() {
 		answer("%s", shareReply("", plan))
 	}
-	_, _, image, _, err := k8sAgentDeployment()
-	if err != nil || image == "" {
-		answer("error: cannot tell this agent's image, which brings the workload's share its binary: %v", err)
+	image, err := k8sHelperImage()
+	if err != nil {
+		answer("error: cannot tell the image that brings the workload's share plug's binary: %v", err)
 	}
 	helper := mountHelperName(name, mountWorkloadVolume, agentPort)
 	owner := sessionOwner(k8sSelfIP(), []portPair{{agent: agentPort}})
-	body := k8sWorkloadSharePod(ns, helper, name, mountImage(image), owner, pass, mountAllow(k8sSelfIP()), w, plan)
+	body := k8sWorkloadSharePod(ns, helper, name, image, owner, pass, mountAllow(k8sSelfIP()), w, plan)
 	if why := k8sStartHelper(ns, helper, owner, body); why != "" {
 		answer("error: %s", why)
 	}

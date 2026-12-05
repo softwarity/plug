@@ -2,6 +2,15 @@
 
 ## NEXT RELEASE
 
+### The workload's files live with an agent embedded in a gateway
+
+An agent embedded in a gateway (the `-hosted` flavour) now serves a
+workload's files and volumes live on Kubernetes, as the standalone agent
+does, instead of copying the files once. The plug pods take plug's binary
+from the image plug publishes for the agent's release; a cluster that pulls
+from a mirror names its own with `MountImage` in the embedder's
+configuration, or `PLUG_MOUNT_IMAGE`.
+
 ---
 
 ## 2.34.0

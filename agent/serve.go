@@ -109,6 +109,15 @@ type Config struct {
 	// at the agent and creates no pod).
 	SignpostImage string
 
+	// MountImage is the image the plug pods take plug's binary from on
+	// Kubernetes (the workload's clone, a volume's helper) and the live
+	// mount's helper runs on Compose and Swarm. Defaults to the agent's own
+	// image, read off its Deployment or container, and on Kubernetes, when
+	// there is none to read (a gateway's Deployment is its own), to the image
+	// plug published for this release. Set it for a cluster that pulls from
+	// a mirror.
+	MountImage string
+
 	// NoSelfUpdate refuses the self-update verb. Set it in a gateway: the verb
 	// rewrites the image of the deployment the agent runs in, which is the
 	// gateway's own, and it is reachable by anyone who reaches the port.
@@ -235,6 +244,11 @@ func Start(ctx context.Context, cfg Config) error {
 		noDownloadAccount: cfg.NoDownloadAccount,
 		installEnv:        []string{keyInstructionEnv + "=" + cfg.KeyInstruction},
 		sweep:             sweepSerialised,
+	}
+	// Only when set: an empty one would hide the PLUG_MOUNT_IMAGE a
+	// standalone agent's manifest gives its own environment.
+	if cfg.MountImage != "" {
+		srv.verbEnv = append(srv.verbEnv, mountImageEnv+"="+cfg.MountImage)
 	}
 	cfg.Control.attach(srv)
 	defer cfg.Control.attach(nil)

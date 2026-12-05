@@ -127,7 +127,7 @@ func TestK8sEnvOfDistrolessReadsThroughAPlugPod(t *testing.T) {
 	want := map[string]string{
 		"ORDERS_MODE":              "from-the-image", // the image's own ENV
 		"POSTGRES_PASSWORD":        "s3cret",
-		"APP_JWKS_URL":       "https://idp/.well-known", // from envFrom: there at last
+		"APP_JWKS_URL":             "https://idp/.well-known", // from envFrom: there at last
 		"POD_NAME":                 "orders-7d9",
 		"POD_NAMESPACE":            "shop",
 		"MEM_MB":                   "256",
