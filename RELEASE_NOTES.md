@@ -2,6 +2,10 @@
 
 ## NEXT RELEASE
 
+---
+
+## 2.34.1
+
 ### The workload's files live with an agent embedded in a gateway
 
 An agent embedded in a gateway (the `-hosted` flavour) now serves a
