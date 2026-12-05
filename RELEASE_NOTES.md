@@ -2,6 +2,10 @@
 
 ## NEXT RELEASE
 
+---
+
+## 2.34.0
+
 ### The workload's files, live for the whole session
 
 On Kubernetes, a `-s` (or `--env-of`) session now serves the workload's
