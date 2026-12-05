@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -187,3 +188,6 @@ func hasNsmbSection(conf []byte, server string) bool {
 	}
 	return false
 }
+
+// orphanUnmountBound: smbfs waits about ten minutes on a dead server.
+const orphanUnmountBound = 10 * time.Second

@@ -188,3 +188,6 @@ func pinMountName(cfg config, host string) {
 func unpinMountNames(cfg config) {
 	tun.UnpinNames(cfg.host+":"+cfg.port, os.Getpid())
 }
+
+// orphanUnmountBound: the sweep waits for the OS.
+const orphanUnmountBound = 0

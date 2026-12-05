@@ -1050,10 +1050,11 @@ func mountsVerdict(fixed int, remaining []string) check {
 // session that died with a mount up left it there, and mounting over it would
 // fail on a busy path. Unmount what is dead, forget it, say so.
 //
-// Bounded: a dead session's mount has no server, and whatever the OS does
-// with it (macOS smbfs waits about ten minutes before it gives up) must not
-// become the wait of the session starting now. Past orphanUnmountWait the
-// unmount is left to finish on its own and the session goes on.
+// Bounded where the OS would hang on it: macOS smbfs waits about ten minutes
+// on a mount whose server is gone, and that must not become the wait of the
+// session starting now. Past orphanUnmountWait the unmount is left to finish
+// on its own and the session goes on. Linux CIFS gives up in seconds and its
+// unmount completes, so there the sweep waits for it (orphanUnmountWait 0).
 func sweepOrphanMounts() {
 	for _, r := range orphanMounts(mountRecords(), processAlive) {
 		was, err := retireOrphanMount(r.path)
@@ -1068,8 +1069,9 @@ func sweepOrphanMounts() {
 	}
 }
 
-// orphanUnmountWait bounds retiring one dead session's mount.
-var orphanUnmountWait = 10 * time.Second
+// orphanUnmountWait bounds retiring one dead session's mount; 0 waits for
+// the OS (orphanUnmountBound, per OS).
+var orphanUnmountWait time.Duration = orphanUnmountBound
 
 // retireOrphanMount unmounts what a dead session left at path, if anything is
 // mounted there, within orphanUnmountWait. was says whether something was.
@@ -1078,8 +1080,14 @@ func retireOrphanMount(path string) (was bool, err error) {
 		was bool
 		err error
 	}
-	done := make(chan result, 1)
 	unmount := unmountOrphan // read here: the goroutine may outlive the call
+	if orphanUnmountWait <= 0 {
+		if !mountedAt(path) {
+			return false, nil
+		}
+		return true, unmount(path)
+	}
+	done := make(chan result, 1)
 	go func() {
 		if !mountedAt(path) {
 			done <- result{}

@@ -77,3 +77,6 @@ func mountedAt(path string) bool {
 	}
 	return st.Dev != parent.Dev
 }
+
+// orphanUnmountBound: CIFS gives up in seconds; the sweep waits for it.
+const orphanUnmountBound = 0
