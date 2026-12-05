@@ -22,7 +22,7 @@ hard_kill_tree() {
   for hk_c in $(ps_all | awk -v p="$1" '$2==p {print $1}'); do
     hard_kill_tree "$hk_c"
   done
-  kill -9 "$1" 2>/dev/null
+  end_pid KILL "$1"
 }
 do_orphan() {
   local tname="$tko_name" tport="$tko_port"

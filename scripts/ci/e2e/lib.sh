@@ -487,6 +487,31 @@ trap 'rc=$?
 # first two fields are the ones read here, which is what the fallback is for.
 ps_all() { ps -A -o pid=,ppid=,etime=,args= 2>/dev/null || ps 2>/dev/null; }
 
+# end_pid SIG PID ends one process, and on Windows that process ONLY.
+#
+# Git Bash's kill does not signal a native program (plug.exe, echo-local.exe):
+# the MSYS runtime injects an ExitProcess into it or, when that fails,
+# TerminateProcess-es its TREE, which it finds by Windows parent pid (git's
+# compat/win32/exit-process.h). Windows recycles pids, and a process keeps the
+# pid of a parent that died: the cell's own bash, whose exec parent is gone,
+# counts as a child of whatever plug.exe later draws that pid, and goes down
+# with it, killed from outside, so no trap and no line, the step ending on
+# the signal shifted left (3840 after an expose cell's stop, SIGTERM; 2304 in
+# the orphan cell's kill, SIGKILL). taskkill without /T ends the one Windows
+# process behind the pid, read from /proc, and walks nothing; a pid with no
+# Windows process behind it any more is left alone rather than handed to the
+# kill that walks. Elsewhere, kill.
+end_pid() {
+  ep_sig="$1" ep_pid="$2"
+  if [ "$os" = win ]; then
+    ep_win="$(cat "/proc/$ep_pid/winpid" 2>/dev/null)"
+    [ -n "$ep_win" ] || return 1
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /F /PID "$ep_win" >/dev/null 2>&1
+    return
+  fi
+  kill "-$ep_sig" "$ep_pid" 2>/dev/null
+}
+
 # stop_bg ends a backgrounded session and SAYS what it found, because the two
 # expose cells were killing a raw PID and discarding everything about it.
 #
@@ -513,7 +538,7 @@ wait_bg() {
   done
   if kill -0 "$wb_pid" 2>/dev/null; then
     echo "--- $wb_what (pid $wb_pid) did not exit after ${wb_max}s: killing it hard and going on"
-    kill -9 "$wb_pid" 2>/dev/null
+    end_pid KILL "$wb_pid"
     wb_stuck=1
   else
     wb_stuck=0
@@ -530,7 +555,7 @@ stop_bg() {
   else
     sb_alive=no
   fi
-  kill "$sb_pid" 2>/dev/null
+  end_pid TERM "$sb_pid"
   # `|| sb_rc=$?` and not a bare `wait`: a child killed by SIGTERM makes wait
   # return 143, and under `set -e` (which the runner's shell sets) a bare wait
   # then ENDS THE CELL, with its exit status - 143 - reported as the step's.

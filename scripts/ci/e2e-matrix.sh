@@ -164,7 +164,7 @@ if [ "$phase" != setup ]; then
       for kt_c in $(ps_all | awk -v p="$1" '$2==p {print $1}'); do
         [ "$kt_c" = "$wd_me" ] || kill_tree "$kt_c"
       done
-      [ "$1" = "$wd_me" ] || kill -9 "$1" 2>/dev/null
+      [ "$1" = "$wd_me" ] || end_pid KILL "$1"
     }
     kill_tree "$$" ) &
   cell_watchdog=$!
