@@ -106,6 +106,43 @@ import { CodeComponent } from '../code/code.component';
       <a routerLink="/cli">CLI reference</a>.
     </p>
 
+    <h3 id="pod-paths">The pod's files: name them in your command</h3>
+    <p>
+      Your process runs on your machine, not in the pod: nothing is at <code>/etc/tls</code> here.
+      plug serves the service's files under a directory of the session, and replaces a pod path
+      with that directory <strong>wherever it sees one</strong>:
+    </p>
+    <ul>
+      <li>
+        in the service's <strong>variables</strong>: <code>SSL_CERT_FILE=/etc/tls/ca.crt</code>,
+        set in its spec, reaches your process already replaced. Nothing to do;
+      </li>
+      <li>
+        in your command's <strong>arguments</strong>: an argument that is the path
+        (<code>/etc/tls/tls.crt</code>, also the value of <code>--cert /etc/tls/tls.crt</code>), or
+        the value of <code>--cert=/etc/tls/tls.crt</code> and <code>-Dkey=/etc/tls/tls.crt</code>.
+      </li>
+    </ul>
+    <p>
+      So a file the cluster provides, a certificate, a key, a configuration file, is written on
+      your command line <strong>with the pod's path</strong>, as the service's spec would write it:
+    </p>
+    <pre><code>plug -s my-service:5000:5000 my-service --cert=/etc/cert/tls.crt --key=/etc/cert/tls.key</code></pre>
+    <p>
+      plug sees the two paths, finds them under the service's mounts, and your process opens the
+      files the service has, served live. The session says how many arguments it replaced.
+    </p>
+    <p>
+      What plug does not see, it cannot replace: a path written in a configuration file your
+      process reads, or in its code, still says <code>/etc/cert</code> and finds nothing on your
+      machine. The same goes for a path inside <code>sh -c '…'</code>, which is the shell's
+      string, not an argument: use the variable there. Before your command starts, the session
+      names every mounted path that no variable and no argument names, with where it is on your
+      machine, so a missing file is never a mystery. To run a process whose paths are fixed in its
+      configuration or its code unchanged, use <code>--dockerrun</code>: in the container, the
+      service's files are at the pod's paths.
+    </p>
+
     <h3>Its volumes, live</h3>
     <div class="diagram">
       <picture>

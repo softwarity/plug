@@ -75,6 +75,21 @@ import { CodeComponent } from '../code/code.component';
       <a routerLink="/kubernetes">the Kubernetes page</a>.
     </p>
 
+    <h3>Your process does not find a file the service mounts (<code>/etc/…</code>: no such file)</h3>
+    <p>
+      plug brings the service's files over and replaces their pod paths where it can see them: in
+      the service's variables and in your command's arguments. A path written in a configuration
+      file or in the code is not replaced, and on your machine nothing is there. The session says
+      so before your command starts, with a line that begins <code>nothing names</code> and gives
+      each such path and where it is on your machine.
+    </p>
+    <p>
+      Pass the file on the command line with the pod's path (<code>--cert=/etc/tls/tls.crt</code>),
+      and plug replaces it; or run under <code>--dockerrun</code>, where the container has the pod's
+      paths. See <a routerLink="/how-it-works" fragment="pod-paths">The pod's files: name them in
+      your command</a>.
+    </p>
+
     <h3>Your command crashed mid-session - is it plug?</h3>
     <p>
       When the process you launched dies on its own (a dev server tripping over its own build
