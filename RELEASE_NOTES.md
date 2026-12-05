@@ -2,6 +2,10 @@
 
 ## NEXT RELEASE
 
+---
+
+## 2.34.2
+
 ### A session starts at once after one that was killed with its share mounted
 
 On macOS, when a session ends without its teardown (a `kill -9`, a crash, a
