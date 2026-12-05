@@ -498,6 +498,9 @@ const mountHelperBudget = 90 * time.Second
 var (
 	mountSMB   = mountSMBShare
 	unmountSMB = unmountSMBShare
+	// unmountOrphan undoes a mount whose session died, and its server with
+	// it: forced where the OS can (unmountOrphanSMB).
+	unmountOrphan = unmountOrphanSMB
 )
 
 // liveMount is one mounted volume, everything its teardown needs.
@@ -1008,7 +1011,7 @@ func doctorMounts(add func(check)) {
 	if doctorFix {
 		var failed []string
 		for _, r := range stale {
-			if err := unmountSMB(r.path); err != nil {
+			if _, err := retireOrphanMount(r.path); err != nil {
 				failed = append(failed, r.path+" ("+err.Error()+")")
 				continue
 			}
@@ -1046,15 +1049,48 @@ func mountsVerdict(fixed int, remaining []string) check {
 // sweepOrphanMounts is what a run does before mounting anything: a previous
 // session that died with a mount up left it there, and mounting over it would
 // fail on a busy path. Unmount what is dead, forget it, say so.
+//
+// Bounded: a dead session's mount has no server, and whatever the OS does
+// with it (macOS smbfs waits about ten minutes before it gives up) must not
+// become the wait of the session starting now. Past orphanUnmountWait the
+// unmount is left to finish on its own and the session goes on.
 func sweepOrphanMounts() {
 	for _, r := range orphanMounts(mountRecords(), processAlive) {
-		if mountedAt(r.path) {
-			if err := unmountSMB(r.path); err != nil {
-				info("a previous session left %s mounted and it cannot be unmounted: %v (plug doctor --fix)", r.path, err)
-				continue
-			}
+		was, err := retireOrphanMount(r.path)
+		if err != nil {
+			info("a previous session left %s mounted and it cannot be unmounted: %v (plug doctor --fix)", r.path, err)
+			continue
+		}
+		if was {
 			info("unmounted %s, left by a previous session", r.path)
 		}
 		_ = os.Remove(r.file)
+	}
+}
+
+// orphanUnmountWait bounds retiring one dead session's mount.
+var orphanUnmountWait = 10 * time.Second
+
+// retireOrphanMount unmounts what a dead session left at path, if anything is
+// mounted there, within orphanUnmountWait. was says whether something was.
+func retireOrphanMount(path string) (was bool, err error) {
+	type result struct {
+		was bool
+		err error
+	}
+	done := make(chan result, 1)
+	unmount := unmountOrphan // read here: the goroutine may outlive the call
+	go func() {
+		if !mountedAt(path) {
+			done <- result{}
+			return
+		}
+		done <- result{true, unmount(path)}
+	}()
+	select {
+	case r := <-done:
+		return r.was, r.err
+	case <-time.After(orphanUnmountWait):
+		return true, fmt.Errorf("its server is gone and the system is still giving up on it after %s", orphanUnmountWait)
 	}
 }

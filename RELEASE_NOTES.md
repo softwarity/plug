@@ -2,6 +2,14 @@
 
 ## NEXT RELEASE
 
+### A session starts at once after one that was killed with its share mounted
+
+On macOS, when a session ends without its teardown (a `kill -9`, a crash, a
+closed terminal) while the workload's share is mounted, the next session
+starts right away: it removes the mount that session left without waiting on
+the server that went with it, and spends a few seconds at most on a previous
+session's leftovers. `plug doctor --fix` does the same.
+
 ---
 
 ## 2.34.1

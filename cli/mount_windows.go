@@ -100,6 +100,10 @@ func unmountSMBShare(path string) error {
 
 // mountedAt: a drive letter is mounted when it is a REMOTE drive; a directory
 // when it is a symlink to a UNC path.
+// unmountOrphanSMB is the ordinary unmount: a mapping whose server is gone is
+// dropped by the redirector without asking it.
+func unmountOrphanSMB(path string) error { return unmountSMBShare(path) }
+
 func mountedAt(path string) bool {
 	if isDriveLetter(path) {
 		root, err := windows.UTF16PtrFromString(strings.ToUpper(path[:2]) + `\`)

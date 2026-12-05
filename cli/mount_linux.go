@@ -62,6 +62,18 @@ func unmountSMBShare(path string) error {
 	return nil
 }
 
+// unmountOrphanSMB unmounts what a dead session left: its server died with
+// it, so forced first, and detached when even that is refused.
+func unmountOrphanSMB(path string) error {
+	if !mountedAt(path) {
+		return nil
+	}
+	if err := unix.Unmount(path, unix.MNT_FORCE); err == nil {
+		return nil
+	}
+	return unix.Unmount(path, unix.MNT_DETACH)
+}
+
 func mountedAt(path string) bool {
 	var st, parent syscall.Stat_t
 	if err := syscall.Lstat(path, &st); err != nil {

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // macOS mounts an SMB share with mount_smbfs, which ships with the system and
@@ -77,18 +79,55 @@ func unmountSMBShare(path string) error {
 	return nil
 }
 
-// mountedAt reports whether path is a mountpoint: its device differs from its
-// parent's. A dead network mount may refuse to be stat'd at all, which is
-// still "something is mounted there".
+// mountedAt reports whether something is mounted at path, read off the
+// kernel's mount table with MNT_NOWAIT: no filesystem is asked anything. It
+// used to stat the path and its parent, and a stat on an SMB mount whose
+// server is gone (a session killed with its share up: the server was that
+// session's own forward) does not fail, it waits in the kernel for smbfs to
+// give up, about ten minutes, and no signal ends the wait. Every session after
+// such a kill froze there, in the orphan sweep, before it served anything.
 func mountedAt(path string) bool {
-	var st, parent syscall.Stat_t
-	if err := syscall.Lstat(path, &st); err != nil {
-		return errors.Is(err, syscall.ENOTCONN) || errors.Is(err, syscall.EIO) || errors.Is(err, syscall.EPERM)
-	}
-	if err := syscall.Lstat(path+"/..", &parent); err != nil {
+	want := realMountPath(path)
+	n, err := unix.Getfsstat(nil, unix.MNT_NOWAIT)
+	if err != nil || n <= 0 {
 		return false
 	}
-	return st.Dev != parent.Dev
+	buf := make([]unix.Statfs_t, n+16) // room for a mount made in between
+	n, err = unix.Getfsstat(buf, unix.MNT_NOWAIT)
+	if err != nil {
+		return false
+	}
+	for _, s := range buf[:n] {
+		if unix.ByteSliceToString(s.Mntonname[:]) == want {
+			return true
+		}
+	}
+	return false
+}
+
+// realMountPath is path as the mount table spells it: /var/folders is
+// /private/var/folders there. Only the PARENT is resolved: resolving the
+// mount point itself would stat it, the very call that hangs.
+func realMountPath(path string) string {
+	clean := filepath.Clean(path)
+	if d, err := filepath.EvalSymlinks(filepath.Dir(clean)); err == nil {
+		return filepath.Join(d, filepath.Base(clean))
+	}
+	return clean
+}
+
+// unmountOrphanSMB unmounts what a dead session left: its server died with
+// it, so the unmount is forced (nothing to flush, nobody to tell), by the
+// syscall, which does not stat the path first the way umount(8) does.
+// umount and diskutil remain the fallback.
+func unmountOrphanSMB(path string) error {
+	if !mountedAt(path) {
+		return nil
+	}
+	if err := unix.Unmount(realMountPath(path), unix.MNT_FORCE); err == nil {
+		return nil
+	}
+	return unmountSMBShare(path)
 }
 
 // nsmbSection is what plug adds to the user's nsmb.conf, once, scoped to the
