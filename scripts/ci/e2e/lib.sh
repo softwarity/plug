@@ -487,7 +487,7 @@ trap 'rc=$?
 # first two fields are the ones read here, which is what the fallback is for.
 ps_all() { ps -A -o pid=,ppid=,etime=,args= 2>/dev/null || ps 2>/dev/null; }
 
-# end_pid SIG PID ends one process, and on Windows that process ONLY.
+# end_pid SIG PID ends a backgrounded program, and on Windows that program ONLY.
 #
 # Git Bash's kill does not signal a native program (plug.exe, echo-local.exe):
 # the MSYS runtime injects an ExitProcess into it or, when that fails,
@@ -497,17 +497,29 @@ ps_all() { ps -A -o pid=,ppid=,etime=,args= 2>/dev/null || ps 2>/dev/null; }
 # counts as a child of whatever plug.exe later draws that pid, and goes down
 # with it, killed from outside, so no trap and no line, the step ending on
 # the signal shifted left (3840 after an expose cell's stop, SIGTERM; 2304 in
-# the orphan cell's kill, SIGKILL). taskkill without /T ends the one Windows
-# process behind the pid, read from /proc, and walks nothing; a pid with no
-# Windows process behind it any more is left alone rather than handed to the
-# kill that walks. Elsewhere, kill.
+# the orphan cell's kill, SIGKILL).
+#
+# So on Windows: the pid bash knows is MSYS's relay for the program, whose
+# Windows pid /proc gives; the program is that relay's CHILD (a taskkill of
+# the relay alone left plug.exe serving, measured). Its children are read
+# from Windows and kept only if created after the relay: a process that
+# merely inherited a recycled parent pid is older than the pid's holder.
+# Each is ended by taskkill without /T, then the relay; nothing walks a tree.
+# A pid with no Windows process behind it any more is left alone. Elsewhere,
+# kill.
+win_children_of() {
+  EP_WIN="$1" powershell.exe -NoProfile -NonInteractive -Command '$w = [int]$env:EP_WIN; $p = Get-CimInstance Win32_Process -Filter "ProcessId=$w"; if ($p) { Get-CimInstance Win32_Process -Filter "ParentProcessId=$w" | Where-Object { $_.CreationDate -ge $p.CreationDate } | ForEach-Object { $_.ProcessId } }' 2>/dev/null | tr -d '\r'
+}
 end_pid() {
   ep_sig="$1" ep_pid="$2"
   if [ "$os" = win ]; then
     ep_win="$(cat "/proc/$ep_pid/winpid" 2>/dev/null)"
     [ -n "$ep_win" ] || return 1
+    for ep_c in $(win_children_of "$ep_win"); do
+      MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /F /PID "$ep_c" >/dev/null 2>&1
+    done
     MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /F /PID "$ep_win" >/dev/null 2>&1
-    return
+    return 0
   fi
   kill "-$ep_sig" "$ep_pid" 2>/dev/null
 }

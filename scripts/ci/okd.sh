@@ -52,6 +52,11 @@ finish() {
   local code=$?
   if [ $code -ne 0 ]; then
     say "what the cluster looked like"
+    # The node itself first: an API server that answers nothing (6443
+    # refused, as once mid-run) left every line below empty, and the only
+    # witness of why is the container and its own last lines.
+    docker ps -a --filter "name=^${NODE}\$" --format '{{.Names}} {{.Status}}' 2>&1 || true
+    docker exec "$NODE" sh -c 'systemctl status microshift --no-pager -n 0; journalctl -u microshift --no-pager -n 30' 2>&1 | tail -40 || true
     oc get pods -A -o wide 2>&1 | head -40 || true
     oc -n $NS describe pods 2>&1 | tail -60 || true
     oc -n $NS logs deploy/plug --tail=40 2>&1 || true
