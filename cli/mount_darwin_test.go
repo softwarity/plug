@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -54,5 +55,34 @@ func TestRetireOrphanMountIsBounded(t *testing.T) {
 	was, err := retireOrphanMount("/") // mounted, and the stub never returns
 	if !was || err == nil || time.Since(start) > 2*time.Second {
 		t.Fatalf("was=%v err=%v after %s", was, err, time.Since(start))
+	}
+}
+
+func TestResponsibleApp(t *testing.T) {
+	cases := []struct{ bundle, term, want string }{
+		{"dev.zed.Zed", "", "Zed (dev.zed.Zed)"},
+		{"com.apple.Terminal", "Apple_Terminal", "Terminal (com.apple.Terminal)"},
+		{"org.example.Unknown", "", "the app org.example.Unknown"},
+		{"", "iTerm.app", "iTerm"},
+		{"", "WezTerm", "WezTerm"},
+		{"", "", "the app you run plug from (Terminal, iTerm, your editor)"},
+	}
+	for _, c := range cases {
+		if got := responsibleApp(c.bundle, c.term); got != c.want {
+			t.Errorf("responsibleApp(%q, %q) = %q, want %q", c.bundle, c.term, got, c.want)
+		}
+	}
+}
+
+func TestNetworkVolumesRefusedNamesTheApp(t *testing.T) {
+	t.Setenv("__CFBundleIdentifier", "dev.zed.Zed")
+	defer func(f func() bool) { openFilesAndFolders = f }(openFilesAndFolders)
+	openFilesAndFolders = func() bool { return true }
+	err := networkVolumesRefused()
+	if !errors.Is(err, errNetworkVolumes) {
+		t.Fatalf("not errNetworkVolumes: %v", err)
+	}
+	if !strings.Contains(err.Error(), "Network Volumes for Zed (dev.zed.Zed)") || !strings.Contains(err.Error(), "quit Zed (dev.zed.Zed) and reopen it") {
+		t.Errorf("the app is not named where it should be: %v", err)
 	}
 }

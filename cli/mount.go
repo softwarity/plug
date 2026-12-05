@@ -503,6 +503,11 @@ var (
 	unmountOrphan = unmountOrphanSMB
 )
 
+// errNetworkVolumes is macOS refusing the app plug runs under access to
+// network volumes (TCC): the share mounts and nothing in it can be read. It
+// ends the session before anything is taken over (mount_darwin.go).
+var errNetworkVolumes = errors.New("macOS refuses access to network volumes")
+
 // liveMount is one mounted volume, everything its teardown needs.
 type liveMount struct {
 	spec    mountSpec
@@ -578,6 +583,9 @@ func startMounts(cfg config) (func(), error) {
 			if !cfg.dockerRun && !cfg.sidecar && s.shareWorkload(name, dir) {
 				continue
 			}
+			if s.refused != nil {
+				return s.fail(s.refused)
+			}
 			paths, aerr := workloadVolumes(tr, name)
 			if aerr != nil {
 				info("%s: could not list the workload's volumes (%v); none mounted", name, aerr)
@@ -631,6 +639,10 @@ type mountSession struct {
 	live   exposedMapping
 	mounts []*liveMount
 	done   atomic.Bool
+	// refused is why a workload's share ends the session rather than falling
+	// back (errNetworkVolumes): the copy and the per-volume mounts would be
+	// refused the same way, or hand the command something else.
+	refused error
 }
 
 // stop is what startMounts returns: unmount, release every helper, forget the

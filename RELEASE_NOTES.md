@@ -2,6 +2,14 @@
 
 ## NEXT RELEASE
 
+### macOS: a refused network volume is named, with the app to allow
+
+When macOS does not let the app you run plug from (Terminal, an editor's
+terminal) read network volumes, the session stops before it takes the service
+over and says which app needs Network Volumes turned on, under System Settings >
+Privacy & Security > Files and Folders, which it opens for you. Your command
+starts once the workload's files can be read.
+
 ---
 
 ## 2.34.2

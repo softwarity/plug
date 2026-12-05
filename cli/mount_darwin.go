@@ -55,14 +55,83 @@ func mountSMBShare(t mountTarget, path string) (string, error) {
 	}
 	// Mounted; can this process, and so the command (same responsible app),
 	// look inside? TCC decides that per APP, not per user, and answers EPERM
-	// on a mount that is otherwise perfect. Say what it is and where the
-	// switch lives, once, rather than let the command fail on every file.
+	// on a mount that is otherwise perfect, root included. The command would
+	// then fail on every file it was pointed at: the mount is undone and the
+	// session ends here, before anything is taken over, naming the app.
 	if _, err := os.ReadDir(path); err != nil && errors.Is(err, syscall.EPERM) {
-		info("macOS refuses this process access to network volumes (%s: %v).", path, err)
-		info("      Allow the app you run plug from (Terminal, iTerm, your editor) under System Settings >")
-		info("      Privacy & Security > Files and Folders > Network Volumes, or run plug from Terminal.")
+		_ = unmountSMBShare(path)
+		return "", networkVolumesRefused()
 	}
 	return path, nil
+}
+
+// filesAndFoldersPane is System Settings' Privacy & Security > Files and
+// Folders, where an app's Network Volumes switch is.
+const filesAndFoldersPane = "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
+
+// networkVolumesRefused is the refusal, for the app that holds the
+// permission: the one plug was started from, which macOS hands its bundle
+// identifier down to (__CFBundleIdentifier). The settings page is opened,
+// as the user, when someone is at the terminal to see it.
+func networkVolumesRefused() error {
+	app := responsibleApp(os.Getenv("__CFBundleIdentifier"), os.Getenv("TERM_PROGRAM"))
+	opened := ""
+	if openFilesAndFolders() {
+		opened = " (opened for you)"
+	}
+	return fmt.Errorf("%w for %s, so your command would find none of the workload's files.\n"+
+		"      Turn on Network Volumes for %s under System Settings > Privacy & Security > Files and Folders%s,\n"+
+		"      then run plug again; if it is still refused, quit %s and reopen it",
+		errNetworkVolumes, app, app, opened, app)
+}
+
+// openFilesAndFolders opens that page, as the user, when someone is at the
+// terminal to see it; a var so a test does not open it.
+var openFilesAndFolders = func() bool {
+	if !stderrIsTerminal() {
+		return false
+	}
+	cmd := exec.Command("/usr/bin/open", filesAndFoldersPane)
+	applyPrivDrop(cmd)
+	return cmd.Run() == nil
+}
+
+// appNames are the apps plug is commonly run from, by bundle identifier.
+var appNames = map[string]string{
+	"com.apple.Terminal":        "Terminal",
+	"com.googlecode.iterm2":     "iTerm",
+	"dev.zed.Zed":               "Zed",
+	"dev.zed.Zed-Preview":       "Zed Preview",
+	"com.microsoft.VSCode":      "Visual Studio Code",
+	"com.mitchellh.ghostty":     "Ghostty",
+	"dev.warp.Warp-Stable":      "Warp",
+	"net.kovidgoyal.kitty":      "kitty",
+	"org.alacritty":             "Alacritty",
+	"com.github.wez.wezterm":    "WezTerm",
+	"com.jetbrains.intellij":    "IntelliJ IDEA",
+	"com.jetbrains.intellij.ce": "IntelliJ IDEA CE",
+	"com.jetbrains.goland":      "GoLand",
+}
+
+// responsibleApp names the app macOS asks about: its name and bundle
+// identifier when known, the identifier alone otherwise, and, without one,
+// what TERM_PROGRAM says or a description.
+func responsibleApp(bundle, termProgram string) string {
+	if bundle != "" {
+		if n, ok := appNames[bundle]; ok {
+			return n + " (" + bundle + ")"
+		}
+		return "the app " + bundle
+	}
+	switch termProgram {
+	case "Apple_Terminal":
+		return "Terminal"
+	case "iTerm.app":
+		return "iTerm"
+	case "":
+		return "the app you run plug from (Terminal, iTerm, your editor)"
+	}
+	return termProgram
 }
 
 // unmountSMBShare unmounts, trying umount first and diskutil after it: umount runs

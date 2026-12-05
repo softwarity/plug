@@ -90,6 +90,21 @@ import { CodeComponent } from '../code/code.component';
       your command</a>.
     </p>
 
+    <h3>macOS: "macOS refuses access to network volumes for …"</h3>
+    <p>
+      The service's files and volumes reach your Mac as a network volume, and macOS lets an app
+      read a network volume only once you allow it. The permission belongs to the app you run plug
+      from, not to plug: everything started from a terminal inside Zed, VS Code or IntelliJ reads
+      the files as that editor. Terminal asks the first time; an editor that was refused once, or
+      never asked, is refused without a word.
+    </p>
+    <p>
+      plug checks right after mounting and stops there, before it takes the service over, naming
+      the app. Turn on <strong>Network Volumes</strong> for that app under System Settings &gt;
+      Privacy &amp; Security &gt; Files and Folders (plug opens the page when you are at the
+      terminal) and run plug again. If it is still refused, quit the app and reopen it.
+    </p>
+
     <h3>Your command crashed mid-session - is it plug?</h3>
     <p>
       When the process you launched dies on its own (a dev server tripping over its own build

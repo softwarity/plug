@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -227,6 +228,14 @@ func (s *mountSession) shareWorkload(name, dir string) bool {
 			m.fw.Close()
 		}
 		s.release(m, port)
+		if errors.Is(err, errNetworkVolumes) {
+			p.done("refused by macOS")
+			if !mountedAt(m.spec.path) {
+				_ = os.RemoveAll(dir) // empty once nothing is mounted under it
+			}
+			s.refused = err
+			return false
+		}
 		return fallback("failed", "its share could not be mounted here ("+err.Error()+")")
 	}
 	m.spec.path = at
