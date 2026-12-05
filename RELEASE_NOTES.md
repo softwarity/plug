@@ -2,6 +2,10 @@
 
 ## NEXT RELEASE
 
+---
+
+## 2.34.3
+
 ### macOS: a refused network volume is named, with the app to allow
 
 When macOS does not let the app you run plug from (Terminal, an editor's
