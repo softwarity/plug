@@ -54,7 +54,7 @@ func fetchWorkloadFiles(tr envExecer, name string) (dir string, paths []string, 
 	if err != nil {
 		return "", nil, err
 	}
-	dir, err = os.MkdirTemp("", "plug-files-")
+	dir, err = newFileCopyDir()
 	if err != nil {
 		return "", nil, err
 	}

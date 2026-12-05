@@ -682,6 +682,11 @@ func projectWorkloadEnv(tr envExecer, name string, p envPolicy, mp mountPolicy) 
 	for _, n := range reply.notes {
 		info("%s: %s", name, n) // the agent explaining itself
 	}
+	// The copies a dead session left, before this one may make its own.
+	sweepFileCopiesOnce()
+	// What the variables name, as the pod has it: the arguments' check of what
+	// nothing names (sayUnnamedPaths) reads it once they are repointed.
+	recordEnvPaths(name, reply.vars)
 	// The mounted secret/configMap files too (a CA in PEM, a keystore): served
 	// live by the workload's share when the session mounted one (Kubernetes),
 	// else fetched into a session temp; either way the variables that name

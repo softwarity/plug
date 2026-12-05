@@ -83,6 +83,31 @@ func removeProjectedFiles() {
 	}
 }
 
+// envPaths is, per workload, the absolute values of its projected variables
+// as the pod has them: a served path one of them names is not said unnamed.
+var envPaths = struct {
+	sync.Mutex
+	by map[string][]string
+}{by: map[string][]string{}}
+
+func recordEnvPaths(name string, vars []string) {
+	var vals []string
+	for _, kv := range vars {
+		if _, v, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(v, "/") {
+			vals = append(vals, v)
+		}
+	}
+	envPaths.Lock()
+	defer envPaths.Unlock()
+	envPaths.by[name] = vals
+}
+
+func envPathsOf(name string) []string {
+	envPaths.Lock()
+	defer envPaths.Unlock()
+	return envPaths.by[name]
+}
+
 func projectedFilesOf(name string) broughtFiles {
 	projectedFiles.Lock()
 	defer projectedFiles.Unlock()
@@ -272,7 +297,9 @@ func repointSessionArgs(cfg config, args []string) []string {
 		// and the sidecar's own command names none.
 		return args
 	}
-	out, hits := repointArgs(args, sessionArgSources(cfg))
+	srcs := sessionArgSources(cfg)
+	sayUnnamedPaths(unnamedPaths(srcs, args, envPathsOf, cfg.mountPolicy))
+	out, hits := repointArgs(args, srcs)
 	// What --no-mount=/a,/b left out keeps the pod's path, even inside a
 	// mount that was brought.
 	hits = holdBackLeftOut(args, out, hits, cfg.mountPolicy)
@@ -310,4 +337,72 @@ func repointSessionArgs(cfg config, args []string) []string {
 		info("%s: %d argument(s) repointed", w, count[w])
 	}
 	return out
+}
+
+// unnamed is one workload's served paths that nothing names: its cluster
+// paths, and where each is on this machine.
+type unnamed struct {
+	workload string
+	paths    []string
+	locals   []string
+}
+
+// unnamedPaths lists, per workload, what it brought over (the mount paths of
+// its files, its volumes) that no variable and no argument names. Those are
+// the paths the process can only reach if it names them itself, in a
+// configuration file or in its code, and on this machine nothing is at the
+// pod's path: the session says so, with where they are, instead of leaving a
+// "file not found" (or a TLS server that quietly serves plain HTTP) to be
+// explained. A value names a path when it is the path or under it. What
+// --no-mount=/a,/b left out the developer provides, and is not listed.
+func unnamedPaths(srcs []argSource, args []string, envVals func(string) []string, mp mountPolicy) []unnamed {
+	var argVals []string
+	for _, a := range args {
+		if _, v := splitArgPath(a); v != "" {
+			argVals = append(argVals, v)
+		}
+	}
+	var out []unnamed
+	for _, s := range srcs {
+		vals := append(append([]string{}, argVals...), envVals(s.name)...)
+		named := func(p string) bool {
+			for _, v := range vals {
+				if v == p || strings.HasPrefix(v, strings.TrimRight(p, "/")+"/") {
+					return true
+				}
+			}
+			return mp.leaves(p)
+		}
+		u := unnamed{workload: s.name}
+		if s.dir != "" {
+			for _, p := range s.paths {
+				if !named(p) {
+					u.paths = append(u.paths, p)
+					u.locals = append(u.locals, filepath.Join(s.dir, filepath.FromSlash(p)))
+				}
+			}
+		}
+		for _, m := range s.mounts {
+			if !named(m.cluster) {
+				u.paths = append(u.paths, m.cluster)
+				u.locals = append(u.locals, m.local)
+			}
+		}
+		if len(u.paths) > 0 {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// sayUnnamedPaths says unnamedPaths, one line per workload.
+func sayUnnamedPaths(us []unnamed) {
+	for _, u := range us {
+		where := make([]string, len(u.paths))
+		for i := range u.paths {
+			where[i] = u.paths[i] + " → " + u.locals[i]
+		}
+		info("%s: nothing names %s (no variable, no argument): a configuration file or code that writes the pod's path finds nothing there on this machine; name it through a variable or an argument, or run under --dockerrun",
+			u.workload, strings.Join(where, ", "))
+	}
 }

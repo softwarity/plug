@@ -66,7 +66,18 @@ what it left out. A variable the workload's own spec sets is always passed,
 repointed when it names a file plug brings over.
 
 The local copies of a workload's mounted files, when they are copied, are
-deleted when the session ends.
+deleted when the session ends, and those of a session that was killed are
+deleted by the next one.
+
+### The session tells you which mounted paths nothing points to
+
+When the workload mounts a file or a volume that no variable and no argument
+of your command names, the session says so before your command starts, with
+where it is on your machine. A path written in a configuration file or in the
+code reaches nothing at the pod's path here, and instead of a "file not found"
+(or a server that quietly starts without TLS), you get the path, its local
+place, and the fix: name it through a variable or an argument, or use
+`--dockerrun`, where the container has the pod's paths.
 
 ---
 

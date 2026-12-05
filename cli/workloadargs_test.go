@@ -245,3 +245,71 @@ func TestRemoveProjectedFilesAtTheEnd(t *testing.T) {
 		t.Fatalf("still recorded: %+v", f)
 	}
 }
+
+// What a workload brought over that no variable and no argument names is said,
+// once per workload, with where it is here: a path only a configuration file
+// or the code writes would otherwise fail without a word. A value under a path
+// names it, a value above it does not, and what --no-mount left out is the
+// developer's.
+func TestUnnamedPaths(t *testing.T) {
+	src := tlsSource(t, "ui")
+	src.paths = []string{"/etc/tls", "/etc/app", "/etc/skip"}
+	vol := t.TempDir()
+	src.mounts = []volumeMount{{cluster: "/data", local: vol}}
+	env := func(name string) []string {
+		if name == "ui" {
+			return []string{"/etc/app/config.yaml", "/etc"} // names /etc/app; /etc names none
+		}
+		return nil
+	}
+	mp := mountPolicy{drop: map[string]bool{"/etc/skip": true}}
+
+	got := unnamedPaths([]argSource{src}, []string{"--ssl-cert=/etc/tls/tls.crt"}, env, mp)
+	want := []unnamed{{workload: "ui", paths: []string{"/data"}, locals: []string{vol}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+
+	got = unnamedPaths([]argSource{src}, nil, func(string) []string { return nil }, mountPolicy{})
+	want = []unnamed{{workload: "ui",
+		paths:  []string{"/etc/tls", "/etc/app", "/etc/skip", "/data"},
+		locals: []string{filepath.Join(src.dir, "etc", "tls"), filepath.Join(src.dir, "etc", "app"), filepath.Join(src.dir, "etc", "skip"), vol}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("nothing names anything: got %+v\nwant %+v", got, want)
+	}
+
+	// Everything named: nothing to say.
+	if got := unnamedPaths([]argSource{src}, []string{"/data/x", "/etc/tls"}, env, mp); got != nil {
+		t.Fatalf("all named: %+v", got)
+	}
+}
+
+// The session says it before the command starts, one line per workload, and
+// not under --dockerrun, where the container has the pod's paths.
+func TestRepointSessionArgsSaysUnnamed(t *testing.T) {
+	ui := tlsSource(t, "ui")
+	recordProjectedFiles("ui", ui.dir, ui.paths)
+	recordEnvPaths("ui", []string{"APP=/opt/app", "PORT=3000"})
+	t.Cleanup(func() {
+		projectedFiles.Lock()
+		delete(projectedFiles.by, "ui")
+		projectedFiles.Unlock()
+		recordEnvPaths("ui", nil)
+	})
+	cfg := config{exposes: []tunnel.ExposeSpec{{Name: "ui", ClusterPort: "443", LocalPort: "3000"}}}
+
+	done := captureStderr(t)
+	repointSessionArgs(cfg, []string{"polyglot"})
+	said := done()
+	line := "ui: nothing names /etc/tls → " + filepath.Join(ui.dir, "etc", "tls") + " (no variable, no argument)"
+	if !strings.Contains(said, line) || !strings.Contains(said, "--dockerrun") {
+		t.Fatalf("missing %q in:\n%s", line, said)
+	}
+
+	cfg.sidecar = true
+	done = captureStderr(t)
+	repointSessionArgs(cfg, []string{"polyglot"})
+	if said := done(); strings.Contains(said, "nothing names") {
+		t.Fatalf("--dockerrun: %s", said)
+	}
+}

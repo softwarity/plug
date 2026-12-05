@@ -265,7 +265,9 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
           <code>=</code> of a <code>-option</code>; never a piece of a longer argument, never inside
           <code>sh -c '…'</code> (use the variables there), never a path your process reads from its
           own configuration file. The session says how many it repointed, and which keep the pod's
-          path because the file was not brought over. On Kubernetes the files are served live, so a
+          path because the file was not brought over, and which mounted paths nothing names at all
+          (a path only your configuration file or your code writes), with where they are on your
+          machine. On Kubernetes the files are served live, so a
           Secret renewed during the session (cert-manager) is seen within about a minute; where they
           are copied, by the next session.
           <code>--dockerrun</code> needs none of it, the container has the files at their cluster path.
