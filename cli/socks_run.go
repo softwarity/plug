@@ -258,15 +258,14 @@ func verifyExposed(ex pathVerifier, name string, stopped func() bool) error {
 // user is launching.
 // Returns the transport teardown (a no-op when nothing is exposed).
 func startExposes(cfg config) (func(), error) {
-	// The workload's files, copied into session temps by the projections
-	// below where they are not served live, go with the session: they are a
-	// workload's Secrets in clear.
+	// What the projections below record of the workload's files is forgotten
+	// with the session.
 	stop, err := armExposes(cfg)
 	if err != nil {
-		removeProjectedFiles()
+		forgetProjectedFiles()
 		return nil, err
 	}
-	return func() { stop(); removeProjectedFiles() }, nil
+	return func() { stop(); forgetProjectedFiles() }, nil
 }
 
 func armExposes(cfg config) (func(), error) {
@@ -682,14 +681,13 @@ func projectWorkloadEnv(tr envExecer, name string, p envPolicy, mp mountPolicy) 
 	for _, n := range reply.notes {
 		info("%s: %s", name, n) // the agent explaining itself
 	}
-	// The copies a dead session left, before this one may make its own.
+	// The copies of a workload's files a dead session of an earlier plug left.
 	sweepFileCopiesOnce()
 	// What the variables name, as the pod has it: the arguments' check of what
 	// nothing names (sayUnnamedPaths) reads it once they are repointed.
 	recordEnvPaths(name, reply.vars)
 	// The mounted secret/configMap files too (a CA in PEM, a keystore): served
-	// live by the workload's share when the session mounted one (Kubernetes),
-	// else fetched into a session temp; either way the variables that name
+	// live by the workload's share the session mounted; the variables that name
 	// their cluster path are repointed there so they resolve locally. A miss
 	// here does not fail the session - the variables come through either way,
 	// they just may point at a path that is not on this machine.
@@ -698,33 +696,21 @@ func projectWorkloadEnv(tr envExecer, name string, p envPolicy, mp mountPolicy) 
 		info("%s", line)
 	}
 	if mp.off {
-		// --no-mount: nothing the workload mounts is brought over, not even
-		// copied; the variables keep the pod's paths.
+		// --no-mount: nothing the workload mounts is brought over; the
+		// variables keep the pod's paths.
 	} else if sh, ok := workloadShareOf(name); ok {
-		// Served live by the workload's share, mounted by startMounts: no
-		// copy, the variables point into the mount.
+		// Served live by the workload's share, mounted by startMounts: the
+		// variables point into the mount.
 		if len(sh.files) > 0 {
 			var missing []string
 			vars, missing = localizeFileEnv(vars, sh.files, sh.root)
-			// The arguments follow them, as they follow a copy: only when the
+			// The arguments follow them: only when the
 			// environment is projected, so --no-env hands over nothing.
 			recordLiveFiles(name, sh.root, sh.files)
 			info("%s: %d mounted file path(s) served live under %s and repointed", name, len(sh.files), sh.root)
 			for _, k := range missing {
 				info("%s: %s keeps the pod's path: the file it names is not in the share", name, k)
 			}
-		}
-	} else if dir, paths, ferr := fetchWorkloadFiles(tr, name); ferr != nil {
-		info("%s: could not read the workload's mounted files (%v); a variable that names one may not resolve locally", name, ferr)
-	} else if paths = leaveOutCopied(dir, paths, mp); dir != "" && len(paths) > 0 {
-		var missing []string
-		vars, missing = localizeFileEnv(vars, paths, dir)
-		// The command's arguments follow the same files, once every
-		// projection of the session has run (repointSessionArgs).
-		recordProjectedFiles(name, dir, paths)
-		info("%s: %d mounted file path(s) materialised under %s and repointed", name, len(paths), dir)
-		for _, k := range missing {
-			info("%s: %s keeps the pod's path: the file it names was not brought over", name, k)
 		}
 	}
 	// And its data VOLUMES, mounted live by startMounts before this ran

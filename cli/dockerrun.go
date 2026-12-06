@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -135,11 +137,11 @@ func dockerRunCmd(line dockerRunLine, sidecar, resolv string, projected []string
 // --env-file, never through -e: the workload's variables are its secrets, and
 // an argv is public for the life of the container (ps, /proc, the process
 // table of every account on the machine). The file is 0600 in the session's
-// temp directory, written once, removed with it. Each mounted file path becomes
-// a -v of the local copy onto its EXACT cluster path: a --dockerrun container
-// is Linux and expects /certificates where the pod had it, so nothing is
-// repointed here, unlike the local-process case that cannot write the host's
-// real paths.
+// temp directory, written once, removed with it. The workload's files and
+// volumes reach the container another way, as its share (dockerMountFlags),
+// each at its EXACT cluster path: a --dockerrun container is Linux and
+// expects /certificates where the pod had it, so nothing is repointed here,
+// unlike the local-process case that cannot write the host's real paths.
 //
 // The env-file format is docker's: one KEY=VALUE per line, the value taken
 // verbatim (quotes included, no escapes), so a value holding a newline cannot
@@ -148,7 +150,7 @@ func dockerRunCmd(line dockerRunLine, sidecar, resolv string, projected []string
 // the second return value is what to put there. Still no argv involved.
 //
 // Keys are sorted so the file and the flags are stable and testable.
-func dockerProjectionFlags(set map[string]string, filesDir string, paths []string, envFile string) (flags, env []string, err error) {
+func dockerProjectionFlags(set map[string]string, envFile string) (flags, env []string, err error) {
 	keys := make([]string, 0, len(set))
 	for k := range set {
 		keys = append(keys, k)
@@ -181,9 +183,6 @@ func dockerProjectionFlags(set map[string]string, filesDir string, paths []strin
 		}
 		chownToUser(envFile)
 		flags = append(flags, "--env-file", envFile)
-	}
-	for _, p := range paths {
-		flags = append(flags, "-v", filepath.Join(filesDir, p)+":"+p+":ro")
 	}
 	return flags, env, nil
 }
@@ -223,56 +222,21 @@ func dockerProjection(cfg config, exposes []string, sessionDir string) (flags, e
 	// shell - so only the policy's drops apply; a -e the user writes wins
 	// because docker reads the env files first and the -e flags after them.
 	set, _, _ := mergeWorkloadEnvWithEmpty(reply.vars, nil, cfg.envPolicy)
-	// --no-mount: what it leaves out is not copied either; the container
-	// has the pod's paths, for the user to mount.
-	var dir string
-	var paths []string
 	if line := cfg.mountPolicy.said(src); line != "" {
 		info("%s", line)
 	}
-	if !cfg.mountPolicy.off {
-		var ferr error
-		dir, paths, ferr = fetchWorkloadFiles(tr, src)
-		if ferr != nil {
-			info("%s: could not read the workload's mounted files (%v); the container starts without them", src, ferr)
-		}
-		paths = leaveOutCopied(dir, paths, cfg.mountPolicy)
-		if len(paths) == 0 {
-			dir = ""
-		}
-	}
-	paths = leaveUserMounts(src, paths, cfg.dockerTargets)
 	envFile := filepath.Join(sessionDir, dockerRunEnvName)
-	cleanup = func() {
-		_ = os.Remove(envFile)
-		if dir != "" {
-			os.RemoveAll(dir)
-		}
-	}
-	flags, env, err = dockerProjectionFlags(set, dir, paths, envFile)
+	cleanup = func() { _ = os.Remove(envFile) }
+	flags, env, err = dockerProjectionFlags(set, envFile)
 	if err != nil {
 		info("%s: %v; the container starts without the workload's environment", src, err)
 		cleanup()
 		return nil, nil, noop
 	}
 	if len(flags) > 0 {
-		info("%s: projected %d variable(s) and %d mounted path(s) into the container", src, len(set), len(paths))
+		info("%s: projected %d variable(s) into the container", src, len(set))
 	}
 	return flags, env, cleanup
-}
-
-// leaveUserMounts drops the workload's paths that the user's own mounts take,
-// saying which: the container gets the user's, as it asked.
-func leaveUserMounts(src string, paths, targets []string) []string {
-	kept := paths[:0:0]
-	for _, p := range paths {
-		if mountedByUser(p, targets) {
-			info("%s: %s is mounted by your `docker run` line, which the container gets instead of the workload's", src, p)
-			continue
-		}
-		kept = append(kept, p)
-	}
-	return kept
 }
 
 // dockerEnvSource is the workload whose environment --dockerrun projects: the
@@ -894,7 +858,7 @@ func dockerMountConfig(cfg config, exposes []string) config {
 }
 
 // dockerMountFlags turns what startMounts collected into docker volumes of
-// type cifs - one per mount, created now, mounted by the daemon's kernel when
+// type cifs - one per explicit mount and one per workload's share, created now, mounted by the daemon's kernel when
 // the container starts, through the forward this process keeps open - and
 // the -v flags that put each at its cluster path in the container. The
 // cleanup removes the volumes once the container has exited. Read-write:
@@ -929,9 +893,57 @@ func dockerMountFlags() ([]string, func()) {
 		flags = append(flags, "-v", name+":"+in)
 		info("mount %s: the container gets it at %s (cifs volume %s)", m.spec.volume, in, name)
 	}
+	for _, sh := range dockerShares {
+		_, port, err := net.SplitHostPort(sh.target.local)
+		if err != nil {
+			info("%s: serving its files and volumes to the container: %v", sh.name, err)
+			continue
+		}
+		if len(sh.files)+len(sh.volumes) == 0 {
+			continue
+		}
+		name := "plug-vol-" + recordName(sh.name + ":" + workloadShareVolume + ":" + port)[:16]
+		opts := fmt.Sprintf("port=%s,username=%s,password=%s,uid=0,gid=0,file_mode=0664,dir_mode=0775,noperm,nobrl",
+			port, sh.target.user, sh.target.pass)
+		cmd := dockerCommand("volume", "create", "--driver", "local",
+			"--opt", "type=cifs", "--opt", "device=//"+dockerHostAddr()+"/"+sh.target.share, "--opt", "o="+opts, name)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			info("%s: creating the cifs volume of its share: %s", sh.name, strings.TrimSpace(string(out)))
+			continue
+		}
+		made = append(made, name)
+		for _, p := range sh.files {
+			flags = append(flags, "--mount", dockerSubpathMount(name, p, true))
+		}
+		for _, p := range sh.volumes {
+			flags = append(flags, "--mount", dockerSubpathMount(name, p, false))
+		}
+		info("%s: the container gets %d file mount(s) read-only and %d volume(s) read-write at their cluster paths (cifs volume %s)",
+			sh.name, len(sh.files), len(sh.volumes), name)
+	}
 	return flags, func() {
 		for _, name := range made {
 			_ = dockerCommand("volume", "rm", "-f", name).Run()
 		}
 	}
+}
+
+// dockerSubpathMount is the --mount value that puts the cluster path p of a
+// workload's share, a directory or a single file, at p in the container. The
+// share holds every path under its root, so p is also the path inside the
+// volume. volume-nocopy: an empty directory of the share must not be filled
+// with what the image has at p, which would be a write to the workload's
+// volume. Written as CSV, which is how docker reads it, so a comma in a path
+// stays in the path.
+func dockerSubpathMount(volume, p string, readOnly bool) string {
+	fields := []string{"type=volume", "src=" + volume, "dst=" + p,
+		"volume-subpath=" + strings.TrimPrefix(path.Clean(p), "/"), "volume-nocopy"}
+	if readOnly {
+		fields = append(fields, "readonly")
+	}
+	var b strings.Builder
+	w := csv.NewWriter(&b)
+	_ = w.Write(fields)
+	w.Flush()
+	return strings.TrimRight(b.String(), "\n")
 }

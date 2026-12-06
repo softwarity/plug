@@ -40,7 +40,7 @@
 #     run a command in ANY of them, create pods carrying any ServiceAccount or
 #     mounting any Secret of the namespace, and delete pods. This is the right
 #     to execute code in the namespace. It reads every Secret and ConfigMap a
-#     pod has already resolved - env-of and files-of do exactly that, with no
+#     pod has already resolved - env-of does exactly that, with no
 #     `secrets` rule needed - and the live mount (--mount) is the created pod:
 #     the agent's image with a workload's claim, served read-write over SMB.
 #   persistentvolumeclaims (get): read a claim's access modes.

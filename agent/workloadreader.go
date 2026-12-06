@@ -61,8 +61,8 @@ const (
 	carriesSpecAnn   = "plug.carries-workload" // a plug pod that carries this container of its workload's spec
 	readerContainer  = "reader"
 	// readerTTL is how long a reader pod outlives its last use: long enough for
-	// the files-of that follows the env-of, short enough that the copy of a
-	// workload's Secrets it holds is gone soon after the session started.
+	// a second read of the same workload to find it, short enough that the
+	// workload's Secrets it mounts are gone soon after the session started.
 	readerTTL = 2 * time.Minute
 	// readerWait bounds the wait for the kubelet to start it.
 	readerWait = 60 * time.Second
@@ -216,8 +216,7 @@ func workloadSpecOf(pod k8sPodObject, container string) workloadSpec {
 		rename[name] = as
 		w.volumes = append(w.volumes, cp)
 	}
-	// The claims, wherever the pod mounts them: volumes-of lists every
-	// container's, and the share serves what volumes-of would mount.
+	// The claims, wherever the pod mounts them: every container's.
 	seen := map[string]bool{}
 	for _, ct := range asSlice(spec["containers"]) {
 		for _, m := range asSlice(asMap(ct)["volumeMounts"]) {
@@ -645,9 +644,9 @@ func looseSlice(v any) []any {
 	return nil
 }
 
-// readerPodName is one name per workload, so the files-of that follows an
-// env-of, and a second session reading the same workload, find the pod the
-// first one started instead of starting another.
+// readerPodName is one name per workload, so a second session reading the
+// same workload finds the pod the first one started instead of starting
+// another.
 func readerPodName(name string) string { return fitClusterName("plug-read-" + name) }
 
 // k8sReaderPod is the plug pod with no volume: the workload's clone holding,

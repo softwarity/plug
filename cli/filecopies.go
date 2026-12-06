@@ -9,11 +9,11 @@ import (
 	"time"
 )
 
-// The copies of a workload's files, where they are still made (the share could
-// not be had, a Docker or Swarm agent, --dockerrun): a session temp holding the
-// workload's Secrets in clear, removed when the session ends. A session that
-// dies (a kill -9, a crash, a closed laptop lid that never woke the process)
-// never gets there, and nothing else would ever remove it.
+// A workload's files are served live by its share and nothing of them is
+// written on this machine. An earlier plug copied them: a session temp holding
+// the workload's Secrets in clear, removed when the session ended. A session
+// that died (a kill -9, a crash, a closed laptop lid that never woke the
+// process) never got there, and nothing else would ever remove it.
 //
 // So a copy's directory carries the PID of the session that made it
 // (plug-files-p<pid>-…), and every session that projects a workload first
@@ -27,12 +27,6 @@ const (
 	legacyCopyMaxAge  = 7 * 24 * time.Hour
 	fileCopyPIDPrefix = fileCopyPrefix + "p"
 )
-
-// newFileCopyDir makes a fresh copy directory for this session, 0700.
-func newFileCopyDir() (string, error) {
-	sweepFileCopiesOnce()
-	return os.MkdirTemp("", fileCopyPIDPrefix+strconv.Itoa(os.Getpid())+"-")
-}
 
 var fileCopiesSwept sync.Once
 

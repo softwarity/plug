@@ -6,8 +6,8 @@
 # one takeover each: the workload's variable reaches the command; a variable
 # the caller set with the same key loses to the cluster; --no-env hands over
 # nothing. The 5th field is the same mounted file named by an ARGUMENT at its
-# cluster path, which plug repoints at the copy it brought over (on Kubernetes,
-# at the workload's share, which serves the file live). Then --no-env=KEY (one key held back) and -c --env-of (a running
+# cluster path, which plug repoints at the workload's share,
+# which serves the file live. Then --no-env=KEY (one key held back) and -c --env-of (a running
 # workload read without parking it). Each session is bounded and ends by
 # itself. Sourced by scripts/ci/e2e-matrix.sh after lib.sh.
 do_workloadenv() {
@@ -93,17 +93,16 @@ do_workloadenv() {
     sum "**workload env (projected+file, caller wins, --no-env, -c --env-of)** ❌: \`$r1\` · \`$r2\` · \`$r3\` · \`$r4\` · distroless \`$r6\`"; return 1
   fi
   # Compose and Swarm: that file reached the process through the workload's
-  # share, as on Kubernetes, and not through a copy on this machine. The sessions above
-  # said which: every one that handed the file over says "served live", none
-  # says a file was "materialised" (the copy's word).
+  # share, as on Kubernetes: every session above that handed the file over
+  # says "served live".
   if [ "$family" != k8s ]; then
-    if grep -q "mounted file path(s) served live" /tmp/wenv.err && ! grep -q "materialised" /tmp/wenv.err; then
+    if grep -q "mounted file path(s) served live" /tmp/wenv.err; then
       echo "workload env OK: on $family the secret file is served live from the workload's share, nothing copied here"
       sum "**workload env, $family (the secret file served live over the share, no copy)** ✅"
     else
       echo "--- workload env FAIL: on $family the secret file did not come through the workload's share"
-      echo "    --- what plug said ---"; grep -E "^\[plug\]" /tmp/wenv.err | grep -E "live|materialised|share|mount" | tail -16 | sed "s/^/    /"
-      sum "**workload env, $family (share)** ❌: the file was copied or not served"; return 1
+      echo "    --- what plug said ---"; grep -E "^\[plug\]" /tmp/wenv.err | grep -E "live|share|mount" | tail -16 | sed "s/^/    /"
+      sum "**workload env, $family (share)** ❌: the file was not served"; return 1
     fi
   fi
   # Kubernetes only: the workload's files are LIVE. A takeover or an --env-of

@@ -33,20 +33,17 @@ import (
 // treat it as one more mount.
 //
 // It is asked for first, for every workload whose volumes are mounted by
-// default. Whatever keeps it from being mounted falls back to what came
-// before, the volumes one by one and the files copied: an agent before 2.34
-// ("unknown command", said once), a Docker or Swarm agent (unsupported, said
-// nothing: that is how those backends serve), a workload with nothing to
-// serve, or a share the agent or this machine could not mount (said, with the
-// reason). Not under --dockerrun: the container is given the copy and the
-// per-volume cifs volumes, as before.
+// default. A workload with nothing to serve mounts nothing; a share the
+// agent or this machine could not mount ends the session with the reason,
+// and nothing is copied in its place. Under --dockerrun nothing is mounted on
+// this host: the container is given the share as a cifs volume, each path of
+// it at its cluster path (dockerMountFlags).
 
 // workloadShareVolume is the token the agent knows the share by where a
 // volume would be named (agent/mountworkload.go, mountWorkloadVolume).
 const workloadShareVolume = "_workload"
 
 var (
-	errShareOld         = errors.New("the agent predates the workload's share")
 	errShareUnsupported = errors.New("the agent serves volumes one by one here")
 	errShareNone        = errors.New("the workload has nothing to serve")
 )
@@ -64,7 +61,7 @@ var workloadShares = struct {
 }{by: map[string]workloadShare{}}
 
 // workloadShareOf is the share mounted for name, if any: the projection reads
-// it instead of copying the files.
+// it to repoint the variables.
 func workloadShareOf(name string) (workloadShare, bool) {
 	workloadShares.Lock()
 	defer workloadShares.Unlock()
@@ -99,8 +96,6 @@ func parseShareReply(out string) (mountReply, []string, error) {
 		}
 	}
 	switch {
-	case strings.HasPrefix(last, "error:") && strings.Contains(last, "unknown command"):
-		return mountReply{}, notes, errShareOld
 	case strings.HasPrefix(last, "error: unsupported:"):
 		return mountReply{}, notes, errShareUnsupported
 	case last == "none":
@@ -144,11 +139,10 @@ func leaveOutArg(p mountPolicy) string {
 var shareVerbWait = time.Second
 
 // shareWorkload mounts name's share under dir and records it. False without
-// s.refused means there is no share to have here (off Kubernetes, an agent
-// before 2.34, a workload that mounts nothing): the caller then takes the
-// volumes one by one and the projection copies the files, as that backend
-// does. A share that exists and cannot be had is NOT replaced by that copy,
-// which would hand the process files that go stale: s.refused says why and
+// s.refused means there is nothing to serve (a workload that mounts nothing,
+// an agent with no orchestrator to start a share on). A share that cannot be
+// had is replaced by nothing: the
+// share is the only way a workload's files reach the process. s.refused says why and
 // the session ends before it takes anything over, whatever the agent started
 // released.
 func (s *mountSession) shareWorkload(name, dir string) bool {
@@ -184,12 +178,9 @@ func (s *mountSession) shareWorkload(name, dir string) bool {
 	for _, n := range a.notes {
 		info("%s: %s", name, n)
 	}
-	fallback := func(final, why string) bool {
+	nothing := func() bool {
 		if p != nil {
-			p.done(final)
-		}
-		if why != "" {
-			info("%s: %s; its files are copied once and its volumes mounted one by one", name, why)
+			p.done("nothing to serve")
 		}
 		return false
 	}
@@ -205,9 +196,7 @@ func (s *mountSession) shareWorkload(name, dir string) bool {
 	}
 	switch {
 	case errors.Is(a.err, errShareUnsupported), errors.Is(a.err, errShareNone):
-		return fallback("nothing to serve", "")
-	case errors.Is(a.err, errShareOld):
-		return fallback("not served", "the agent predates serving a workload's files live (plug 2.34)")
+		return nothing()
 	case a.err != nil:
 		// The agent may have started it before it failed: released, so the
 		// sweep does not have to.
@@ -228,7 +217,7 @@ func (s *mountSession) shareWorkload(name, dir string) bool {
 	}
 	p.step("mounting")
 	t := mountTarget{mountReply: reply, pass: m.pass}
-	if mountUsesForward() {
+	if mountUsesForward() || s.cfg.dockerRun {
 		fw, err := newMountForward(mountForwardBind, target, s.tr.DialCluster)
 		if err != nil {
 			s.release(m, port)
@@ -236,6 +225,31 @@ func (s *mountSession) shareWorkload(name, dir string) bool {
 		}
 		m.fw = fw
 		t.local = fw.Addr()
+	}
+	if s.cfg.dockerRun {
+		// Not mounted here: handed to the container as one cifs volume the
+		// daemon mounts through the forward, each path of it at its cluster
+		// path (dockerMountFlags). What the user's own line mounts there is
+		// the user's.
+		keep := func(paths []string) []string {
+			var out []string
+			for _, p := range paths {
+				if mountedByUser(p, s.cfg.dockerTargets) {
+					info("%s: %s is mounted by your `docker run` line, which the container gets instead of the workload's", name, p)
+					continue
+				}
+				out = append(out, p)
+			}
+			return out
+		}
+		files, volumes := keep(reply.files), keep(reply.volumes)
+		s.mounts = append(s.mounts, m)
+		a2 := autoMounts[name]
+		a2.dir = dir
+		autoMounts[name] = a2
+		dockerShares = append(dockerShares, dockerShare{name: name, target: t, files: files, volumes: volumes})
+		p.done(fmt.Sprintf("served for the container through %s: %d file mount(s) read-only and %d volume(s) read-write, live", t.local, len(files), len(volumes)))
+		return true
 	}
 	at, err := mountSMB(t, m.spec.path)
 	if err != nil {

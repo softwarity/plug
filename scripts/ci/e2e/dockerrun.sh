@@ -48,8 +48,8 @@ do_dockerrun() {
   if [ "$dr_code" = "200" ]; then
     echo "container OK - an unmodified image reached httpbin by name, through the sidecar's tunnel"
     # And the workload's VOLUME, in the container at its exact cluster path:
-    # mounted on this host as for a process, handed over with -v. The file the
-    # container writes is served back by the workload, by name.
+    # the workload's share, handed to the container as a cifs volume. The file
+    # the container writes is served back by the workload, by name.
     local vtag="container-by-$leg-$$" vout
     vout="$(PLUG_DOCKER_IMAGE="$AGENT_IMAGE" perl -e 'alarm 180; exec @ARGV or exit 127' \
       "$PLUG" --host "$ip" --port "$port" -c --env-of vol-linux --dockerrun \
@@ -60,6 +60,22 @@ do_dockerrun() {
     retry_until 6 2 "$vtag" vol_served; vgot="$ru_out"
     if echo "$vout" | grep -q "seed-from-vol-linux" && echo "$vout" | grep -q WROTE && [ "$vgot" = "$vtag" ]; then
       echo "container OK - the workload's volume was at /data in the container, read and written, served back by the workload"
+      # And the workload's secret FILE, at the path its own variable names:
+      # the same share, read-only. Nothing of it is written on this host.
+      local fout
+      fout="$(PLUG_DOCKER_IMAGE="$AGENT_IMAGE" perl -e 'alarm 180; exec @ARGV or exit 127' \
+        "$PLUG" --host "$ip" --port "$port" -c --env-of "$tko_name" --dockerrun \
+        docker run --rm busybox:1.37 sh -c 'cat "$CERT_FILE"; (echo x > "$CERT_FILE") 2>/dev/null && echo WRITABLE || echo READONLY' \
+        2>>"$dr_err" | tr -d '\r' | tr '\n' ' ')"
+      case "$fout" in
+        from-a-file*READONLY*)
+          echo "container OK - the workload's secret file was at its own path in the container, read-only, from the share" ;;
+        *)
+          echo "--- container FAIL - the secret file did not reach the container (container said: ${fout:-nothing})"
+          echo "    plug said: $(tr -d '\r' < "$dr_err" | tail -8 | tr '\n' ' ')"
+          sum "**container member (--dockerrun)** ❌"
+          return 1 ;;
+      esac
       if dockerrun_killed; then
         sum "**container member (--dockerrun)** ✅"
         return 0

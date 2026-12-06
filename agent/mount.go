@@ -18,11 +18,10 @@ import (
 
 // The live mount (--mount): a workload's VOLUME - a Docker volume, a bind, a
 // PVC - read and written by the developer's own process, at the real path, for
-// the length of a session. On Kubernetes a workload's mounted files (Secrets,
-// ConfigMaps) are served live too, beside its volumes, by one clone per
-// session (mount-workload, mountworkload.go); elsewhere, and where that share
-// cannot be had, the projection (files-of) copies them once. This is the data
-// itself, live, both ways.
+// the length of a session. A workload's mounted files (Secrets, ConfigMaps,
+// a Compose or Swarm secret or config) are served live too, beside its
+// volumes, as one share per session (mount-workload, mountworkload.go).
+// This is the data itself, live, both ways.
 //
 // How: the agent starts a HELPER beside the workload - this very image, running
 // `plug-agent mount-serve` (mountserve.go) with the volume mounted at /mnt/vol -
@@ -58,13 +57,8 @@ import (
 //	    reason when it never answers: "status <state>: <what the orchestrator
 //	    says>" - a Swarm task pending on a constrained node, a pod that cannot
 //	    pull its image, a container that exited.
-//	volumes-of <name>
-//	    the paths the workload mounts a DATA volume at (a Docker volume, a
-//	    bind, a PVC; never a tmpfs, never /run/secrets, which files-of owns):
-//	    "volumes /data /var/lib/pg" - what the client mounts on its own, by
-//	    default, so a takeover finds its data without being told where.
 //	mount-workload <name> <agent-port> <password> [<path>,…]
-//	    Kubernetes: the workload's files and volumes as ONE share
+//	    the workload's files and volumes as ONE share
 //	    (mountworkload.go). mount-status, unmount-volume take it under the
 //	    volume token mountWorkloadVolume.
 //
@@ -538,46 +532,8 @@ func k8sMountStatus(ns, helper string) (string, string) {
 	return strings.ToLower(pod.Status.Phase), ""
 }
 
-func doVolumesOf(cmd []string) {
-	if len(cmd) != 2 || !nameRe.MatchString(cmd[1]) {
-		answer("error: usage: volumes-of <name>")
-	}
-	answer("%s", volumesReply(volumesOf(cmd[1])))
-}
-
-// volumesReply is the one line: "volumes" then the paths, space-separated
-// (a path with a space in it is refused at mount time anyway, volumeArgOK).
-func volumesReply(paths []string) string {
-	if len(paths) == 0 {
-		return "volumes"
-	}
-	return "volumes " + strings.Join(paths, " ")
-}
-
-// volumesOf lists the workload's data-volume mount paths on whichever backend
-// answers here. Unknown workload or no orchestrator: nothing, and that is the
-// honest answer (the client says it mounted nothing).
-func volumesOf(name string) []string {
-	switch {
-	case k8sAvailable():
-		return k8sWorkloadVolumePaths(k8sNamespace(), name)
-	case dockerAvailable():
-		self, err := dockerSelf()
-		if err != nil {
-			return nil
-		}
-		if self.service != "" && swarmManager() {
-			w, _ := swarmWorkloadMounts(name, self)
-			return dataVolumePaths(w.mounts)
-		}
-		w, _ := dockerWorkloadMounts(name, self)
-		return dataVolumePaths(w.mounts)
-	}
-	return nil
-}
-
 // dataVolumePaths keeps what is a data volume: not a tmpfs, not the secrets
-// mount (files-of projects that, once, as files), not a bind the helper would
+// mount (the share serves those as files), not a bind the helper would
 // refuse anyway (mountRefused: the client mounts this list unasked, and a
 // refusal on every takeover is noise), sorted for a stable line.
 func dataVolumePaths(mounts []dockerMount) []string {
@@ -1199,35 +1155,8 @@ func pickClaim(want string, vols []k8sVolume, mounts []k8sMount) (string, string
 	return "", "it mounts: " + strings.Join(have, ", ")
 }
 
-// k8sWorkloadVolumePaths lists the PVC-backed mount paths of the pod behind
-// <name>: the same lookup as k8sWorkloadClaim, keeping every claim.
-func k8sWorkloadVolumePaths(ns, name string) []string {
-	pods, _ := k8sWorkloadPods(ns, name)
-	var out []string
-	for _, p := range pods {
-		claimOf := map[string]bool{}
-		for _, v := range p.Spec.Volumes {
-			if v.PVC != nil && v.PVC.ClaimName != "" {
-				claimOf[v.Name] = true
-			}
-		}
-		for _, c := range p.Spec.Containers {
-			for _, m := range c.VolumeMounts {
-				if claimOf[m.Name] && volumeArgOK(m.MountPath) {
-					out = append(out, m.MountPath)
-				}
-			}
-		}
-		if len(out) > 0 {
-			break // one pod is the workload's shape; replicas repeat it
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
 // k8sWorkloadPods finds the pods behind <name>, the route every reader of a
-// workload takes (env-of, files-of, the mounts): the Service's selector, or
+// workload takes (env-of, the mounts): the Service's selector, or
 // the receipt's when the Service is parked. The second value says why there
 // are none.
 func k8sWorkloadPods(ns, name string) ([]k8sWorkloadPod, string) {
@@ -1601,9 +1530,6 @@ func dockerSweepMountHelpers() {
 	for _, kind := range []string{"services", "secrets"} {
 		sweep(swarmMountObjects(kind, mine))
 	}
-	// The reader services too (swarmreader.go): one a dead verb left holds a
-	// copy of a workload's secrets, and goes once it has expired.
-	sweep(swarmReaderServices(time.Now()))
 }
 
 // swarmMountObjects is the mount helpers' services, or their secrets, as the

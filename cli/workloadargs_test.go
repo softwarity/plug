@@ -167,7 +167,7 @@ func TestRepointArgsAfterPortVars(t *testing.T) {
 // touched.
 func TestRepointSessionArgs(t *testing.T) {
 	ui := tlsSource(t, "ui")
-	recordProjectedFiles("ui", ui.dir, ui.paths)
+	recordLiveFiles("ui", ui.dir, ui.paths)
 	t.Cleanup(func() {
 		projectedFiles.Lock()
 		delete(projectedFiles.by, "ui")
@@ -229,16 +229,17 @@ func TestNoRepointFlagTravels(t *testing.T) {
 	}
 }
 
-// The session temps the projections filled are a workload's Secrets in clear:
-// they go with the session, and the arguments have nothing left to name.
-func TestRemoveProjectedFilesAtTheEnd(t *testing.T) {
+// What the projections recorded is forgotten with the session, and nothing is
+// deleted: the directory is the workload's share, a live mount, and a removal
+// through it would be the workload's own files.
+func TestForgetProjectedFilesAtTheEnd(t *testing.T) {
 	a, b := tlsSource(t, "a"), tlsSource(t, "b")
-	recordProjectedFiles("a", a.dir, a.paths)
-	recordProjectedFiles("b", b.dir, b.paths)
-	removeProjectedFiles()
+	recordLiveFiles("a", a.dir, a.paths)
+	recordLiveFiles("b", b.dir, b.paths)
+	forgetProjectedFiles()
 	for _, d := range []string{a.dir, b.dir} {
-		if _, err := os.Stat(d); !os.IsNotExist(err) {
-			t.Fatalf("%s still there (%v)", d, err)
+		if _, err := os.Stat(filepath.Join(d, "etc", "tls", "tls.crt")); err != nil {
+			t.Fatalf("%s: a file under the share's mount was removed (%v)", d, err)
 		}
 	}
 	if f := projectedFilesOf("a"); f.dir != "" {
@@ -288,7 +289,7 @@ func TestUnnamedPaths(t *testing.T) {
 // not under --dockerrun, where the container has the pod's paths.
 func TestRepointSessionArgsSaysUnnamed(t *testing.T) {
 	ui := tlsSource(t, "ui")
-	recordProjectedFiles("ui", ui.dir, ui.paths)
+	recordLiveFiles("ui", ui.dir, ui.paths)
 	recordEnvPaths("ui", []string{"APP=/opt/app", "PORT=3000"})
 	t.Cleanup(func() {
 		projectedFiles.Lock()

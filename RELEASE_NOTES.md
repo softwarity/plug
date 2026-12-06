@@ -2,6 +2,23 @@
 
 ## NEXT RELEASE
 
+### `--dockerrun`: the container gets the workload's files and volumes live
+
+A container started with `--dockerrun` gets what the workload mounts the way a
+process does: from the workload's share, served by the cluster. Each secret and
+config file is in the container at its own path, read-only, and each data
+volume at its own path, read-write, whether the path is a directory or a
+single file. A Secret renewed during the session is what the container reads
+next, and nothing of the workload's files is written on your machine. A path
+your own `docker run` line mounts stays yours. Needs Docker 26 or later.
+
+### One way for a workload's files to reach you: its share
+
+On Kubernetes, Compose and Swarm, for a process and for a `--dockerrun`
+container, a workload's files and volumes come from one place, its share. A
+session that cannot have the share says why and stops before the takeover, so
+what your process reads is always what the workload has.
+
 ### Compose: the message for an agent on no shared network reads plainly
 
 When the agent is on no network a mount helper can join, the message that says

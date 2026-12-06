@@ -291,9 +291,8 @@ func TestExitCodeMirrorsTheContainer(t *testing.T) {
 }
 
 // The projection into the user's container: the workload's env through an
-// --env-file (sorted, 0600, in the session directory), each mounted file as a
-// -v of its local copy onto the EXACT cluster path. dockerRunCmd then places
-// them before the user's args.
+// --env-file (sorted, 0600, in the session directory). dockerRunCmd then
+// places it before the user's args.
 //
 // Through a file and not -e, because the workload's variables are its secrets
 // and the argv of `docker run` is readable by every process on the machine for
@@ -301,18 +300,12 @@ func TestExitCodeMirrorsTheContainer(t *testing.T) {
 // one: no value appears on the command line.
 func TestDockerProjectionFlagsAndPlacement(t *testing.T) {
 	set := map[string]string{"PGPASSWORD": "s3cret", "APP_DB_HOST": "odb"}
-	dir := filepath.Join(string(filepath.Separator)+"tmp", "plug-files-x")
 	envFile := filepath.Join(t.TempDir(), "env")
-	flags, env, err := dockerProjectionFlags(set, dir, []string{"/certificates"}, envFile)
+	flags, env, err := dockerProjectionFlags(set, envFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{
-		"--env-file", envFile,
-		// the host side of the -v is an OS-native path (backslashes on Windows);
-		// the container side stays the POSIX cluster path.
-		"-v", filepath.Join(dir, "/certificates") + ":/certificates:ro",
-	}
+	want := []string{"--env-file", envFile}
 	if !reflect.DeepEqual(flags, want) {
 		t.Fatalf("flags = %v\nwant %v", flags, want)
 	}
@@ -348,7 +341,7 @@ func TestDockerProjectionFlagsAndPlacement(t *testing.T) {
 	}
 	// Written once: a second write at the same path is refused rather than made
 	// through whatever is there now.
-	if _, _, err := dockerProjectionFlags(set, dir, nil, envFile); err == nil {
+	if _, _, err := dockerProjectionFlags(set, envFile); err == nil {
 		t.Error("the env file was overwritten in place; it must be created exclusively")
 	}
 }
@@ -425,7 +418,7 @@ func TestDockerProjectionCarriesMultiLineValuesThroughTheCLIEnvironment(t *testi
 	pem := "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
 	set := map[string]string{"TLS_CERT": pem, "PLAIN": "x"}
 	envFile := filepath.Join(t.TempDir(), "env")
-	flags, env, err := dockerProjectionFlags(set, "", nil, envFile)
+	flags, env, err := dockerProjectionFlags(set, envFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,10 +434,30 @@ func TestDockerProjectionCarriesMultiLineValuesThroughTheCLIEnvironment(t *testi
 	}
 	// And nothing at all when there is nothing to project: no empty file, no flag.
 	none := filepath.Join(t.TempDir(), "env")
-	if flags, env, err := dockerProjectionFlags(nil, "", nil, none); err != nil || len(flags) != 0 || len(env) != 0 {
+	if flags, env, err := dockerProjectionFlags(nil, none); err != nil || len(flags) != 0 || len(env) != 0 {
 		t.Fatalf("an empty projection produced %v %v %v", flags, env, err)
 	}
 	if _, err := os.Stat(none); err == nil {
 		t.Error("an empty projection still wrote an env file")
+	}
+}
+
+// A path of a workload's share reaches the container as a sub-path of the one
+// cifs volume, at its cluster path: read-only for a file mount, never filled
+// from the image, and a comma in a path stays in the path.
+func TestDockerSubpathMount(t *testing.T) {
+	for _, tc := range []struct {
+		p    string
+		ro   bool
+		want string
+	}{
+		{"/etc/tls", true, "type=volume,src=v,dst=/etc/tls,volume-subpath=etc/tls,volume-nocopy,readonly"},
+		{"/run/secrets/db_pass", true, "type=volume,src=v,dst=/run/secrets/db_pass,volume-subpath=run/secrets/db_pass,volume-nocopy,readonly"},
+		{"/data/", false, "type=volume,src=v,dst=/data/,volume-subpath=data,volume-nocopy"},
+		{"/a,b", false, `type=volume,src=v,"dst=/a,b","volume-subpath=a,b",volume-nocopy`},
+	} {
+		if got := dockerSubpathMount("v", tc.p, tc.ro); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.p, got, tc.want)
+		}
 	}
 }

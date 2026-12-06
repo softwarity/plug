@@ -22,10 +22,10 @@ projected (a service account token for Vault, AWS, GCP) and downwardAPI
 mounts are served live beside its volumes, by one clone of the workload per
 session, as ONE share mounted once (see "The workload's share" below). What
 the kubelet updates in the pod (a rotated Secret, a renewed token) is what
-the process reads next. Off Kubernetes, and with an agent before 2.34, the
-files are copied once at session start (files-of), as before. A share that
-exists and cannot be started, reached or mounted ends the session before the
-takeover, with the cause: no copy stands in for it.
+the process reads next. Compose and Swarm serve a service's secret and config
+files the same way. The share is the only way these files reach the process:
+one that cannot be started, reached or mounted ends the session before the
+takeover, with the cause, and nothing is copied in its place.
 
 `--no-mount` means "bring nothing of what the workload mounts": no volume
 mounted, no file served nor copied; the variables and arguments naming those
@@ -70,8 +70,11 @@ process ─ OS's own SMB client ─ 127.0.0.1:<port> (plug's forward) ─ tunnel
   binding a network mount into its VM (seen, on macOS). The container gets a
   docker VOLUME of type cifs instead, created by plug, that the daemon's own
   kernel mounts through the forward plug keeps open (`host.docker.internal`
-  on Desktop, the host's loopback on Linux), at the cluster path, read-write.
-  Removed with the container.
+  on Desktop, the host's loopback on Linux). For the workload's share it is
+  ONE volume, of which each file mount (read-only) and each data volume
+  (read-write) is mounted at its cluster path (`--mount
+  type=volume,volume-subpath=…,volume-nocopy`, Docker 26 or later): a
+  directory or a single file alike. Removed with the container.
 - **Why SMB, why not FUSE, why not NFS.** FUSE means a runtime to install on
   the workstation (fuse-t or macFUSE on macOS, WinFsp on Windows). NFS has
   no first-class client on Windows. SMB is native on all three, and the
@@ -113,12 +116,13 @@ process ─ OS SMB client ─ R (one mount) ─ forward ─ tunnel ─ agent ─
   on its node, plug-agent brought by an init container). Every file mount the
   clone carries is mounted a SECOND time under `/.plug/live/<cluster path>`,
   `readOnly: true`; every data volume (the claims of any container, what
-  volumes-of lists) there too, as the workload mounts it. One mount-serve
+  PVC-backed mounts) there too, as the workload mounts it. One mount-serve
   serves `/.plug/live` (`PLUG_SMB_ROOT`) as one share. Answers "# " notes
   (what is not served and why: a path the clone needs for itself, a
   ReadWriteOncePod claim), then `mounted host=… port=445 share=vol user=plug
   file=/etc/tls … volume=/data …`; `none` when there is nothing to serve (or no
-  workload behind the name); `error: unsupported: …` off Kubernetes. The
+  workload behind the name); `error: unsupported: …` from an agent with no
+  orchestrator access. The
   paths listed last are left out (`--no-mount=/a,/b`), files and volumes.
 - It is a mount helper like a volume's: named `mountHelperName(name,
   "_workload", port)`, labelled `plug.mount=1` with the session owner, a
@@ -126,7 +130,7 @@ process ─ OS SMB client ─ R (one mount) ─ forward ─ tunnel ─ agent ─
   token `_workload`), the dial (`mountDialAddr`), the re-provision after a
   reconnect and the sweep (`sweepMountHelpers`) treat it as any other: its
   lifetime is the session's, not the reader pod's 2 min TTL.
-- It is also the plug pod env-of and files-of read the workload through when
+- It is also the plug pod env-of reads the workload through when
   its image has no `cat` (`k8sFindClone`): no reader pod beside it.
 - Read-only by the kernel: a file mount is `readOnly`, so a write through SMB
   is refused by the clone's kernel (EROFS, "Read-only file system" on the
@@ -165,15 +169,15 @@ process ─ OS SMB client ─ R (one mount) ─ forward ─ tunnel ─ agent ─
   read-only by Swarm), and its data volumes, on the node of the service's
   last task. No reader service, no task of the workload needed: one scaled
   to zero by a takeover, or with no shell, is served the same.
-- No share to have, which is today's code and no third path: an agent before
-  2.34 ("unknown command", said in one line), a Docker or Swarm agent before
-  the share (said nothing: a helper per volume and the copy). Then:
-  volumes-of, a helper per volume, and files-of copies.
+- Nothing to serve (`none`, or an agent with no orchestrator access):
+  nothing is mounted, and nothing is copied. There is no other path for a
+  workload's files and volumes than its share.
 - A share that exists and cannot be had (a clone that cannot start, a share
   this machine cannot mount) ends the session before the takeover, with the
   reason, the clone released.
-- Not under `--dockerrun`: its container is given the copy (`-v … :ro`) and a
-  cifs docker volume per data volume, as before.
+- Under `--dockerrun` the same share is asked for and nothing is mounted on
+  the host: the container gets it as one cifs docker volume (above). A path
+  the user's own `docker run` line mounts is left to the user.
 
 Image-only variables. The clone (and Swarm's image merge, and Compose's
 inspect) hand over the ENV the IMAGE declares; distroless's
@@ -192,13 +196,7 @@ variable the spec sets stays, whatever it says.
 ## The pieces
 
 Agent (`agent/mount.go`, `agent/mountserve.go`):
-- `mount-workload` - on Kubernetes, the workload's share (above).
-- `volumes-of <name>` - the workload's data-volume paths (never a tmpfs,
-  never `/run/secrets`, which files-of owns). Docker: the container's
-  `Mounts` (through the same candidates env-of uses: parking receipt, running
-  owner, the name). Swarm: the service spec's mounts. Kubernetes: the pods
-  behind the Service (or the receipt's selector when parked), PVC-backed
-  mounts only.
+- `mount-workload` - the workload's share (above), on every backend.
 - `mount-volume <name> <volume-or-path> <agent-port> <password>` - starts the
   helper, answers `mounted host=<name> port=445 share=vol user=plug`. The
   client is told 445; the helper listens on 1445, which needs no privilege:
@@ -247,8 +245,7 @@ Client (`cli/mount.go`, `cli/mount_{darwin,linux,windows}.go`):
   transport, opens a liveness forward (`Expose` of a spec whose local port
   refuses: nothing connects, the agent's sweep only asks whether it answers),
   asks for each automatic name (`-s` names and `--env-of`) the workload's
-  share (`mount-workload`), and where there is none `volumes-of`, then
-  for each mount: `mount-volume`, wait for the helper's port, start the local
+  share (`mount-workload`), then for each explicit `--mount`: `mount-volume`, wait for the helper's port, start the local
   forward, mount, record. A reconnect during that wait moves the liveness
   port: the helper is asked for again under the new one before it is
   mounted, and `armRearm` re-provisions at once any mount left under an old
@@ -285,14 +282,9 @@ Client (`cli/mount.go`, `cli/mount_{darwin,linux,windows}.go`):
 
 The wire: `--mount` and `--no-mount` cross the launcher→core exec raw, like
 `-s` and `--no-env`, and are stripped back by `stripLeadingAll`. A bare
-`--no-mount` dials nothing for mounts and copies nothing (the projection skips
-files-of); `--no-mount=/a,/b` is passed to `mount-workload` as its last
-argument, dropped from the per-volume list and from a fallback copy
-(`leaveOutCopied`), and the variables and arguments at or under those paths
-are put back to the pod's paths (`mountPolicy.leaves`). An agent
-older than the verbs answers "unknown command": the automatic mounts then
-mount nothing (the session is as before), an explicit `--mount` says which
-version to upgrade to.
+`--no-mount` dials nothing for mounts; `--no-mount=/a,/b` is passed to
+`mount-workload` as its last argument, and the variables and arguments at or
+under those paths are put back to the pod's paths (`mountPolicy.leaves`).
 
 ## What was proven, and how to run it again
 

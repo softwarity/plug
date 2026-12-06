@@ -174,7 +174,4 @@ func TestTheUsersMountsTakeTheirPathsFromTheWorkload(t *testing.T) {
 			t.Errorf("%s taken by the user's mounts: %v, want %v", p, got, want)
 		}
 	}
-	if got := leaveUserMounts("web", []string{"/certificates/ca.crt", "/etc/app.conf"}, targets); !reflect.DeepEqual(got, []string{"/etc/app.conf"}) {
-		t.Errorf("the workload's files left to the container: %q", got)
-	}
 }

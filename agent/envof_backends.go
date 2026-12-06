@@ -89,7 +89,7 @@ func envNote(format string, a ...any) { envNotes = append(envNotes, fmt.Sprintf(
 // container too - the parked one. No exec, so a distroless image is read the
 // same. On Swarm the service spec carries the service's own list and the
 // image's is merged under it (swarmEnvOf). Secrets are not in either: Swarm
-// mounts them under /run/secrets, and that is where they stay (files-of).
+// mounts them under /run/secrets, and that is where they stay (served by the share).
 func dockerEnvOf(name string) []string {
 	self, err := dockerSelf()
 	if err != nil {
@@ -140,7 +140,7 @@ func dockerEnvOf(name string) []string {
 // value is still the image's is the image's (Compose keeps no record of what
 // it set; one it set to the image's own value is the image's here too, a path
 // of the image either way). The paths handed over are its mounts: the secrets
-// files-of copies and the volumes the live mount serves.
+// and the volumes its share serves.
 func dockerLeaveOutImagePaths(env []string, image string, mounts []dockerMount) ([]string, []string) {
 	var img struct {
 		Config struct {
@@ -177,14 +177,14 @@ func uniqueSorted(s []string) []string {
 // dockerNameCandidates lists the container ids a name resolves to, best first:
 // the ones the receipt on the signpost records (a PARKED, stopped container),
 // then the RUNNING containers the name owns on a network the agent shares.
-// env-of and files-of both need this - a takeover parks a container and reads
+// env-of needs this - a takeover parks a container and reads
 // it stopped, while --env-of names a workload nobody parked and must find it
 // RUNNING, which the receipt-only lookup missed (the mounted file came back
 // empty for -c --env-of on Compose while -s got it).
 //
 // The bare name is NOT a candidate any more. It used to be appended as a
 // container id or name, which the daemon resolves across every container it
-// runs, so env-of, files-of and mount-volume reached workloads on networks the
+// runs, so env-of and mount-volume reached workloads on networks the
 // agent is not on, and their binds with them. What the name resolves to for
 // the agent's networks is what nameOwners lists, and nothing else; the agent's
 // own container is left out as well, since it is never the workload asked for.
@@ -352,7 +352,7 @@ func k8sImageOnly(c map[string]any, image map[string]string, known bool) func(k,
 }
 
 // k8sHandedOver is every path of the pod plug hands over: the first
-// container's file mounts (what files-of copies or the share serves) and the
+// container's file mounts (what the share serves) and the
 // claims any container mounts (the data volumes).
 func k8sHandedOver(p *k8sWorkloadPod) []string {
 	out := projectableMounts(p.Spec.Volumes, p.Spec.Containers[0].VolumeMounts)

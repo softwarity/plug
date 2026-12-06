@@ -114,121 +114,6 @@ func envMap(lines []string) map[string]string {
 	return m
 }
 
-// The environment comes from the plug pod, with the workload's own name put
-// back, and its $(POD_NAME) expanded again; the plug pod is the workload's
-// clone (its image pinned to what its pod runs, the agent binary brought in,
-// its node, its user), carries the spec it was made from, and nothing it
-// should not.
-func TestK8sEnvOfDistrolessReadsThroughAPlugPod(t *testing.T) {
-	fa := seedDistroless(t)
-	fa.execAnswers(helperBinary+" cat /proc/self/environ", readerEnviron)
-
-	got := envMap(envLines(k8sEnvOf(testNS, "orders")))
-	want := map[string]string{
-		"ORDERS_MODE":              "from-the-image", // the image's own ENV
-		"POSTGRES_PASSWORD":        "s3cret",
-		"APP_JWKS_URL":             "https://idp/.well-known", // from envFrom: there at last
-		"POD_NAME":                 "orders-7d9",
-		"POD_NAMESPACE":            "shop",
-		"MEM_MB":                   "256",
-		"OTEL_RESOURCE_ATTRIBUTES": "k8s.pod.name=orders-7d9,cost=$5",
-		"AMQP_CA_FILE":             "/etc/amqp-ca/ca.crt",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("env:\n got %v\nwant %v", got, want)
-	}
-	if len(envNotes) != 1 || !strings.Contains(envNotes[0], "plug pod plug-read-orders") || !strings.Contains(envNotes[0], "the same image") {
-		t.Fatalf("notes = %q", envNotes)
-	}
-
-	reader := fa.get("pods", readerPodName("orders"))
-	if reader == nil {
-		t.Fatal("no reader pod was started")
-	}
-	spec := anyMap(reader["spec"])
-	c := anyMap(anySlice(spec["containers"])[0])
-	if img := c["image"]; img != "example/orders@"+testDigest || c["imagePullPolicy"] != "IfNotPresent" {
-		t.Errorf("image = %v (%v), want the workload's, pinned to what its pod runs", img, c["imagePullPolicy"])
-	}
-	if cmd := anyStrings(c["command"]); !reflect.DeepEqual(cmd, []string{"/.plug/plug-agent", "hold"}) {
-		t.Errorf("command = %v", cmd)
-	}
-	ic := anySlice(spec["initContainers"])
-	if len(ic) != 2 || anyMap(ic[0])["image"] != "example/plug:test" || anyMap(ic[1])["image"] != c["image"] ||
-		!reflect.DeepEqual(anyStrings(anyMap(ic[0])["command"]), []string{agentBinary, "copy-self", helperBinary}) {
-		t.Errorf("init container %v: the agent's image, copying itself into /.plug", ic)
-	}
-	if isc := anyMap(anyMap(ic[0])["securityContext"]); isc["runAsNonRoot"] != true || isc["runAsUser"] != float64(initNonRootUID) {
-		t.Errorf("init container securityContext %v: non-root, as a restricted admission asks", isc)
-	}
-	if !reflect.DeepEqual(anyMap(spec["securityContext"]), map[string]any{"runAsNonRoot": true, "fsGroup": float64(2000)}) {
-		t.Errorf("pod securityContext %v: the workload's", spec["securityContext"])
-	}
-	if spec["nodeName"] != "node-a" || len(anySlice(spec["imagePullSecrets"])) != 1 || spec["restartPolicy"] != "Never" {
-		t.Errorf("node %v, pull secrets %v, restart %v", spec["nodeName"], spec["imagePullSecrets"], spec["restartPolicy"])
-	}
-	if spec["serviceAccountName"] != "orders" || spec["automountServiceAccountToken"] != false {
-		t.Errorf("account: %v, automount %v", spec["serviceAccountName"], spec["automountServiceAccountToken"])
-	}
-	if len(anySlice(c["envFrom"])) != 1 || len(anySlice(c["env"])) != 6 {
-		t.Errorf("env %d entries, envFrom %d: the container's, as declared", len(anySlice(c["env"])), len(anySlice(c["envFrom"])))
-	}
-	var vols, mounts []string
-	for _, v := range anySlice(spec["volumes"]) {
-		vols = append(vols, anyMap(v)["name"].(string))
-	}
-	for _, m := range anySlice(c["volumeMounts"]) {
-		mounts = append(mounts, anyMap(m)["mountPath"].(string))
-	}
-	if !reflect.DeepEqual(vols, []string{plugBinVolume, "tls", "amqp-ca", "info"}) || !reflect.DeepEqual(mounts, []string{plugBinDir, "/etc/tls", "/etc/amqp-ca", "/etc/info"}) {
-		t.Errorf("volumes %v mounted at %v: the binary's, then the API-backed ones, never the token nor an emptyDir of the workload", vols, mounts)
-	}
-	meta := anyMap(reader["metadata"])
-	if anyMap(meta["labels"])[readerOfLabel] != "orders" || anyMap(meta["annotations"])[readerExpiresAnn] == nil {
-		t.Errorf("labels %v annotations %v", meta["labels"], meta["annotations"])
-	}
-	// The downwardAPI file would describe the plug pod: its item points at an
-	// annotation of the plug pod that carries the WORKLOAD's name instead.
-	for _, v := range anySlice(spec["volumes"]) {
-		if anyMap(v)["name"] != "info" {
-			continue
-		}
-		item := anyMap(anySlice(anyMap(anyMap(v)["downwardAPI"])["items"])[0])
-		ref := anyMap(item["fieldRef"])["fieldPath"]
-		if ref != "metadata.annotations['"+downwardAnnPrefix+"0']" || item["path"] != "name" ||
-			anyMap(meta["annotations"])[downwardAnnPrefix+"0"] != "orders-7d9" {
-			t.Errorf("downward item %v, annotations %v", item, meta["annotations"])
-		}
-	}
-
-	// The files-of that follows finds the same pod: no second one is started.
-	before := countRequests(fa, "POST /api/v1/namespaces/"+testNS+"/pods")
-	fa.execAnswers(helperBinary+" ls -1ApL /etc/tls", "..data/\nca.crt\ntls.crt\ntls.key\n")
-	fa.execAnswers(helperBinary+" ls -1ApL /etc/amqp-ca", "ca.crt\n")
-	fa.execAnswers(helperBinary+" ls -1ApL /etc/info", "name\n")
-	for _, f := range []string{"/etc/tls/ca.crt", "/etc/tls/tls.crt", "/etc/tls/tls.key", "/etc/amqp-ca/ca.crt"} {
-		fa.execAnswers(helperBinary+" cat "+f, "PEM of "+f)
-	}
-	// What the kubelet writes from that annotation.
-	fa.execAnswers(helperBinary+" cat /etc/info/name", "orders-7d9")
-	paths, tb, notes := k8sFilesOf(testNS, "orders")
-	if len(notes) != 0 || !reflect.DeepEqual(paths, []string{"/etc/tls", "/etc/amqp-ca", "/etc/info"}) {
-		t.Fatalf("paths %v notes %q", paths, notes)
-	}
-	files := tarFiles(t, tb)
-	for _, f := range []string{"etc/tls/ca.crt", "etc/tls/tls.crt", "etc/tls/tls.key", "etc/amqp-ca/ca.crt"} {
-		if files[f] != "PEM of /"+f {
-			t.Errorf("%s = %q", f, files[f])
-		}
-	}
-	if files["etc/info/name"] != "orders-7d9" {
-		t.Errorf("a downwardAPI file names the workload, not the plug pod: %q", files["etc/info/name"])
-	}
-	if after := countRequests(fa, "POST /api/v1/namespaces/"+testNS+"/pods"); after != before {
-		t.Errorf("files-of started another reader pod (%d creates, was %d)", after, before)
-	}
-}
-
 func countRequests(fa *fakeAPIServer, prefix string) int {
 	n := 0
 	for _, r := range fa.requests() {
@@ -665,5 +550,93 @@ func TestHelperCatAndLs(t *testing.T) {
 	}
 	if code := helperLs([]string{"-1ApL", filepath.Join(dir, "absent")}, &out, &errb); code == 0 {
 		t.Fatal("ls of a missing path succeeded")
+	}
+}
+
+// The environment comes from the plug pod, with the workload's own name put
+// back, and its $(POD_NAME) expanded again; the plug pod is the workload's
+// clone (its image pinned to what its pod runs, the agent binary brought in,
+// its node, its user), carries the spec it was made from, and nothing it
+// should not.
+func TestK8sEnvOfDistrolessReadsThroughAPlugPod(t *testing.T) {
+	fa := seedDistroless(t)
+	fa.execAnswers(helperBinary+" cat /proc/self/environ", readerEnviron)
+
+	got := envMap(envLines(k8sEnvOf(testNS, "orders")))
+	want := map[string]string{
+		"ORDERS_MODE":              "from-the-image", // the image's own ENV
+		"POSTGRES_PASSWORD":        "s3cret",
+		"APP_JWKS_URL":             "https://idp/.well-known", // from envFrom: there at last
+		"POD_NAME":                 "orders-7d9",
+		"POD_NAMESPACE":            "shop",
+		"MEM_MB":                   "256",
+		"OTEL_RESOURCE_ATTRIBUTES": "k8s.pod.name=orders-7d9,cost=$5",
+		"AMQP_CA_FILE":             "/etc/amqp-ca/ca.crt",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("env:\n got %v\nwant %v", got, want)
+	}
+	if len(envNotes) != 1 || !strings.Contains(envNotes[0], "plug pod plug-read-orders") || !strings.Contains(envNotes[0], "the same image") {
+		t.Fatalf("notes = %q", envNotes)
+	}
+
+	reader := fa.get("pods", readerPodName("orders"))
+	if reader == nil {
+		t.Fatal("no reader pod was started")
+	}
+	spec := anyMap(reader["spec"])
+	c := anyMap(anySlice(spec["containers"])[0])
+	if img := c["image"]; img != "example/orders@"+testDigest || c["imagePullPolicy"] != "IfNotPresent" {
+		t.Errorf("image = %v (%v), want the workload's, pinned to what its pod runs", img, c["imagePullPolicy"])
+	}
+	if cmd := anyStrings(c["command"]); !reflect.DeepEqual(cmd, []string{"/.plug/plug-agent", "hold"}) {
+		t.Errorf("command = %v", cmd)
+	}
+	ic := anySlice(spec["initContainers"])
+	if len(ic) != 2 || anyMap(ic[0])["image"] != "example/plug:test" || anyMap(ic[1])["image"] != c["image"] ||
+		!reflect.DeepEqual(anyStrings(anyMap(ic[0])["command"]), []string{agentBinary, "copy-self", helperBinary}) {
+		t.Errorf("init container %v: the agent's image, copying itself into /.plug", ic)
+	}
+	if isc := anyMap(anyMap(ic[0])["securityContext"]); isc["runAsNonRoot"] != true || isc["runAsUser"] != float64(initNonRootUID) {
+		t.Errorf("init container securityContext %v: non-root, as a restricted admission asks", isc)
+	}
+	if !reflect.DeepEqual(anyMap(spec["securityContext"]), map[string]any{"runAsNonRoot": true, "fsGroup": float64(2000)}) {
+		t.Errorf("pod securityContext %v: the workload's", spec["securityContext"])
+	}
+	if spec["nodeName"] != "node-a" || len(anySlice(spec["imagePullSecrets"])) != 1 || spec["restartPolicy"] != "Never" {
+		t.Errorf("node %v, pull secrets %v, restart %v", spec["nodeName"], spec["imagePullSecrets"], spec["restartPolicy"])
+	}
+	if spec["serviceAccountName"] != "orders" || spec["automountServiceAccountToken"] != false {
+		t.Errorf("account: %v, automount %v", spec["serviceAccountName"], spec["automountServiceAccountToken"])
+	}
+	if len(anySlice(c["envFrom"])) != 1 || len(anySlice(c["env"])) != 6 {
+		t.Errorf("env %d entries, envFrom %d: the container's, as declared", len(anySlice(c["env"])), len(anySlice(c["envFrom"])))
+	}
+	var vols, mounts []string
+	for _, v := range anySlice(spec["volumes"]) {
+		vols = append(vols, anyMap(v)["name"].(string))
+	}
+	for _, m := range anySlice(c["volumeMounts"]) {
+		mounts = append(mounts, anyMap(m)["mountPath"].(string))
+	}
+	if !reflect.DeepEqual(vols, []string{plugBinVolume, "tls", "amqp-ca", "info"}) || !reflect.DeepEqual(mounts, []string{plugBinDir, "/etc/tls", "/etc/amqp-ca", "/etc/info"}) {
+		t.Errorf("volumes %v mounted at %v: the binary's, then the API-backed ones, never the token nor an emptyDir of the workload", vols, mounts)
+	}
+	meta := anyMap(reader["metadata"])
+	if anyMap(meta["labels"])[readerOfLabel] != "orders" || anyMap(meta["annotations"])[readerExpiresAnn] == nil {
+		t.Errorf("labels %v annotations %v", meta["labels"], meta["annotations"])
+	}
+	// The downwardAPI file would describe the plug pod: its item points at an
+	// annotation of the plug pod that carries the WORKLOAD's name instead.
+	for _, v := range anySlice(spec["volumes"]) {
+		if anyMap(v)["name"] != "info" {
+			continue
+		}
+		item := anyMap(anySlice(anyMap(anyMap(v)["downwardAPI"])["items"])[0])
+		ref := anyMap(item["fieldRef"])["fieldPath"]
+		if ref != "metadata.annotations['"+downwardAnnPrefix+"0']" || item["path"] != "name" ||
+			anyMap(meta["annotations"])[downwardAnnPrefix+"0"] != "orders-7d9" {
+			t.Errorf("downward item %v, annotations %v", item, meta["annotations"])
+		}
 	}
 }

@@ -284,9 +284,9 @@ services:
 
 # The mounted-secret canary for the file-projection cell: a compose secret,
 # mounted by docker at /run/secrets/tkofile in every tko-* takeover target. The
-# agent reads it from the PARKED (stopped) container through the archive API -
-# which reads a bind-mounted secret on a stopped container, verified - and the
-# plugged process gets it repointed under its session temp.
+# workload's share serves it from a helper container that binds the same host
+# file, parked container or not, and the plugged process gets it repointed
+# under the share's mount.
 secrets:
   tkofile:
     file: ./tkofile.txt

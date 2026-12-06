@@ -988,7 +988,7 @@ func k8sServe(name string, pairs []portPair) {
 // selector, or, when the Service is parked (it points at the agent then), the
 // ORIGINAL selector its receipt saved. An empty selector with a nil error is a
 // Service that selects nothing and whose receipt names nothing either. One
-// lookup for env-of, files-of and the mounts, which used to carry three copies
+// lookup for env-of and the mounts, which used to carry three copies
 // of it.
 func k8sWorkloadSelector(ns, name string) (sel map[string]string, code int, err error) {
 	var svc struct {

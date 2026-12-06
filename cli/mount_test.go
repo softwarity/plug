@@ -258,24 +258,6 @@ func TestAutoMountPolicyAndNames(t *testing.T) {
 	}
 }
 
-func TestWorkloadVolumesReply(t *testing.T) {
-	if v, err := parseVolumesReply("volumes /data /var/lib/pg\n"); err != nil || strings.Join(v, ",") != "/data,/var/lib/pg" {
-		t.Fatal(v, err)
-	}
-	if v, err := parseVolumesReply("volumes"); err != nil || len(v) != 0 {
-		t.Fatal("no volumes")
-	}
-	if v, err := parseVolumesReply("error: unknown command \"volumes-of\""); err != nil || v != nil {
-		t.Fatal("an old agent has no volumes, and that is not an error")
-	}
-	if _, err := parseVolumesReply("error: no Service \"x\""); err == nil {
-		t.Fatal("an agent error is the error")
-	}
-	if _, err := parseVolumesReply("sh: volumes-of: not found"); err == nil {
-		t.Fatal("an off-protocol answer is refused")
-	}
-}
-
 // The projection's repointing of variables at the automatic mounts: the
 // longest cluster path wins, a value under it keeps its tail, anything else
 // is left alone. Windows-shaped locals (a drive letter) join the same way.

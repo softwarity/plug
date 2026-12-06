@@ -24,10 +24,9 @@ func TestParseShareReply(t *testing.T) {
 		t.Fatalf("parsed %+v notes %v err %v", r, notes, err)
 	}
 	for out, want := range map[string]error{
-		"none":      errShareNone,
-		"# x\nnone": errShareNone,
-		`error: unknown command "mount-workload"`:     errShareOld,
-		"error: unsupported: off Kubernetes":          errShareUnsupported,
+		"none":                               errShareNone,
+		"# x\nnone":                          errShareNone,
+		"error: unsupported: off Kubernetes": errShareUnsupported,
 		"mounted host=h port=445 share=vol user=plug": errShareNone,
 	} {
 		if _, _, err := parseShareReply(out); !errors.Is(err, want) {
@@ -126,9 +125,9 @@ func TestStartMountsServesTheWorkloadAsOneShare(t *testing.T) {
 	}
 	// The end of the projections forgets the files and deletes nothing: the
 	// share is a mount, not a copy.
-	removeProjectedFiles()
+	forgetProjectedFiles()
 	if _, err := os.Stat(cert); err != nil {
-		t.Fatalf("removeProjectedFiles deleted a file of the share: %v", err)
+		t.Fatalf("forgetProjectedFiles deleted a file of the share: %v", err)
 	}
 	recs := mountRecords()
 	if len(recs) != 1 || !recs[0].auto || recs[0].path != root || !strings.Contains(recs[0].spec, workloadShareVolume) {
@@ -150,70 +149,6 @@ func TestStartMountsServesTheWorkloadAsOneShare(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
 		t.Errorf("the session directory was not removed: %v", entries)
-	}
-}
-
-// Where there is no share to have (off Kubernetes, an agent before 2.34), the
-// session takes the volumes one by one and the projection copies the files.
-func TestStartMountsFallsBackFromTheShare(t *testing.T) {
-	cases := []struct {
-		name     string
-		reply    string
-		smbFails bool
-		released bool
-		said     string
-	}{
-		{name: "Docker or Swarm", reply: "error: unsupported: off Kubernetes"},
-		{name: "an agent before 2.34", reply: `error: unknown command "mount-workload"`, said: "predates serving a workload's files live"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			sandboxHome(t)
-			sandboxTemp(t)
-			smb := installFakeSMB(t)
-			if tc.smbFails {
-				inner := mountSMB
-				mountSMB = func(target mountTarget, path string) (string, error) {
-					if target.host == "plug-mnt-geo-share" {
-						return "", errors.New("mount_smbfs: server rejected the connection")
-					}
-					return inner(target, path)
-				}
-			}
-			f := fakeMountSession(func(cmd string) (string, error) {
-				if strings.HasPrefix(cmd, "mount-workload ") {
-					return tc.reply, nil
-				}
-				return mountAgent(cmd)
-			})
-			installFakeSession(t, f)
-			said := captureStderr(t)
-			stop, err := startMounts(config{host: "agent.example", port: "2222", exposes: exposeSpecs("geo:80:3000")})
-			out := said()
-			if err != nil {
-				t.Fatalf("startMounts: %v", err)
-			}
-			defer stop()
-			if got := f.askedPrefixed("mount-volume "); len(got) != 2 {
-				t.Errorf("volumes asked one by one %v, want both", got)
-			}
-			if _, ok := workloadShareOf("geo"); ok {
-				t.Error("a share recorded")
-			}
-			released := len(f.askedPrefixed("unmount-volume geo "+workloadShareVolume+" ")) == 1
-			if released != tc.released {
-				t.Errorf("share released %v, want %v: %v", released, tc.released, f.verbs())
-			}
-			if tc.said == "" && strings.Contains(out, "copied once") {
-				t.Errorf("said %q, want nothing", out)
-			}
-			if tc.said != "" && (!strings.Contains(out, tc.said) || !strings.Contains(out, "its files are copied once and its volumes mounted one by one")) {
-				t.Errorf("said %q, want %q and the fallback", out, tc.said)
-			}
-			if len(smb.at) != 2 {
-				t.Errorf("mounted at %v, want the two volumes", smb.at)
-			}
-		})
 	}
 }
 
@@ -274,27 +209,6 @@ func TestStartMountsStopsWhenTheShareFails(t *testing.T) {
 				t.Errorf("mounted at %v, want nothing", smb.at)
 			}
 		})
-	}
-}
-
-// --dockerrun gives its container the copy and a cifs volume per volume: the
-// share is never asked for.
-func TestStartMountsUnderDockerrunDoesNotAskForTheShare(t *testing.T) {
-	sandboxHome(t)
-	sandboxTemp(t)
-	installFakeSMB(t)
-	f := fakeMountSession(shareAgent)
-	installFakeSession(t, f)
-	stop, err := startMounts(config{host: "agent.example", port: "2222", dockerRun: true, envPolicy: envPolicy{from: "geo"}})
-	if err != nil {
-		t.Fatalf("startMounts: %v", err)
-	}
-	defer stop()
-	if got := f.askedPrefixed("mount-workload "); len(got) != 0 {
-		t.Errorf("asked %v", got)
-	}
-	if got := f.askedPrefixed("mount-volume "); len(got) != 2 {
-		t.Errorf("volumes %v, want both one by one", got)
 	}
 }
 
@@ -378,35 +292,30 @@ func TestProjectWorkloadEnvWithNoMountBringsNothing(t *testing.T) {
 	}
 }
 
-// --no-mount=/etc/app with the copy as the fallback: what it leaves out is
-// not kept on disk, and the variables naming it keep the pod's path; the rest
-// is copied and repointed as before.
-func TestProjectWorkloadEnvLeavesOutOfTheCopy(t *testing.T) {
+// A session with no share copies nothing: the files are never asked for,
+// nothing lands on this disk, and the variables keep the pod's paths.
+func TestProjectWorkloadEnvCopiesNothingWithoutAShare(t *testing.T) {
 	tmp := sandboxTemp(t)
 	t.Setenv("PLUG_TEST_TLS", "")
-	t.Setenv("PLUG_TEST_APP", "")
 	f := &fakeExec{replies: map[string]string{
-		"env-ofz geo": "PLUG_TEST_TLS=/etc/tls/tls.crt\x00PLUG_TEST_APP=/etc/app/app.yaml",
-		"files-of geo": filesOfReply(t, []string{"/etc/tls", "/etc/app"},
-			tarMember{name: "etc/tls/tls.crt", body: "PEM"}, tarMember{name: "etc/app/app.yaml", body: "mode: one"}),
+		"env-ofz geo": "PLUG_TEST_TLS=/etc/tls/tls.crt",
 	}}
-	t.Cleanup(removeProjectedFiles)
 	said := captureStderr(t)
-	projectWorkloadEnv(f, "geo", envPolicy{}, parseNoMount("/etc/app"))
-	said()
-	if os.Getenv("PLUG_TEST_APP") != "/etc/app/app.yaml" {
-		t.Errorf("PLUG_TEST_APP = %q, want the pod's path", os.Getenv("PLUG_TEST_APP"))
+	projectWorkloadEnv(f, "geo", envPolicy{}, mountPolicy{})
+	out := said()
+	if got := os.Getenv("PLUG_TEST_TLS"); got != "/etc/tls/tls.crt" {
+		t.Errorf("PLUG_TEST_TLS = %q, want the pod's path", got)
 	}
-	tls := os.Getenv("PLUG_TEST_TLS")
-	if !strings.HasPrefix(tls, tmp) || !strings.HasSuffix(tls, filepath.Join("etc", "tls", "tls.crt")) {
-		t.Errorf("PLUG_TEST_TLS = %q, want the copy under %s", tls, tmp)
+	for _, cmd := range f.asked {
+		if strings.HasPrefix(cmd, "files-of ") {
+			t.Errorf("asked %q: the files are served by the share or not at all", cmd)
+		}
 	}
-	dir := strings.TrimSuffix(tls, filepath.Join("etc", "tls", "tls.crt"))
-	if _, err := os.Stat(filepath.Join(dir, "etc", "app")); !os.IsNotExist(err) {
-		t.Errorf("the left-out files stayed on disk (%v)", err)
+	if strings.Contains(out, "materialised") {
+		t.Errorf("said %q", out)
 	}
-	if got := projectedFilesOf("geo").paths; !reflect.DeepEqual(got, []string{"/etc/tls"}) {
-		t.Errorf("recorded %v, want /etc/tls alone", got)
+	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
+		t.Errorf("something was written under the temp directory: %v", entries)
 	}
 }
 
@@ -424,7 +333,7 @@ func TestRepointSessionArgsHoldsBackWhatNoMountLeftOut(t *testing.T) {
 		}
 	}
 	recordLiveFiles("geo", root, []string{"/etc/tls"})
-	t.Cleanup(removeProjectedFiles)
+	t.Cleanup(forgetProjectedFiles)
 	cfg := config{exposes: exposeSpecs("geo:80:3000"), mountPolicy: parseNoMount("/etc/tls/tls.key")}
 	said := captureStderr(t)
 	got := repointSessionArgs(cfg, []string{"--cert=/etc/tls/tls.crt", "--key=/etc/tls/tls.key"})

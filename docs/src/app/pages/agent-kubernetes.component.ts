@@ -49,7 +49,7 @@ import { FileComponent } from '../file/file.component';
         <tr><td><code>endpoints</code> get, create, update, delete</td><td>a served name points at the ONE agent pod holding the session, through Endpoints the agent writes (no selector).</td><td>2.12.0</td><td>"endpoints grant"</td></tr>
         <tr><td><code>discovery.k8s.io/endpointslices</code> list, deletecollection</td><td>a taken-over Service keeps the EndpointSlice Kubernetes built for its pod; kube-proxy routes over every slice, so without this half the requests still reach the deployed pod. The agent deletes it at park.</td><td>2.20.1</td><td>"endpointslices grant", and "taken-over names" still doubled</td></tr>
         <tr><td><code>apps/deployments</code> get, list, patch</td><td><code>plug update</code> rolls the agent's own Deployment so the node re-pulls the tag.</td><td>2.9</td><td>update by hand</td></tr>
-        <tr><td><code>pods</code> get, list · <code>pods/exec</code> get, create</td><td>a plugged process inherits the workload's environment (<code>exec cat /proc/1/environ</code>, or in the plug pod for an image with no shell), and its files when they are copied instead of served.</td><td>2.16.0</td><td>"exec grant"</td></tr>
+        <tr><td><code>pods</code> get, list · <code>pods/exec</code> get, create</td><td>a plugged process inherits the workload's environment (<code>exec cat /proc/1/environ</code>, or in the plug pod for an image with no shell).</td><td>2.16.0</td><td>"exec grant"</td></tr>
         <tr><td><code>secrets</code> get, patch, on <code>plug-members</code> only</td><td>an agent deployed with <code>PLUG_ADMISSION=invite</code> keeps its members in that Secret, which the manifest creates empty (<a routerLink="/security" fragment="admission">admission by approval</a>). Unused otherwise.</td><td>2.26.0</td><td>an invite agent refuses to start</td></tr>
         <tr><td><code>pods</code> create, delete · <code>persistentvolumeclaims</code> get</td><td>the plug pod (below): a clone of the workload serves its volumes and its Secret, ConfigMap and token files over SMB for the session, and reads a workload whose image has no shell; a claim is read to refuse a ReadWriteOncePod one with the reason.</td><td>2.20.0</td><td>"mount grant"</td></tr>
       </tbody>
@@ -72,9 +72,8 @@ import { FileComponent } from '../file/file.component';
       renewed token reaches your process within about a minute, and nothing of them is written to
       your disk. The downwardAPI files carry the workload's values (its name, its labels, its
       limits). The clone lives as long as the session, and the agent's sweep removes it once the
-      session stops answering. An agent older than 2.34, a machine that cannot mount the share,
-      or a clone that cannot start falls back to the copy made at the start of the session, and
-      the session says why.
+      session stops answering. A machine that cannot mount the share, or a clone that cannot
+      start, ends the session before the takeover and says why: nothing is copied in its place.
     </p>
 
     <h3 id="distroless">A workload with no shell</h3>

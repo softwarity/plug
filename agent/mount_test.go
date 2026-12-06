@@ -717,30 +717,6 @@ func TestMountImage(t *testing.T) {
 	}
 }
 
-// volumes-of: what a workload mounts as DATA, in one line - never a tmpfs,
-// never the secrets mount (files-of's), sorted; and the empty answer.
-func TestDataVolumePathsAndReply(t *testing.T) {
-	mounts := []dockerMount{
-		{Type: "volume", Name: "pg", Destination: "/var/lib/postgresql/data"},
-		{Type: "bind", Source: "/srv/x", Destination: "/data"},
-		{Type: "tmpfs", Destination: "/tmp"},
-		{Type: "bind", Source: "/run/secrets/x", Destination: "/run/secrets"},
-		{Type: "bind", Source: "/x", Destination: "/run/secrets/tkofile"},
-		{Type: "bind", Source: "/y", Destination: "/with space"},
-		{Type: "bind", Source: "/etc", Destination: "/host-etc"}, // the helper would refuse it
-	}
-	got := dataVolumePaths(mounts)
-	if strings.Join(got, ",") != "/data,/var/lib/postgresql/data" {
-		t.Fatalf("paths = %v", got)
-	}
-	if volumesReply(got) != "volumes /data /var/lib/postgresql/data" || volumesReply(nil) != "volumes" {
-		t.Fatalf("reply = %q / %q", volumesReply(got), volumesReply(nil))
-	}
-	if answered := refusalFor(t, "volumes-of", "Bad Name"); !strings.HasPrefix(answered, "error: ") {
-		t.Fatalf("a bad name must be refused: %q", answered)
-	}
-}
-
 // The Service in front of a Kubernetes helper: plug's own (the Service sweep
 // reaps it with a dead session's names), a mount's, selecting the one pod by
 // the helper label the pod carries; 445 for the client, the port the server listens
@@ -900,5 +876,23 @@ func TestMountUserIsPerMount(t *testing.T) {
 	}
 	if mountUser(hexPass) != a {
 		t.Fatal("the user of one password changed between two calls")
+	}
+}
+
+// volumes-of: what a workload mounts as DATA, in one line - never a tmpfs,
+// never the secrets mount (files-of's), sorted; and the empty answer.
+func TestDataVolumePaths(t *testing.T) {
+	mounts := []dockerMount{
+		{Type: "volume", Name: "pg", Destination: "/var/lib/postgresql/data"},
+		{Type: "bind", Source: "/srv/x", Destination: "/data"},
+		{Type: "tmpfs", Destination: "/tmp"},
+		{Type: "bind", Source: "/run/secrets/x", Destination: "/run/secrets"},
+		{Type: "bind", Source: "/x", Destination: "/run/secrets/tkofile"},
+		{Type: "bind", Source: "/y", Destination: "/with space"},
+		{Type: "bind", Source: "/etc", Destination: "/host-etc"}, // the helper would refuse it
+	}
+	got := dataVolumePaths(mounts)
+	if strings.Join(got, ",") != "/data,/var/lib/postgresql/data" {
+		t.Fatalf("paths = %v", got)
 	}
 }

@@ -11,7 +11,7 @@ import (
 // plug hands over, served live by one clone for the length of a session.
 //
 // The files a workload mounts from the API (Secret, ConfigMap, projected,
-// downwardAPI) used to be copied once at session start (files-of), and they
+// downwardAPI) used to be copied once at session start, and they
 // went stale: the kubelet updates those volumes in a running pod, and renews
 // a projected service account token before it expires (a Vault, an AWS or a
 // GCP audience expires for real). Worse, a token read in a short-lived reader
@@ -21,7 +21,7 @@ import (
 // So the session's clone serves them where the kubelet keeps them current.
 // The clone (workloadreader.go) mounts each of those volumes a second time,
 // read-only, under liveRoot at the workload's path (/.plug/live/etc/tls), and
-// each data volume (a claim, what volumes-of lists) there too, read-write as
+// each data volume (a claim) there too, read-write as
 // the workload has it; ONE mount-serve serves liveRoot as ONE share. The
 // developer's machine mounts that share once, at a session directory R, so a
 // cluster path P is R/P: the layout the copy and the per-volume mounts had,
@@ -51,7 +51,7 @@ import (
 // It is a mount helper like a volume's (mountLabel, the session owner, a
 // Service in front for the name), named for the token mountWorkloadVolume in
 // place of a volume, so mount-status, unmount-volume, the dial and the sweep
-// treat it as any other. It is also the plug pod env-of and files-of read the
+// treat it as any other. It is also the plug pod env-of reads the
 // workload through when its image has no `cat` (k8sFindClone), for as long as
 // the session lasts: no reader pod expires under it.
 const (
@@ -202,8 +202,8 @@ func swarmMountWorkload(name, agentPort, pass string, leaveOut map[string]bool, 
 }
 
 // dockerSharePlan is what the share of a container serves, on plain Docker
-// and Compose: its secret files (the binds under /run/secrets, what files-of
-// used to copy), read-only, and its data volumes (dataVolumePaths), as the
+// and Compose: its secret files (the binds under /run/secrets),
+// read-only, and its data volumes (dataVolumePaths), as the
 // container has them. Each comes with the mount the helper is given for it,
 // at the same path under liveRoot. A path the session leaves out is not
 // mounted; one a reply cannot carry as one token is left out, said.
@@ -294,7 +294,7 @@ func leftOut(p string, leaveOut map[string]bool) bool {
 }
 
 // planShare decides what the share of the workload w serves. projectable is
-// what files-of would copy (projectableMounts): one the clone cannot carry
+// the workload's file mounts (projectableMounts): one the clone cannot carry
 // (it would sit on the clone's own /.plug or /mnt/vol) is named in a note
 // rather than silently lost. A file mount or a data volume at or under a path
 // the session leaves out is not mounted at all (the developer provides it); a ReadWriteOncePod claim cannot be (one pod at a
@@ -416,13 +416,13 @@ func shareReply(helper, pass string, plan sharePlan) string {
 }
 
 // k8sMountWorkload starts the share of the workload behind name: its first
-// running pod's first container, the one env-of and files-of read. No
+// running pod's first container, the one env-of reads. No
 // workload behind the name answers "none".
 func k8sMountWorkload(ns, name, agentPort, pass string, leaveOut map[string]bool) {
 	pods, why := k8sWorkloadPods(ns, name)
 	if why != "" {
 		// A -s that creates a name has no workload behind it: nothing to
-		// serve, as volumes-of answers nothing for it.
+		// serve.
 		answer("none")
 	}
 	wpod := &pods[0]

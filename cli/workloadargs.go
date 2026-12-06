@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -36,7 +35,7 @@ import (
 // names a LOCAL path equal to a cluster path. The variables are repointed
 // either way: a variable is the workload's, an argument is yours.
 
-// projectedFiles is what each workload's projection brought onto this machine,
+// projectedFiles is the files each workload's share serves on this machine,
 // recorded by projectWorkloadEnv for the arguments to be repointed once every
 // projection has run. Volumes are already recorded per workload (autoMounts).
 var projectedFiles = struct {
@@ -44,41 +43,30 @@ var projectedFiles = struct {
 	by map[string]broughtFiles
 }{by: map[string]broughtFiles{}}
 
-// broughtFiles is one workload's files: the directory they are under, and the
-// cluster paths they came from. live: the directory is the workload's share,
-// mounted (mountshare.go), not a copy of this session's to delete.
+// broughtFiles is one workload's files: the directory they are under, which
+// is the workload's share, mounted (mountshare.go), and the cluster paths
+// they came from.
 type broughtFiles struct {
 	dir   string
 	paths []string
-	live  bool
-}
-
-func recordProjectedFiles(name, dir string, paths []string) {
-	projectedFiles.Lock()
-	defer projectedFiles.Unlock()
-	projectedFiles.by[name] = broughtFiles{dir: dir, paths: paths}
 }
 
 // recordLiveFiles records the files a workload's share serves under its
-// mount: the arguments are repointed there exactly as at a copy.
+// mount: the arguments are repointed there as the variables are.
 func recordLiveFiles(name, root string, paths []string) {
 	projectedFiles.Lock()
 	defer projectedFiles.Unlock()
-	projectedFiles.by[name] = broughtFiles{dir: root, paths: paths, live: true}
+	projectedFiles.by[name] = broughtFiles{dir: root, paths: paths}
 }
 
-// removeProjectedFiles deletes every session temp the projections filled, at
-// the end of the session. They hold a workload's Secrets in clear, and a temp
-// directory outlives the process that made it. A share's files are only
-// forgotten: their directory is a live mount, which the mount's teardown
-// unmounts, and a RemoveAll through it would be the workload's own volumes.
-func removeProjectedFiles() {
+// forgetProjectedFiles forgets what the projections recorded, at the end of
+// the session. Nothing is deleted: the directory is a live mount, which the
+// mount's teardown unmounts, and a RemoveAll through it would be the
+// workload's own files and volumes.
+func forgetProjectedFiles() {
 	projectedFiles.Lock()
 	defer projectedFiles.Unlock()
-	for name, f := range projectedFiles.by {
-		if f.dir != "" && !f.live {
-			_ = os.RemoveAll(f.dir)
-		}
+	for name := range projectedFiles.by {
 		delete(projectedFiles.by, name)
 	}
 }

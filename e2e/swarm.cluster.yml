@@ -358,8 +358,8 @@ services:
   # no cat, and it declares in its IMAGE what its service spec does not carry
   # (ENV ECHO_TEXT=hello-world, ENV SSL_CERT_FILE=/etc/ssl/certs/...). The
   # workload env cell reads it with -c --env-of on every leg, and the Linux leg
-  # also takes it over (-s), which scales it to 0: its secret is read in a
-  # reader service of the agent's own either way (swarmreader.go), its ENV
+  # also takes it over (-s), which scales it to 0: its secret is served by
+  # the share's helper service either way (swarmMountWorkload), its ENV
   # from its task or from its image, and the spec's SSL_CERT_FILE wins over
   # the image's. One replica: nothing balances across it.
   tko-dl:
@@ -381,19 +381,16 @@ configs:
     file: ./services/rabbitmq/definitions.json
   mosquitto_conf:
     file: ./services/mosquitto/mosquitto.conf
-  # A config canary alongside the secret one below: the agent reads a Swarm
-  # config through the API (docker config inspect), so files-of carries configs
-  # AND secrets, merged. Mounted, projected, part of the reply - the asserted
-  # file is the secret, which is the harder path.
+  # A config canary alongside the secret one below: the workload's share
+  # carries configs AND secrets. The asserted file is the secret.
   tkofile:
     file: ./tkofile.txt
 
 secrets:
   # The SECRET canary: a Swarm secret is a file only inside a task that
-  # declares it, so the agent reads it in a reader service of its own that
-  # declares it too (swarmreader.go), which needs no task of the workload: the
-  # takeover has scaled it to 0 by then. This is what the e2e's CERT_FILE points
-  # at, so the cell proves the reader path, not just the config one.
+  # declares it, so the share's helper service declares it too
+  # (swarmMountWorkload), which needs no task of the workload: the takeover
+  # has scaled it to 0 by then. This is what the e2e's CERT_FILE points at.
   tkosecret:
     file: ./tkofile.txt
 

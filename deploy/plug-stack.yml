@@ -20,7 +20,7 @@ services:
     volumes:
       # The Docker socket, mounted by default. It is what the reverse direction
       # needs (plug -s: the agent creates signpost services and parks a deployed
-      # service by scaling it to zero and back) and what env-of, files-of and
+      # service by scaling it to zero and back) and what env-of and
       # --mount read a workload's environment, secrets and volumes through. On
       # Swarm the signpost is a service, so the agent must run on a MANAGER
       # (the placement below), and the socket of a manager is root on the whole

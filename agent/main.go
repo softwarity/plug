@@ -312,16 +312,12 @@ func routeVerb(cmd []string) {
 		doEnvOf(cmd, false)
 	case "env-ofz":
 		doEnvOf(cmd, true)
-	case "files-of":
-		doFilesOf(cmd)
 	case "mount-volume":
 		doMountVolume(cmd)
 	case "mount-workload":
 		doMountWorkload(cmd)
 	case "unmount-volume":
 		doUnmountVolume(cmd)
-	case "volumes-of":
-		doVolumesOf(cmd)
 	case "mount-status":
 		doMountStatus(cmd)
 	case "self-update":
@@ -1459,7 +1455,7 @@ func agentAmongOwners(owners []owner, self selfInfo) *owner {
 // On one of the given networks, for the container's NAME as much as for an
 // alias: a container on a network the agent does not share cannot be reached
 // by that name from the agent's networks, so it owns nothing there and must
-// not be parked for it. The same scope keeps env-of, files-of and mount-volume
+// not be parked for it. The same scope keeps env-of and mount-volume
 // (dockerNameCandidates) from reaching any container on the daemon by name.
 //
 // An error is the daemon not answering the list, and it is returned rather

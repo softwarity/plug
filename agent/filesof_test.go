@@ -3,9 +3,7 @@ package agent
 import (
 	"archive/tar"
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
-	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -45,64 +43,6 @@ func TestProjectableMountsKeepsAppProjectedVolume(t *testing.T) {
 	}
 }
 
-// The reply is JSON the client can read: the paths, and the tar base64'd.
-func TestFilesReplyJSONRoundTrips(t *testing.T) {
-	s := filesReplyJSON([]string{"/certificates"}, []byte("TARBYTES"), nil)
-	var r filesReply
-	if err := json.Unmarshal([]byte(s), &r); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(r.Paths, []string{"/certificates"}) {
-		t.Fatalf("paths = %v", r.Paths)
-	}
-	raw, err := base64.StdEncoding.DecodeString(r.Tar)
-	if err != nil || string(raw) != "TARBYTES" {
-		t.Fatalf("tar = %q err %v", raw, err)
-	}
-	// No files: paths is an empty array (not null), tar empty - the client reads
-	// that as nothing to materialise.
-	var empty filesReply
-	json.Unmarshal([]byte(filesReplyJSON(nil, nil, nil)), &empty)
-	if empty.Paths == nil || len(empty.Paths) != 0 || empty.Tar != "" {
-		t.Fatalf("empty reply = %+v", empty)
-	}
-}
-
-// rerootTar puts a Docker archive's members (rooted at the path's basename) back
-// on their absolute path minus the leading slash - the shape the client's untar
-// re-anchors under its temp dir, matching what `tar cf - /p` produces on k8s.
-func TestRerootTarPutsMembersOnTheAbsolutePath(t *testing.T) {
-	var in bytes.Buffer
-	tw := tar.NewWriter(&in)
-	// docker archive of /run/secrets names members "secrets/…"
-	tw.WriteHeader(&tar.Header{Name: "secrets/tls.crt", Mode: 0o600, Size: 3, Typeflag: tar.TypeReg})
-	tw.Write([]byte("PEM"))
-	tw.Close()
-
-	got := namesIn(t, rerootTar(in.Bytes(), "/run/secrets"))
-	if !reflect.DeepEqual(got, []string{"run/secrets/tls.crt"}) {
-		t.Fatalf("rerooted names = %v, want run/secrets/tls.crt", got)
-	}
-}
-
-// tarFromFiles builds a tar whose members are the absolute paths (leading slash
-// dropped), the Swarm path where the agent holds the bytes directly.
-func TestTarFromFilesUsesAbsolutePaths(t *testing.T) {
-	tb := tarFromFiles(map[string][]byte{"/certs/ca.crt": []byte("PEM")})
-	got := namesIn(t, tb)
-	if !reflect.DeepEqual(got, []string{"certs/ca.crt"}) {
-		t.Fatalf("names = %v, want certs/ca.crt", got)
-	}
-	// And the content round-trips.
-	tr := tar.NewReader(bytes.NewReader(tb))
-	h, _ := tr.Next()
-	b := make([]byte, h.Size)
-	io.ReadFull(tr, b)
-	if string(b) != "PEM" {
-		t.Fatalf("content = %q", b)
-	}
-}
-
 func namesIn(t *testing.T, tb []byte) []string {
 	t.Helper()
 	var out []string
@@ -130,100 +70,6 @@ func fakeRun(out map[string]string, fail map[string]string) execFunc {
 			return []byte(o), nil
 		}
 		return nil, execFailure{"unscripted: " + cmd}
-	}
-}
-
-// The kubelet's atomic-writer layout reads as plain files: the ..data link and
-// the dated directory are skipped, each key is read through its link, a
-// subdirectory (an item path with a slash) is walked, a subPath mount is the
-// one file it is, and an empty key is a file all the same. A file that cannot
-// be read, and a mount whose image has no ls (distroless), are each named with
-// the command's own reason; the mount that gave nothing is not reported read.
-func TestReadMountedFilesReadsTheKubeletLayoutWithLsAndCat(t *testing.T) {
-	run := fakeRun(map[string]string{
-		"ls -1ApL /etc/tls":            "..2026_10_23_10_07_20.1111153391/\n..data/\nca.crt\nempty\nsub/\ntls.key\n",
-		"ls -1ApL /etc/tls/sub":        "nested.conf\n",
-		"ls -1ApL /etc/app.conf":       "/etc/app.conf\n",
-		"cat /etc/tls/ca.crt":          "PEM",
-		"cat /etc/tls/empty":           "",
-		"cat /etc/tls/sub/nested.conf": "k=v",
-		"cat /etc/app.conf":            "app",
-	}, map[string]string{
-		"cat /etc/tls/tls.key": "cat: /etc/tls/tls.key: Permission denied",
-		"ls -1ApL /etc/ca":     "exec: executable file not found in $PATH",
-	})
-	files, read, notes := readMountedFiles(run, []string{"/etc/tls", "/etc/app.conf", "/etc/ca"})
-	want := map[string]string{"/etc/tls/ca.crt": "PEM", "/etc/tls/empty": "", "/etc/tls/sub/nested.conf": "k=v", "/etc/app.conf": "app"}
-	if len(files) != len(want) {
-		t.Errorf("files = %v, want %v", files, want)
-	}
-	for p, body := range want {
-		if got, ok := files[p]; !ok || string(got) != body {
-			t.Errorf("%s = %q (present %v), want %q", p, got, ok, body)
-		}
-	}
-	if !reflect.DeepEqual(read, []string{"/etc/tls", "/etc/app.conf"}) {
-		t.Errorf("read = %v, want the two mounts that gave files", read)
-	}
-	wantNotes := []string{
-		"/etc/ca: not read (exec: executable file not found in $PATH)",
-		"/etc/tls/tls.key: not read (cat: /etc/tls/tls.key: Permission denied)",
-	}
-	if !reflect.DeepEqual(notes, wantNotes) {
-		t.Errorf("notes = %q\nwant %q", notes, wantNotes)
-	}
-}
-
-// files-of on Kubernetes, end to end over the exec subresource: the pod's
-// secret mount comes back as a tar of its files, and the ServiceAccount mount
-// is never listed. The same pod with an image whose ls fails gives no files,
-// no mount reported read, and a note that says why.
-func TestK8sFilesOfReadsTheMountsThroughExec(t *testing.T) {
-	seed := func(fa *fakeAPIServer) {
-		fa.add("services", k8sObject("Service", "api", nil, nil, map[string]any{"selector": map[string]string{"app": "api"}}))
-		pod := k8sObject("Pod", "api-0", map[string]string{"app": "api"}, nil, map[string]any{
-			"volumes": []map[string]any{
-				{"name": "ca", "secret": map[string]any{"secretName": "ca"}},
-				{"name": "kube-api-access", "projected": map[string]any{"sources": []any{}}},
-			},
-			"containers": []map[string]any{{"name": "api", "volumeMounts": []map[string]any{
-				{"name": "ca", "mountPath": "/etc/ca"},
-				{"name": "kube-api-access", "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount"},
-			}}},
-		})
-		pod["status"] = map[string]any{"phase": "Running"}
-		fa.add("pods", pod)
-	}
-
-	fa := newFakeAPIServer(t, testNS, testPodIP)
-	seed(fa)
-	fa.execAnswers("ls -1ApL /etc/ca", "..data/\nca.crt\n")
-	fa.execAnswers("cat /etc/ca/ca.crt", "-----BEGIN CERTIFICATE-----\n")
-	paths, tb, notes := k8sFilesOf(testNS, "api")
-	if !reflect.DeepEqual(paths, []string{"/etc/ca"}) || len(notes) != 0 {
-		t.Fatalf("paths = %v notes = %q, want /etc/ca and nothing to say", paths, notes)
-	}
-	tr := tar.NewReader(bytes.NewReader(tb))
-	h, err := tr.Next()
-	if err != nil || h.Name != "etc/ca/ca.crt" {
-		t.Fatalf("first member = %v, %v; want etc/ca/ca.crt", h, err)
-	}
-	if body, _ := io.ReadAll(tr); string(body) != "-----BEGIN CERTIFICATE-----\n" {
-		t.Fatalf("ca.crt = %q", body)
-	}
-	if _, err := tr.Next(); err != io.EOF {
-		t.Fatalf("a second member, the ..data link or the token: %v", err)
-	}
-
-	fa = newFakeAPIServer(t, testNS, testPodIP)
-	seed(fa)
-	fa.execFails("ls -1ApL /etc/ca", "", "ls: /etc/ca: Cannot stat: Function not implemented")
-	paths, tb, notes = k8sFilesOf(testNS, "api")
-	if paths != nil || tb != nil {
-		t.Fatalf("paths = %v, tar of %d bytes: a mount that gave nothing is not read", paths, len(tb))
-	}
-	if !reflect.DeepEqual(notes, []string{"/etc/ca: not read (ls: /etc/ca: Cannot stat: Function not implemented)"}) {
-		t.Fatalf("notes = %q", notes)
 	}
 }
 

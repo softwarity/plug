@@ -97,17 +97,16 @@ Options:
                          data where its environment says. --mount is the explicit
                          form, at the exact path, for a process that hard-codes one.
       --no-mount [/a,/b] bring NOTHING the workload mounts: no volume mounted,
-                         no Secret or ConfigMap file served or copied; the
+                         no Secret or ConfigMap file served; the
                          variables and arguments naming them keep the pod's
                          paths, for you to provide. --no-mount /a,/b leaves out
                          what is at or under those cluster paths, files and
                          volumes alike, and brings the rest.
       --no-repoint       leave your command's ARGUMENTS as written. The secret
                          and config files the workload mounts are brought
-                         over with its volumes: on Kubernetes served LIVE
-                         from its clone (a Secret renewed by cert-manager, a
-                         rotated token, arrives as the pod gets it), elsewhere
-                         copied into the session's temp dir when it starts. By
+                         over with its volumes, served LIVE from the cluster
+                         (a Secret renewed by cert-manager, a rotated token,
+                         arrives as the pod gets it). By
                          default an argument naming one names what was brought
                          instead, as the variables do; one under a volume names
                          the mount:

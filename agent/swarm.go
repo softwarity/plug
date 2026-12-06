@@ -197,7 +197,7 @@ func swarmOwnerIsAgent(id, name string, self selfInfo) bool {
 }
 
 // swarmWorkloadOwner is swarmNameOwner for the verbs that READ a workload
-// (env-of, files-of, the mounts): the agent is never one, so a name that only
+// (env-of, the mounts): the agent is never one, so a name that only
 // the agent answers to finds nothing rather than the agent's own spec.
 func swarmWorkloadOwner(name string, self selfInfo) *swarmOwner {
 	own, _ := swarmNameOwner(name, self) // read verbs: an unanswered list finds nothing, and the verb says so
@@ -357,8 +357,8 @@ func swarmServe(name string, pairs []portPair, self selfInfo) {
 		answer("error: creating the %s signpost service: %v", name, err)
 	}
 	if own != nil {
-		// Nothing of the service is read here: files-of reads its secrets in a
-		// reader service of its own (swarmreader.go), which needs no task of
+		// Nothing of the service is read here: its secrets are served by the
+		// share's helper service (swarmMountWorkload), which needs no task of
 		// the workload, so the park keeps no copy of them.
 		// Park AFTER the signpost exists: a brief both-in-DNS overlap is benign
 		// round-robin, whereas a no-record gap forwards the lookup to the upstream

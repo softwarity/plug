@@ -40,10 +40,10 @@ import (
 // sweep reaps the helper whose session no longer answers.
 
 // By DEFAULT every data volume of the workload is mounted, without being
-// named (on Kubernetes with its Secret and ConfigMap files, as ONE share:
-// mountshare.go): a takeover (-s) and --env-of ask the agent what the workload mounts
-// (volumes-of) and put each volume under the session's temp directory, at its
-// cluster path, then repoint the variables that name that path - the same
+// named, with its secret and config files, as ONE share (mountshare.go): a
+// takeover (-s) and --env-of ask the agent for it and mount it under the
+// session's temp directory, each volume at its cluster path under it, then
+// repoint the variables that name that path - the same
 // "option B" the mounted secret files take, and for the same reason: the
 // exact path is not always creatable here (macOS seals its root, Linux plug
 // is not root). The process finds its data where its environment names it,
@@ -164,6 +164,20 @@ type dockerMount struct {
 	spec   mountSpec
 	target mountTarget
 }
+
+// dockerShare is a workload's share served for a --dockerrun: one cifs volume
+// for the container, of which each file mount (read-only) and each data volume
+// (read-write) is mounted at its own cluster path.
+type dockerShare struct {
+	name    string
+	target  mountTarget
+	files   []string
+	volumes []string
+}
+
+// dockerShares is what startMounts collected for the --dockerrun in progress,
+// read by dockerMountFlags.
+var dockerShares []dockerShare
 
 // dockerMounts is what startMounts collected for the --dockerrun in progress,
 // read by dockerMountFlags.
@@ -550,6 +564,7 @@ func startMounts(cfg config) (func(), error) {
 		return func() {}, nil
 	}
 	dockerMounts = nil
+	dockerShares = nil
 	sweepOrphanMounts()
 	tr, err := dialSession(cfg)
 	if err != nil {
@@ -566,7 +581,6 @@ func startMounts(cfg config) (func(), error) {
 	// the share cannot be had, each volume under the session dir at its own
 	// cluster path. A workload with no volume mounts nothing and costs one
 	// line; an agent too old for the verb, likewise.
-	var specs []mountSpec
 	dir := ""
 	if len(autoNames) > 0 {
 		var derr error
@@ -577,43 +591,19 @@ func startMounts(cfg config) (func(), error) {
 		}
 		chownToUser(dir)
 		for _, name := range autoNames {
-			// Not for a --dockerrun (its container is given the copy and a
-			// cifs volume per volume), nor in its sidecar, which holds the
-			// datapath and runs nothing that would read them.
-			if !cfg.dockerRun && !cfg.sidecar && s.shareWorkload(name, dir) {
+			// Not in a --dockerrun's sidecar, which holds the datapath and
+			// runs nothing that would read them: the container's files and
+			// volumes are served from the CLI's own session.
+			if cfg.sidecar {
 				continue
 			}
+			s.shareWorkload(name, dir)
 			if s.refused != nil {
 				return s.fail(s.refused)
 			}
-			paths, aerr := workloadVolumes(tr, name)
-			if aerr != nil {
-				info("%s: could not list the workload's volumes (%v); none mounted", name, aerr)
-				continue
-			}
-			for _, p := range paths {
-				if cfg.mountPolicy.leaves(p) {
-					continue
-				}
-				if cfg.dockerRun && mountedByUser(p, cfg.dockerTargets) {
-					info("%s: %s is mounted by your `docker run` line, which the container gets instead of the workload's volume", name, p)
-					continue
-				}
-				at := autoMountPath(dir, p)
-				if cfg.dockerRun {
-					at = p // the container's, at the cluster path
-				}
-				specs = append(specs, mountSpec{name: name, volume: p, path: at, auto: true})
-			}
-			if len(specs) > 0 {
-				a := autoMounts[name]
-				a.dir = dir
-				autoMounts[name] = a
-			}
 		}
 	}
-	specs = append(specs, explicit...)
-	for _, spec := range specs {
+	for _, spec := range explicit {
 		if err := s.mountOne(spec); err != nil {
 			return s.fail(err)
 		}
@@ -850,32 +840,6 @@ func autoMountNames(cfg config) []string {
 	return out
 }
 
-// workloadVolumes asks the agent what the workload mounts as data. An agent
-// that predates the verb answers "unknown command": nothing to mount, not
-// an error - the session is as it was before the feature.
-func workloadVolumes(tr sessionTransport, name string) ([]string, error) {
-	out, err := tr.Exec("volumes-of " + name)
-	if err != nil {
-		return nil, err
-	}
-	return parseVolumesReply(out)
-}
-
-func parseVolumesReply(out string) ([]string, error) {
-	out = strings.TrimSpace(out)
-	if strings.Contains(out, "unknown command") {
-		return nil, nil
-	}
-	if strings.HasPrefix(out, "error: ") {
-		return nil, errors.New(strings.TrimPrefix(out, "error: "))
-	}
-	f := strings.Fields(out)
-	if len(f) == 0 || f[0] != "volumes" {
-		return nil, fmt.Errorf("unexpected answer from the agent: %q", out)
-	}
-	return f[1:], nil
-}
-
 // provisionMount asks the agent for the helper, under this session's current
 // liveness port and the session's credential.
 func provisionMount(tr sessionTransport, m *liveMount, agentPort string) (mountReply, error) {
@@ -886,9 +850,6 @@ func provisionMount(tr sessionTransport, m *liveMount, agentPort string) (mountR
 	out, err := tr.Exec("mount-volume " + m.spec.name + " " + m.spec.volume + " " + agentPort + " " + m.pass)
 	if err != nil {
 		return mountReply{}, fmt.Errorf("asking the agent to mount %s of %s: %w", m.spec.volume, m.spec.name, err)
-	}
-	if strings.Contains(out, "unknown command") {
-		return mountReply{}, errors.New("the cluster agent predates --mount (needs plug ≥ 2.20). Upgrade the agent (redeploy the softwarity/plug image), then run again")
 	}
 	return parseMountReply(out)
 }

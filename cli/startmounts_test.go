@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strings"
@@ -16,11 +17,10 @@ import (
 // teardown undoes. Driven here over the in-memory transport, with the OS's
 // SMB client stood in by a fake, since nothing in these is about SMB.
 
-// mountAgent answers like an agent whose workload geo mounts two volumes.
+// mountAgent answers like an agent that serves any volume asked of it and has
+// no share to start.
 func mountAgent(cmd string) (string, error) {
 	switch {
-	case cmd == "volumes-of geo":
-		return "volumes /data /logs", nil
 	case strings.HasPrefix(cmd, "mount-volume "):
 		f := strings.Fields(cmd)
 		return "mounted host=plug-mnt-" + strings.Trim(f[2], "/") + " port=445 share=vol user=plug", nil
@@ -28,6 +28,10 @@ func mountAgent(cmd string) (string, error) {
 		return "status running", nil
 	case strings.HasPrefix(cmd, "unmount-volume "):
 		return "ok", nil
+	case strings.HasPrefix(cmd, "mount-workload "):
+		// No share to start here: these tests are about the volumes taken
+		// one by one.
+		return "error: unsupported: this agent has no orchestrator access, so it has no share to start", nil
 	}
 	return "error: unknown command", nil
 }
@@ -64,6 +68,18 @@ func installFakeSMB(t *testing.T) *fakeSMB {
 
 // fakeMountSession is a fakeSession whose cluster dials answer at once, the way
 // a helper that is up does.
+// geoMounts are explicit mounts of geo's volumes, each at a directory of the
+// test's own: what the per-volume path (mountOne) is driven with.
+func geoMounts(t *testing.T, volumes ...string) []mountSpec {
+	t.Helper()
+	dir := t.TempDir()
+	var out []mountSpec
+	for _, v := range volumes {
+		out = append(out, mountSpec{name: "geo", volume: v, path: filepath.Join(dir, filepath.FromSlash(v))})
+	}
+	return out
+}
+
 func fakeMountSession(reply func(string) (string, error)) *fakeSession {
 	f := newFakeSession(reply)
 	f.dial = func(string) (net.Conn, error) {
@@ -76,17 +92,17 @@ func fakeMountSession(reply func(string) (string, error)) *fakeSession {
 
 var hexPass = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// A takeover mounts every data volume of the workload without being asked,
-// each under the session directory at its cluster path, labelled with the
-// session's liveness port and a credential minted here; each is recorded as
-// automatic, and the projection can repoint the variables naming it.
-func TestStartMountsMountsTheWorkloadsVolumesByDefault(t *testing.T) {
+// Each --mount gets its own helper, labelled with the session's liveness port
+// and a credential minted here, is mounted where it was asked and recorded as
+// the person's; the teardown undoes them, last mounted first.
+func TestStartMountsMountsEachExplicitMount(t *testing.T) {
 	sandboxHome(t)
-	tmp := sandboxTemp(t)
+	sandboxTemp(t)
 	smb := installFakeSMB(t)
 	f := fakeMountSession(mountAgent)
 	installFakeSession(t, f)
-	cfg := config{host: "agent.example", port: "2222", exposes: exposeSpecs("geo:80:3000")}
+	mounts := geoMounts(t, "/data", "/logs")
+	cfg := config{host: "agent.example", port: "2222", mounts: mounts}
 
 	stop, err := startMounts(cfg)
 	if err != nil {
@@ -104,32 +120,22 @@ func TestStartMountsMountsTheWorkloadsVolumesByDefault(t *testing.T) {
 	if len(smb.mounted) != 2 || smb.mounted[0].host != "plug-mnt-data" || smb.mounted[0].share != "vol" || !hexPass.MatchString(smb.mounted[0].pass) {
 		t.Errorf("mounted %+v, want the helper the agent named, with the minted credential", smb.mounted)
 	}
-	if runtime.GOOS != "windows" {
-		if !strings.HasPrefix(smb.at[0], tmp) || !strings.HasSuffix(smb.at[0], filepath.Join("data")) || !strings.HasSuffix(smb.at[1], filepath.Join("logs")) {
-			t.Errorf("mounted at %v, want under the session directory in %s at the cluster paths", smb.at, tmp)
-		}
+	if runtime.GOOS != "windows" && (smb.at[0] != mounts[0].path || smb.at[1] != mounts[1].path) {
+		t.Errorf("mounted at %v, want where each was asked", smb.at)
 	}
 	// The forward the OS client dials is this process's own loopback listener
 	// where the OS needs one.
 	if mountUsesForward() && !strings.HasPrefix(smb.mounted[0].local, "127.0.0.1:") {
 		t.Errorf("the mount was pointed at %q, want a loopback forward", smb.mounted[0].local)
 	}
-	// The projection's view, and the record a crash would leave.
-	vm := autoMountsFor("geo")
-	if len(vm) != 2 || vm[0].cluster != "/data" || vm[0].local != smb.at[0] || vm[1].cluster != "/logs" {
-		t.Errorf("autoMountsFor(geo) = %+v", vm)
-	}
-	vars := localizeVolumeEnv([]string{"DATA_DIR=/data/tiles", "LOG=/logs"}, vm)
-	if vars[0] != "DATA_DIR="+filepath.Join(smb.at[0], "tiles") || vars[1] != "LOG="+smb.at[1] {
-		t.Errorf("repointed as %v", vars)
-	}
+	// The record a crash would leave.
 	recs := mountRecords()
 	if len(recs) != 2 {
 		t.Fatalf("records = %+v, want one per mount", recs)
 	}
 	for _, r := range recs {
-		if r.pid != os.Getpid() || r.cluster != "agent.example:2222" || !r.auto {
-			t.Errorf("record %+v, want this pid, the cluster and auto", r)
+		if r.pid != os.Getpid() || r.cluster != "agent.example:2222" || r.auto {
+			t.Errorf("record %+v, want this pid, the cluster and not automatic", r)
 		}
 	}
 
@@ -143,20 +149,13 @@ func TestStartMountsMountsTheWorkloadsVolumesByDefault(t *testing.T) {
 	if recs := mountRecords(); len(recs) != 0 {
 		t.Errorf("records survived the teardown: %+v", recs)
 	}
-	if vm := autoMountsFor("geo"); vm != nil {
-		t.Errorf("the projection still sees %+v after the teardown", vm)
-	}
-	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
-		t.Errorf("the session directory was not removed: %v", entries)
-	}
 	if f.closedTimes() != 1 {
 		t.Errorf("transport closed %d times, want once", f.closedTimes())
 	}
 }
 
-// --no-mount=/logs leaves that one out; --no-mount alone mounts nothing and
-// dials nothing. An explicit --mount goes exactly where it was asked, and is
-// not recorded as automatic.
+// An explicit --mount beside a takeover goes exactly where it was asked and is
+// not recorded as automatic; --no-mount alone mounts nothing and dials nothing.
 func TestStartMountsHonoursThePolicyAndTheExplicitMounts(t *testing.T) {
 	sandboxHome(t)
 	sandboxTemp(t)
@@ -173,10 +172,10 @@ func TestStartMountsHonoursThePolicyAndTheExplicitMounts(t *testing.T) {
 		t.Fatalf("startMounts: %v", err)
 	}
 	defer stop()
-	if got := f.askedPrefixed("mount-volume "); len(got) != 2 || !strings.HasPrefix(got[0], "mount-volume geo /data ") || !strings.HasPrefix(got[1], "mount-volume geo data ") {
-		t.Errorf("asked %v, want /data (automatic, /logs dropped) then data (explicit)", got)
+	if got := f.askedPrefixed("mount-volume "); len(got) != 1 || !strings.HasPrefix(got[0], "mount-volume geo data ") {
+		t.Errorf("asked %v, want the explicit mount alone", got)
 	}
-	if runtime.GOOS != "windows" && (len(smb.at) != 2 || smb.at[1] != at) {
+	if runtime.GOOS != "windows" && (len(smb.at) != 1 || smb.at[0] != at) {
 		t.Errorf("the explicit mount landed at %v, want %s", smb.at, at)
 	}
 	auto := 0
@@ -185,8 +184,8 @@ func TestStartMountsHonoursThePolicyAndTheExplicitMounts(t *testing.T) {
 			auto++
 		}
 	}
-	if auto != 1 {
-		t.Errorf("%d automatic record(s), want 1: the explicit mount is the person's", auto)
+	if auto != 0 {
+		t.Errorf("%d automatic record(s), want none: the explicit mount is the person's", auto)
 	}
 
 	// Off entirely: nothing to do, nothing dialled.
@@ -202,15 +201,15 @@ func TestStartMountsHonoursThePolicyAndTheExplicitMounts(t *testing.T) {
 	}
 }
 
-// A workload with no volume, or an agent before the verb, mounts nothing and
-// holds no transport open for it.
+// A workload with nothing to serve, or an agent with no share to start, mounts
+// nothing and holds no transport open for it.
 func TestStartMountsWithNothingToMount(t *testing.T) {
 	sandboxHome(t)
 	sandboxTemp(t)
 	installFakeSMB(t)
-	for _, reply := range []string{"volumes", "error: unknown command \"volumes-of\""} {
+	for _, reply := range []string{"none", "error: unsupported: this agent has no orchestrator access"} {
 		f := fakeMountSession(func(cmd string) (string, error) {
-			if cmd == "volumes-of geo" {
+			if strings.HasPrefix(cmd, "mount-workload geo ") {
 				return reply, nil
 			}
 			return mountAgent(cmd)
@@ -264,17 +263,13 @@ func TestStartMountsUndoesEverythingWhenOneMountFails(t *testing.T) {
 			}
 			return realMount(target, path)
 		}
+		specs := geoMounts(t, "/data", "/logs")
 		if c.bind != "127.0.0.1:0" {
-			f.reply = func(cmd string) (string, error) {
-				if cmd == "volumes-of geo" {
-					return "volumes /data", nil
-				}
-				return mountAgent(cmd)
-			}
+			specs = specs[:1]
 			mountForwardBind = c.bind
 		}
 		lines := captureStderr(t)
-		_, err := startMounts(config{host: "agent.example", port: "2222", exposes: exposeSpecs("geo:80:3000")})
+		_, err := startMounts(config{host: "agent.example", port: "2222", mounts: specs})
 		out := lines()
 		if err == nil || !strings.Contains(err.Error(), c.wantErr) {
 			t.Errorf("%s: err = %v, want %q", c.name, err, c.wantErr)
@@ -355,7 +350,7 @@ func TestStartMountsReprovisionsAHelperWhoseSessionPortMoved(t *testing.T) {
 				return a, nil
 			}
 			installFakeSession(t, f)
-			stop, err := startMounts(config{host: "agent.example", port: "2222", exposes: exposeSpecs("geo:80:3000")})
+			stop, err := startMounts(config{host: "agent.example", port: "2222", mounts: geoMounts(t, "/data", "/logs")})
 			if err != nil {
 				t.Fatalf("startMounts: %v", err)
 			}
@@ -392,15 +387,13 @@ func TestAMountRefusedByTheHelperSaysWhatToAllow(t *testing.T) {
 	smb.err = errStr("server connection failed: Operation timed out")
 	f := fakeMountSession(func(cmd string) (string, error) {
 		switch {
-		case cmd == "volumes-of geo":
-			return "volumes /data", nil
 		case strings.HasPrefix(cmd, "mount-status "):
 			return "status refused: 10.1.0.8, while only 10.0.0.5 may connect", nil
 		}
 		return mountAgent(cmd)
 	})
 	installFakeSession(t, f)
-	_, err := startMounts(config{host: "agent.example", port: "2222", exposes: exposeSpecs("geo:80:3000")})
+	_, err := startMounts(config{host: "agent.example", port: "2222", mounts: geoMounts(t, "/data")})
 	if err == nil {
 		t.Fatal("the mount succeeded")
 	}
@@ -414,26 +407,44 @@ func TestAMountRefusedByTheHelperSaysWhatToAllow(t *testing.T) {
 	}
 }
 
-// Under --dockerrun, a volume the user's own line mounts (-v ./data:/data) is
-// the user's: no helper is asked for it, and docker is not handed two mounts
-// at one path, which it refuses. The others are mounted as ever.
-func TestADockerRunLeavesTheVolumesItsLineMounts(t *testing.T) {
+// Under --dockerrun the workload's share is asked for and served for the
+// container, not mounted here; a path the user's own line mounts (-v
+// ./data:/data) is the user's, so docker is not handed two mounts at one path,
+// which it refuses. The teardown gives the share back.
+func TestADockerRunIsServedTheShareLessWhatItsLineMounts(t *testing.T) {
 	sandboxHome(t)
 	sandboxTemp(t)
-	installFakeSMB(t)
-	f := fakeMountSession(mountAgent)
+	smb := installFakeSMB(t)
+	f := fakeMountSession(shareAgent)
 	installFakeSession(t, f)
-	saved := dockerMounts
-	t.Cleanup(func() { dockerMounts = saved })
-	cfg := config{host: "agent.example", port: "2222", exposes: exposeSpecs("geo:80:3000"),
+	saved := dockerShares
+	t.Cleanup(func() { dockerShares = saved })
+	cfg := config{host: "agent.example", port: "2222", envPolicy: envPolicy{from: "geo"},
 		dockerRun: true, dockerTargets: []string{"/data"}}
 
 	stop, err := startMounts(cfg)
 	if err != nil {
 		t.Fatalf("startMounts: %v", err)
 	}
-	defer stop()
-	if got := f.askedPrefixed("mount-volume "); len(got) != 1 || !strings.HasPrefix(got[0], "mount-volume geo /logs ") {
-		t.Errorf("asked %v, want /logs alone: /data is mounted by the line", got)
+	if got := f.askedPrefixed("mount-workload geo "); len(got) != 1 {
+		t.Errorf("asked %v, want the share once", f.verbs())
+	}
+	if got := f.askedPrefixed("mount-volume "); len(got) != 0 {
+		t.Errorf("volumes asked one by one: %v", got)
+	}
+	if len(smb.at) != 0 {
+		t.Errorf("mounted on this host at %v, want nothing", smb.at)
+	}
+	if len(dockerShares) != 1 {
+		t.Fatalf("shares for the container: %+v", dockerShares)
+	}
+	sh := dockerShares[0]
+	if sh.name != "geo" || !reflect.DeepEqual(sh.files, []string{"/etc/tls"}) || !reflect.DeepEqual(sh.volumes, []string{"/logs"}) ||
+		!strings.HasPrefix(sh.target.local, "127.0.0.1:") || sh.target.share != "vol" || !hexPass.MatchString(sh.target.pass) {
+		t.Errorf("share %+v, want /etc/tls and /logs through a loopback forward: /data is mounted by the line", sh)
+	}
+	stop()
+	if got := f.askedPrefixed("unmount-volume geo " + workloadShareVolume + " "); len(got) != 1 {
+		t.Errorf("the share was not given back: %v", f.verbs())
 	}
 }
