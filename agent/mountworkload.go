@@ -259,7 +259,7 @@ func dockerMountWorkload(name, agentPort, pass string, leaveOut map[string]bool,
 	}
 	nets := self.attachableNets()
 	if len(nets) == 0 {
-		answer("error: the agent is on no network a mount helper can join — put it on the " +
+		answer("error: the agent is on no network a mount helper can join: put it on the " +
 			"application network (an attachable overlay, or the Compose network your services share)")
 	}
 	helper := mountHelperName(name, mountWorkloadVolume, agentPort)

@@ -2,6 +2,11 @@
 
 ## NEXT RELEASE
 
+### Compose: the message for an agent on no shared network reads plainly
+
+When the agent is on no network a mount helper can join, the message that says
+which network to put it on is written in plain punctuation, like the others.
+
 ---
 
 ## 2.34.7
