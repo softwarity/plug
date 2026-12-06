@@ -681,8 +681,6 @@ func projectWorkloadEnv(tr envExecer, name string, p envPolicy, mp mountPolicy) 
 	for _, n := range reply.notes {
 		info("%s: %s", name, n) // the agent explaining itself
 	}
-	// The copies of a workload's files a dead session of an earlier plug left.
-	sweepFileCopiesOnce()
 	// What the variables name, as the pod has it: the arguments' check of what
 	// nothing names (sayUnnamedPaths) reads it once they are repointed.
 	recordEnvPaths(name, reply.vars)
