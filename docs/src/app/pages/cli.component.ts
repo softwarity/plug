@@ -267,9 +267,9 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
           own configuration file. The session says how many it repointed, and which keep the pod's
           path because the file was not brought over, and which mounted paths nothing names at all
           (a path only your configuration file or your code writes), with where they are on your
-          machine. On Kubernetes and on Docker Compose the files are served live, so a
-          Secret renewed during the session (cert-manager) is seen within about a minute; on Swarm,
-          where they are copied, by the next session.
+          machine. The files are served live from the cluster, so on Kubernetes a
+          Secret renewed during the session (cert-manager) is seen within about a minute; a Swarm
+          secret never changes under a service, a new one comes with a new deployment.
           <code>--dockerrun</code> needs none of it, the container has the files at their cluster path.
         </td>
       </tr>

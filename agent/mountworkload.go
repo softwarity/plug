@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"path"
 	"sort"
 	"strings"
@@ -87,11 +88,117 @@ func doMountWorkload(cmd []string) {
 		if err != nil {
 			answer("error: cannot identify this agent: %v", err)
 		}
-		if self.service == "" || !swarmManager() {
-			dockerMountWorkload(cmd[1], cmd[2], cmd[3], leaveOut, self)
+		if self.service != "" && swarmManager() {
+			swarmMountWorkload(cmd[1], cmd[2], cmd[3], leaveOut, self)
+		}
+		dockerMountWorkload(cmd[1], cmd[2], cmd[3], leaveOut, self)
+	}
+	answer("error: unsupported: this agent has no orchestrator access, so it has no share to start")
+}
+
+// swarmShareFiles retargets a service's secrets or configs, as its spec
+// declares them, under liveRoot: each entry whole (id, name, owner, mode) with
+// only its file's name moved to liveRoot plus where the workload has it (an
+// absolute target as it is, a bare one under root). Returns the entries for
+// the helper's spec and the workload's paths, left-out ones dropped and a path
+// a reply cannot carry noted.
+func swarmShareFiles(raws []json.RawMessage, nameKey, root string, leaveOut map[string]bool) (entries []any, paths, notes []string) {
+	for _, raw := range raws {
+		var e map[string]any
+		if json.Unmarshal(raw, &e) != nil {
+			continue
+		}
+		file, _ := e["File"].(map[string]any)
+		target, _ := file["Name"].(string)
+		if target == "" {
+			target, _ = e[nameKey].(string)
+		}
+		if target == "" {
+			continue
+		}
+		dest := path.Clean(swarmFileTarget(target, root))
+		if leftOut(dest, leaveOut) {
+			continue
+		}
+		if !volumeArgOK(dest) {
+			notes = append(notes, dest+": not served live, its path does not fit the reply")
+			continue
+		}
+		if file == nil {
+			file = map[string]any{"UID": "0", "GID": "0", "Mode": 0o444}
+		}
+		file["Name"] = liveRoot + dest
+		e["File"] = file
+		entries = append(entries, e)
+		paths = append(paths, dest)
+	}
+	return entries, paths, notes
+}
+
+// swarmMountWorkload starts the share of the service behind name: one helper
+// service carrying the service's own secrets and configs, each as a file at
+// its path under liveRoot (Swarm mounts them read-only), and its data volumes
+// there too, placed on the node of the service's last task, where a local
+// volume lives. The helper is the agent's image, so a service with no shell
+// is served like any other, and one scaled to zero by a takeover too: the
+// secrets come from the store, not from a task. No service behind the name
+// answers "none".
+func swarmMountWorkload(name, agentPort, pass string, leaveOut map[string]bool, self selfInfo) {
+	w, found := swarmWorkloadMounts(name, self)
+	own := swarmWorkloadOwner(name, self)
+	if !found || own == nil {
+		answer("none")
+	}
+	var svc struct {
+		Spec struct {
+			TaskTemplate struct {
+				ContainerSpec struct {
+					Secrets []json.RawMessage `json:"Secrets"`
+					Configs []json.RawMessage `json:"Configs"`
+				} `json:"ContainerSpec"`
+			} `json:"TaskTemplate"`
+		} `json:"Spec"`
+	}
+	if code, err := dockerAPI("GET", "/services/"+own.id, nil, &svc); err != nil || code != 200 {
+		answer("error: reading the service behind %q: status %d, %v", name, code, err)
+	}
+	cs := svc.Spec.TaskTemplate.ContainerSpec
+	secrets, spaths, snotes := swarmShareFiles(cs.Secrets, "SecretName", secretsMount, leaveOut)
+	configs, cpaths, cnotes := swarmShareFiles(cs.Configs, "ConfigName", "", leaveOut)
+	plan := sharePlan{files: append(spaths, cpaths...), notes: append(snotes, cnotes...)}
+	sort.Strings(plan.files)
+	var specs []map[string]any
+	ownerOf := ""
+	for _, dest := range dataVolumePaths(w.mounts) {
+		if leftOut(path.Clean(dest), leaveOut) {
+			continue
+		}
+		m, _ := pickDockerMount(dest, w.mounts)
+		if m == nil {
+			continue
+		}
+		spec := mountSpec(m)
+		spec["Target"] = liveRoot + path.Clean(dest)
+		specs = append(specs, spec)
+		plan.paths = append(plan.paths, path.Clean(dest))
+		if ownerOf == "" {
+			ownerOf = liveRoot + path.Clean(dest)
 		}
 	}
-	answer("error: unsupported: on Swarm a workload's volumes are served one by one and its files copied")
+	if plan.empty() {
+		answer("%s", shareReply("", pass, plan))
+	}
+	nets := self.overlayNets()
+	if len(nets) == 0 {
+		answer("error: the agent is on no overlay network: attach it to the overlay your services use")
+	}
+	helper := mountHelperName(name, mountWorkloadVolume, agentPort)
+	env := []string{smbRootEnv + "=" + liveRoot}
+	if ownerOf != "" {
+		env = append(env, smbOwnerOfEnv+"="+ownerOf)
+	}
+	swarmStartHelper(self, mountNetwork(nets), helper, name, mountWorkloadVolume, agentPort, pass, w, specs, secrets, configs, env)
+	answer("%s", shareReply(helper, pass, plan))
 }
 
 // dockerSharePlan is what the share of a container serves, on plain Docker

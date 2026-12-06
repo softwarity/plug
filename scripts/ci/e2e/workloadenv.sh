@@ -92,18 +92,18 @@ do_workloadenv() {
     echo "    --- what plug said across the four sessions ---"; grep -E "^\[plug\]" /tmp/wenv.err | grep -vE "using cluster version|serving |path verified|proving the path" | head -24 | sed "s/^/    /"
     sum "**workload env (projected+file, caller wins, --no-env, -c --env-of)** ❌: \`$r1\` · \`$r2\` · \`$r3\` · \`$r4\` · distroless \`$r6\`"; return 1
   fi
-  # Compose: that file reached the process through the workload's share, as
-  # on Kubernetes, and not through a copy on this machine. The sessions above
+  # Compose and Swarm: that file reached the process through the workload's
+  # share, as on Kubernetes, and not through a copy on this machine. The sessions above
   # said which: every one that handed the file over says "served live", none
   # says a file was "materialised" (the copy's word).
-  if [ "$family" = compose ]; then
+  if [ "$family" != k8s ]; then
     if grep -q "mounted file path(s) served live" /tmp/wenv.err && ! grep -q "materialised" /tmp/wenv.err; then
-      echo "workload env OK: on compose the secret file is served live from the workload's share, nothing copied here"
-      sum "**workload env, compose (the secret file served live over the share, no copy)** ✅"
+      echo "workload env OK: on $family the secret file is served live from the workload's share, nothing copied here"
+      sum "**workload env, $family (the secret file served live over the share, no copy)** ✅"
     else
-      echo "--- workload env FAIL: on compose the secret file did not come through the workload's share"
+      echo "--- workload env FAIL: on $family the secret file did not come through the workload's share"
       echo "    --- what plug said ---"; grep -E "^\[plug\]" /tmp/wenv.err | grep -E "live|materialised|share|mount" | tail -16 | sed "s/^/    /"
-      sum "**workload env, compose (share)** ❌: the file was copied or not served"; return 1
+      sum "**workload env, $family (share)** ❌: the file was copied or not served"; return 1
     fi
   fi
   # Kubernetes only: the workload's files are LIVE. A takeover or an --env-of
@@ -177,10 +177,11 @@ do_workloadenv() {
     fi
   fi
   # Swarm only: a DISTROLESS service (tko-dl in e2e/swarm.cluster.yml: no
-  # shell, no ls, no cat). Its secret is read in a reader service of the
-  # agent's own, never in its task; the ENV its IMAGE declares (ECHO_TEXT)
+  # shell, no ls, no cat). Its secret and its config are served by the
+  # share's helper service, which declares them too, never read in its task;
+  # the ENV its IMAGE declares (ECHO_TEXT)
   # arrives beside its spec's; the spec's SSL_CERT_FILE wins over the image's
-  # and, naming the secret, is repointed at the copy plug brought over; the
+  # and, naming the secret, is repointed into the share; the
   # config is named by an argument. With -c --env-of on every leg (nothing is
   # parked, so the legs share it), and taken over (-s) on the Linux leg alone
   # (one service, so one leg parks it): there it is at 0 replicas while it is
@@ -196,8 +197,8 @@ do_workloadenv() {
         bash -c "$swprobe" _ /run/plug-test/ca 2>>/tmp/wenv.err | tr -d '\r' | tail -1)"
     fi
     if [ "$r7" = "$want7" ] && [ "$r8" = "$want8" ]; then
-      echo "workload env OK on a distroless Swarm service: -c --env-of ($r7), takeover ($r8): the image's ENV, the spec's over the image's, the secret through a reader service, the config through an argument"
-      sum "**workload env, distroless Swarm service (image ENV, secret through a reader service, -c --env-of and -s)** ✅"
+      echo "workload env OK on a distroless Swarm service: -c --env-of ($r7), takeover ($r8): the image's ENV, the spec's over the image's, the secret and the config through the share"
+      sum "**workload env, distroless Swarm service (image ENV, secret and config through the share, -c --env-of and -s)** ✅"
     else
       echo "--- workload env FAIL on the distroless Swarm service: env-of='$r7' (want $want7) takeover='$r8' (want $want8)"
       echo "    --- what plug said ---"; grep -E "^\[plug\]" /tmp/wenv.err | grep -vE "using cluster version|serving |path verified|proving the path" | tail -16 | sed "s/^/    /"

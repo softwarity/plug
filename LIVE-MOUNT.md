@@ -159,9 +159,15 @@ process ─ OS SMB client ─ R (one mount) ─ forward ─ tunnel ─ agent ─
   under /run/secrets) read-only and its data volumes as the container has
   them, each at its path under liveRoot. A host file edited in place is read
   next; one replaced by rename is not seen through a single-file bind.
+- Swarm has it too (`swarmMountWorkload`): ONE helper service for the
+  session that declares the service's own secrets and configs, each
+  retargeted to its path under liveRoot (owner and mode as declared, mounted
+  read-only by Swarm), and its data volumes, on the node of the service's
+  last task. No reader service, no task of the workload needed: one scaled
+  to zero by a takeover, or with no shell, is served the same.
 - No share to have, which is today's code and no third path: an agent before
-  2.34 ("unknown command", said in one line), a Swarm agent, a Docker agent
-  before the share (said nothing: a helper per volume and the copy). Then:
+  2.34 ("unknown command", said in one line), a Docker or Swarm agent before
+  the share (said nothing: a helper per volume and the copy). Then:
   volumes-of, a helper per volume, and files-of copies.
 - A share that exists and cannot be had (a clone that cannot start, a share
   this machine cannot mount) ends the session before the takeover, with the

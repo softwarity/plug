@@ -2,6 +2,15 @@
 
 ## NEXT RELEASE
 
+### Swarm: a service's secrets and configs are served live, with its volumes
+
+A Swarm service's secret and config files reach your process the way they do
+on Kubernetes and Compose: served from the cluster with the service's volumes,
+as one share mounted once for the session, read-only, with nothing of them
+written to your disk. It works the same for a service whose image has no
+shell and for one a takeover has scaled to zero. Update the agent
+(`plug update`) to get it.
+
 ---
 
 ## 2.34.6

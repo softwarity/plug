@@ -552,3 +552,75 @@ func TestDockerMountWorkloadWithNothingToServe(t *testing.T) {
 		}
 	}
 }
+
+// A Swarm service's share: ONE helper service carrying the service's own
+// secrets and configs, each retargeted to its path under liveRoot with its
+// owner and mode as declared, its data volume there too, on the node of the
+// service's task, beside the password's secret. Would have caught: a bare
+// secret target not put under /run/secrets, a bare config not at the root, a
+// left-out path carried, the workload's secrets replacing the password's.
+func TestSwarmMountWorkloadCarriesSecretsConfigsAndVolumes(t *testing.T) {
+	fe := newFakeEngine(t)
+	t.Setenv(mountAllowEnv, "")
+	self := swarmAgent(t, fe)
+	db := fe.addService("shop_db", nil, 1, map[string][]string{"shop_net": {"db"}})
+	fe.setServiceMounts(db.ID, dockerMount{Type: "volume", Source: "pgdata", Destination: "/var/lib/postgresql/data"})
+	fe.mu.Lock()
+	cs := anyMap(anyMap(fe.findService(db.ID).Spec["TaskTemplate"])["ContainerSpec"])
+	cs["Secrets"] = []any{
+		map[string]any{"SecretID": "s1", "SecretName": "shop_tls", "File": map[string]any{"Name": "tls", "UID": "70", "GID": "70", "Mode": 0o400}},
+		map[string]any{"SecretID": "s2", "SecretName": "shop_ca", "File": map[string]any{"Name": "/etc/app/ca.pem", "UID": "0", "GID": "0", "Mode": 0o444}},
+		map[string]any{"SecretID": "s3", "SecretName": "shop_skip", "File": map[string]any{"Name": "/skip/me", "UID": "0", "GID": "0", "Mode": 0o444}},
+	}
+	cs["Configs"] = []any{
+		map[string]any{"ConfigID": "c1", "ConfigName": "shop_conf", "File": map[string]any{"Name": "app.conf", "UID": "0", "GID": "0", "Mode": 0o444}},
+	}
+	fe.mu.Unlock()
+	task := fe.addContainer("shop_db.1.task9", true, nil, nil)
+	fe.addTask(db.ID, "node-b", "running", task.ID)
+	fe.setServiceUser(db.ID, "70:70")
+	liveSessions(t)
+
+	helper := mountHelperName("db", mountWorkloadVolume, "41020")
+	said := verbReply(t, func() { swarmMountWorkload("db", "41020", hexPass, map[string]bool{"/skip": true}, self) })
+	want := mountReply(helper, hexPass) + " file=/app.conf file=/etc/app/ca.pem file=/run/secrets/tls volume=/var/lib/postgresql/data"
+	if said != want {
+		t.Fatalf("mount-workload answered %q, want %q", said, want)
+	}
+	s := fe.service(helper)
+	if s == nil {
+		t.Fatal("no helper service was created")
+	}
+	hcs := anyMap(anyMap(s.Spec["TaskTemplate"])["ContainerSpec"])
+	files := map[string]string{}
+	for _, kind := range []string{"Secrets", "Configs"} {
+		for _, e := range anySlice(hcs[kind]) {
+			f := anyMap(anyMap(e)["File"])
+			name := asString(anyMap(e)["SecretName"]) + asString(anyMap(e)["ConfigName"])
+			files[name] = asString(f["Name"]) + " " + asString(f["UID"])
+		}
+	}
+	wantFiles := map[string]string{
+		helper:      helper + " 70",
+		"shop_tls":  liveRoot + "/run/secrets/tls 70",
+		"shop_ca":   liveRoot + "/etc/app/ca.pem 0",
+		"shop_conf": liveRoot + "/app.conf 0",
+	}
+	if !reflect.DeepEqual(files, wantFiles) {
+		t.Errorf("the helper carries %v, want %v", files, wantFiles)
+	}
+	sp, _ := fe.spec(helper)
+	hc := sp.TaskTemplate.ContainerSpec
+	if len(hc.Mounts) != 1 || hc.Mounts[0]["Target"] != liveRoot+"/var/lib/postgresql/data" || hc.Mounts[0]["Source"] != "pgdata" {
+		t.Errorf("the helper mounts the volume under liveRoot, got %v", hc.Mounts)
+	}
+	if envValue(hc.Env, smbRootEnv) != liveRoot || envValue(hc.Env, smbOwnerOfEnv) != liveRoot+"/var/lib/postgresql/data" {
+		t.Errorf("the helper serves liveRoot as the volume's owner, got %v", hc.Env)
+	}
+	if c := sp.TaskTemplate.Placement.Constraints; len(c) != 1 || c[0] != "node.id==node-b" {
+		t.Errorf("the helper goes where the service's task is, got %v", c)
+	}
+	if sp.Labels[mountVolumeLabel] != mountWorkloadVolume || sp.EndpointSpec.Mode != "dnsrr" {
+		t.Errorf("the helper is the session's share, without a VIP, got %v %q", sp.Labels, sp.EndpointSpec.Mode)
+	}
+}

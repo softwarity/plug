@@ -1022,7 +1022,6 @@ func swarmMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 	if !found {
 		answer("error: no service answers to %q here, so there is no volume to mount", name)
 	}
-	node := w.node
 	m, why := pickDockerMount(volume, w.mounts)
 	if m == nil {
 		answer("error: %q has no volume %q — %s", name, volume, why)
@@ -1031,6 +1030,17 @@ func swarmMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 		answer("error: %s", why)
 	}
 	helper := mountHelperName(name, volume, agentPort)
+	swarmStartHelper(self, mountNetwork(nets), helper, name, volume, agentPort, pass, w, []map[string]any{mountSpec(m)}, nil, nil, nil)
+	// The service name: the overlay's embedded DNS answers it with the VIP, and
+	// the client's dial goes through this agent's resolver on that overlay.
+	answer("%s", mountReply(helper, pass))
+}
+
+// swarmStartHelper creates the helper service that serves mounts for the
+// workload w, a volume's or a workload's share alike, or answers why it could
+// not. secrets and configs are the workload's own to carry beside the
+// password's (a share), extraEnv is added to the server's environment.
+func swarmStartHelper(self selfInfo, network, helper, name, volume, agentPort, pass string, w swarmWorkload, mounts []map[string]any, secrets, configs []any, extraEnv []string) {
 	labels := map[string]string{
 		mountLabel:        "1",
 		mountOfLabel:      name,
@@ -1056,7 +1066,7 @@ func swarmMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 	container := map[string]any{
 		"Image":   pinnedImage(mountImage(self.image)),
 		"Command": []string{"/usr/local/bin/plug-agent", "mount-serve"},
-		"Mounts":  []map[string]any{mountSpec(m)},
+		"Mounts":  mounts,
 	}
 	// The workload's ids, read in a task of it: only one on a node this
 	// manager's socket reaches answers, and the declared user stands in for
@@ -1078,28 +1088,34 @@ func swarmMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 	}
 	allow := mountAllow(self.addrs()...)
 	if secretID, err := swarmMountSecret(helper, pass, labels); err == nil {
-		container["Env"] = mountEnv(mountUser(pass), "", secretsMount+"/"+helper, allow, ids.note(read))
-		container["Secrets"] = []map[string]any{{
+		container["Env"] = append(mountEnv(mountUser(pass), "", secretsMount+"/"+helper, allow, ids.note(read)), extraEnv...)
+		container["Secrets"] = append([]any{map[string]any{
 			"File":       map[string]any{"Name": helper, "UID": fileUID, "GID": fileGID, "Mode": 0o400},
 			"SecretID":   secretID,
 			"SecretName": helper,
-		}}
+		}}, secrets...)
 	} else {
 		note := "the Swarm secret could not be created (" + err.Error() + "), so the password came through the environment"
 		if n := ids.note(read); n != "" {
 			note += "; " + n
 		}
-		container["Env"] = mountEnv(mountUser(pass), pass, "", allow, note)
+		container["Env"] = append(mountEnv(mountUser(pass), pass, "", allow, note), extraEnv...)
+		if len(secrets) > 0 {
+			container["Secrets"] = secrets
+		}
+	}
+	if len(configs) > 0 {
+		container["Configs"] = configs
 	}
 	task := map[string]any{
 		"ContainerSpec": container,
 		// One overlay, the first by name: the one the agent shares with it,
 		// which is all the helper needs (mountNetwork).
-		"Networks":      []map[string]any{{"Target": mountNetwork(nets), "Aliases": []string{helper}}},
+		"Networks":      []map[string]any{{"Target": network, "Aliases": []string{helper}}},
 		"RestartPolicy": map[string]any{"Condition": "any"},
 	}
-	if node != "" {
-		task["Placement"] = map[string]any{"Constraints": []string{"node.id==" + node}}
+	if w.node != "" {
+		task["Placement"] = map[string]any{"Constraints": []string{"node.id==" + w.node}}
 	}
 	spec := map[string]any{
 		"Name":         helper,
@@ -1121,9 +1137,6 @@ func swarmMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 		swarmDropMountSecret(helper)
 		answer("error: creating the mount helper service for %s of %q: %v", volume, name, err)
 	}
-	// The service name: the overlay's embedded DNS answers it with the VIP, and
-	// the client's dial goes through this agent's resolver on that overlay.
-	answer("%s", mountReply(helper, pass))
 }
 
 // swarmMountSecret creates the secret carrying one helper's password, under
