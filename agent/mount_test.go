@@ -109,12 +109,12 @@ func TestMountReplyShape(t *testing.T) {
 	if !passArgOK(hexPass) || passArgOK(strings.ToUpper(hexPass)) || passArgOK(hexPass[:31]) || passArgOK(strings.Repeat("a", 65)) {
 		t.Fatal("passArgOK")
 	}
-	line := mountReply("10.0.0.7")
+	line := mountReply("10.0.0.7", hexPass)
 	f := strings.Fields(line)
 	if len(f) != 5 || f[0] != "mounted" {
 		t.Fatalf("reply = %q", line)
 	}
-	want := map[string]string{"host": "10.0.0.7", "port": "445", "share": "vol", "user": mountUser}
+	want := map[string]string{"host": "10.0.0.7", "port": "445", "share": "vol", "user": mountUser(hexPass)}
 	for _, kv := range f[1:] {
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok || want[k] != v {
@@ -324,7 +324,7 @@ func TestK8sMountPodShape(t *testing.T) {
 	for _, e := range anySlice(c["env"]) {
 		env[anyMap(e)["name"].(string)] = anyMap(e)["value"].(string)
 	}
-	if env[smbUserEnv] != "plug" || env[smbPassEnv] != "s3cret" || env[smbShareEnv] != mountShare || env[smbAllowEnv] != "10.1.2.3" {
+	if env[smbUserEnv] != mountUser("s3cret") || env[smbPassEnv] != "s3cret" || env[smbShareEnv] != mountShare || env[smbAllowEnv] != "10.1.2.3" {
 		t.Fatalf("env %v", env)
 	}
 	// On Kubernetes the password stays in the environment: a Secret would
@@ -636,8 +636,8 @@ func TestMountEnv(t *testing.T) {
 		}
 		return false
 	}
-	env := mountEnv("s3cret", "", []string{"10.0.1.5", "10.0.2.5"}, "")
-	if !has(env, smbPassEnv+"=s3cret") || !has(env, smbAllowEnv+"=10.0.1.5 10.0.2.5") || !has(env, smbUserEnv+"="+mountUser) || !has(env, smbShareEnv+"="+mountShare) {
+	env := mountEnv(mountUser("s3cret"), "s3cret", "", []string{"10.0.1.5", "10.0.2.5"}, "")
+	if !has(env, smbPassEnv+"=s3cret") || !has(env, smbAllowEnv+"=10.0.1.5 10.0.2.5") || !has(env, smbUserEnv+"="+mountUser("s3cret")) || !has(env, smbShareEnv+"="+mountShare) {
 		t.Fatalf("env %v", env)
 	}
 	for _, e := range env {
@@ -645,7 +645,7 @@ func TestMountEnv(t *testing.T) {
 			t.Fatalf("unasked variable in %v", env)
 		}
 	}
-	viaFile := mountEnv("", "/run/secrets/plug-mnt-web-abcd1234", nil, "fell back")
+	viaFile := mountEnv("plug-0", "", "/run/secrets/plug-mnt-web-abcd1234", nil, "fell back")
 	if !has(viaFile, smbPassFileEnv+"=/run/secrets/plug-mnt-web-abcd1234") || !has(viaFile, smbAllowEnv+"=") || !has(viaFile, smbNoteEnv+"=fell back") {
 		t.Fatalf("env %v", viaFile)
 	}
@@ -888,5 +888,17 @@ func TestK8sHelperImageEmbedderFirst(t *testing.T) {
 	t.Setenv(mountImageEnv, "mirror.local/plug:2.34.0")
 	if got, err := k8sHelperImage(); err != nil || got != "mirror.local/plug:2.34.0" {
 		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+// Each mount has an SMB user of its own, drawn from its password: macOS keeps
+// one session per server and user, and every mount is reached at 127.0.0.1.
+func TestMountUserIsPerMount(t *testing.T) {
+	a, b := mountUser(hexPass), mountUser(strings.Repeat("a", 40))
+	if a == b || !strings.HasPrefix(a, "plug-") || len(a) != len("plug-")+8 || strings.ContainsAny(a, " =") {
+		t.Fatalf("users %q and %q, want distinct plug-<8 hex> tokens", a, b)
+	}
+	if mountUser(hexPass) != a {
+		t.Fatal("the user of one password changed between two calls")
 	}
 }

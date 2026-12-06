@@ -41,7 +41,7 @@ import (
 //	    client, as for mount-volume), leaving out the file mounts and data
 //	    volumes at or under the paths listed (--no-mount=/a,/b). Answers "# " notes (what is not
 //	    served and why), then one line: mounted host=<h> port=445 share=vol
-//	    user=plug, followed by file=<path> for each file mount and
+//	    user=<u>, followed by file=<path> for each file mount and
 //	    volume=<path> for each data volume it serves; "none" when there is
 //	    nothing to serve. "error: unsupported: …" off Kubernetes, where the
 //	    volumes keep their helpers and the files their copy.
@@ -205,7 +205,7 @@ func k8sWorkloadSharePod(ns, helper, name, agentImage, owner, pass string, allow
 
 // shareReply is the verb's answer: the notes, then the mounted line with what
 // it serves, or "none".
-func shareReply(helper string, plan sharePlan) string {
+func shareReply(helper, pass string, plan sharePlan) string {
 	var b strings.Builder
 	for _, n := range plan.notes {
 		b.WriteString("# " + n + "\n")
@@ -214,7 +214,7 @@ func shareReply(helper string, plan sharePlan) string {
 		b.WriteString("none")
 		return b.String()
 	}
-	b.WriteString(mountReply(helper))
+	b.WriteString(mountReply(helper, pass))
 	for _, f := range plan.files {
 		b.WriteString(" file=" + f)
 	}
@@ -256,7 +256,7 @@ func k8sMountWorkload(ns, name, agentPort, pass string, leaveOut map[string]bool
 	plan := planShare(w, projectableMounts(wpod.Spec.Volumes, wpod.Spec.Containers[0].VolumeMounts), leaveOut,
 		func(claim string) []string { return k8sClaimModes(ns, claim) })
 	if plan.empty() {
-		answer("%s", shareReply("", plan))
+		answer("%s", shareReply("", pass, plan))
 	}
 	image, err := k8sHelperImage()
 	if err != nil {
@@ -271,5 +271,5 @@ func k8sMountWorkload(ns, name, agentPort, pass string, leaveOut map[string]bool
 	if !k8sAwaitHelper(ns, helper) {
 		answer("error: the workload's share %s got no address in 30s", helper)
 	}
-	answer("%s", shareReply(helper, plan))
+	answer("%s", shareReply(helper, pass, plan))
 }

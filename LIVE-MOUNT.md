@@ -22,8 +22,10 @@ projected (a service account token for Vault, AWS, GCP) and downwardAPI
 mounts are served live beside its volumes, by one clone of the workload per
 session, as ONE share mounted once (see "The workload's share" below). What
 the kubelet updates in the pod (a rotated Secret, a renewed token) is what
-the process reads next. Elsewhere, and wherever the share cannot be had, the
-files are copied once at session start (files-of), as before.
+the process reads next. Off Kubernetes, and with an agent before 2.34, the
+files are copied once at session start (files-of), as before. A share that
+exists and cannot be started, reached or mounted ends the session before the
+takeover, with the cause: no copy stands in for it.
 
 `--no-mount` means "bring nothing of what the workload mounts": no volume
 mounted, no file served nor copied; the variables and arguments naming those

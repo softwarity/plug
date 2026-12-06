@@ -50,8 +50,8 @@ func TestDockerMountVolumeCreatesTheHelperOnOneNetworkWithTheAgentAllowed(t *tes
 
 	helper := mountHelperName("db", "pgdata", "41020")
 	said := verbReply(t, func() { dockerMountVolume("db", "pgdata", "41020", hexPass, self) })
-	if said != mountReply(helper) {
-		t.Fatalf("mount answered %q, want %q", said, mountReply(helper))
+	if said != mountReply(helper, hexPass) {
+		t.Fatalf("mount answered %q, want %q", said, mountReply(helper, hexPass))
 	}
 	c := fe.container(helper)
 	if c == nil {
@@ -95,7 +95,7 @@ func TestDockerMountVolumeCreatesTheHelperOnOneNetworkWithTheAgentAllowed(t *tes
 			t.Errorf("%s=%q must carry the agent's address %s, or the helper refuses the agent", smbAllowEnv, allow, addr)
 		}
 	}
-	if envValue(c.Env, smbPassEnv) != hexPass || envValue(c.Env, smbUserEnv) != mountUser || envValue(c.Env, smbShareEnv) != mountShare {
+	if envValue(c.Env, smbPassEnv) != hexPass || envValue(c.Env, smbUserEnv) != mountUser(hexPass) || envValue(c.Env, smbShareEnv) != mountShare {
 		t.Errorf("the helper's credential and share must be the session's: %v", c.Env)
 	}
 }
@@ -126,7 +126,7 @@ func TestDockerMountVolumeFallsBackToTheDeclaredUserThenToNone(t *testing.T) {
 		liveSessions(t)
 
 		helper := mountHelperName("db", "pgdata", "41020")
-		if said := verbReply(t, func() { dockerMountVolume("db", "pgdata", "41020", hexPass, self) }); said != mountReply(helper) {
+		if said := verbReply(t, func() { dockerMountVolume("db", "pgdata", "41020", hexPass, self) }); said != mountReply(helper, hexPass) {
 			t.Fatalf("declared %q: mount answered %q", tc.declared, said)
 		}
 		c := fe.container(helper)
@@ -273,8 +273,8 @@ func TestSwarmMountVolumeCreatesTheSecretAndADNSRRService(t *testing.T) {
 
 	helper := mountHelperName("db", "pgdata", "41020")
 	said := verbReply(t, func() { swarmMountVolume("db", "pgdata", "41020", hexPass, self) })
-	if said != mountReply(helper) {
-		t.Fatalf("mount answered %q, want %q", said, mountReply(helper))
+	if said != mountReply(helper, hexPass) {
+		t.Fatalf("mount answered %q, want %q", said, mountReply(helper, hexPass))
 	}
 	secret := fe.secret(helper)
 	if secret == nil {
@@ -354,7 +354,7 @@ func TestSwarmMountVolumeFallsBackToTheDeclaredUserThenToNone(t *testing.T) {
 		liveSessions(t)
 
 		helper := mountHelperName("db", "pgdata", "41020")
-		if said := verbReply(t, func() { swarmMountVolume("db", "pgdata", "41020", hexPass, self) }); said != mountReply(helper) {
+		if said := verbReply(t, func() { swarmMountVolume("db", "pgdata", "41020", hexPass, self) }); said != mountReply(helper, hexPass) {
 			t.Fatalf("declared %q: mount answered %q", tc.declared, said)
 		}
 		sp, ok := fe.spec(helper)
@@ -447,8 +447,8 @@ func TestK8sMountVolumeRunsTheHelperAsTheWorkload(t *testing.T) {
 		seedK8sWorkload(fa, tc.podSC, tc.dbSC)
 
 		helper := mountHelperName("db", "pgdata", "41020")
-		if said := verbReply(t, func() { k8sMountVolume(testNS, "db", "pgdata", "41020", hexPass) }); said != mountReply(helper) {
-			t.Fatalf("%s: mount answered %q, want %q", tc.name, said, mountReply(helper))
+		if said := verbReply(t, func() { k8sMountVolume(testNS, "db", "pgdata", "41020", hexPass) }); said != mountReply(helper, hexPass) {
+			t.Fatalf("%s: mount answered %q, want %q", tc.name, said, mountReply(helper, hexPass))
 		}
 		for _, r := range fa.requests() {
 			if strings.Contains(r, "/pods/db-0/exec?") {

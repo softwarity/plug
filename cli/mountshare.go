@@ -143,10 +143,14 @@ func leaveOutArg(p mountPolicy) string {
 // answers at once, and a line for it would be noise.
 var shareVerbWait = time.Second
 
-// shareWorkload mounts name's share under dir and records it, or says why it
-// cannot and answers false, having released whatever the agent started: the
-// caller then takes the volumes one by one and the projection copies the
-// files.
+// shareWorkload mounts name's share under dir and records it. False without
+// s.refused means there is no share to have here (off Kubernetes, an agent
+// before 2.34, a workload that mounts nothing): the caller then takes the
+// volumes one by one and the projection copies the files, as that backend
+// does. A share that exists and cannot be had is NOT replaced by that copy,
+// which would hand the process files that go stale: s.refused says why and
+// the session ends before it takes anything over, whatever the agent started
+// released.
 func (s *mountSession) shareWorkload(name, dir string) bool {
 	m := &liveMount{
 		spec:     mountSpec{name: name, volume: workloadShareVolume, path: autoMountPath(dir, "/"+name), auto: true},
@@ -154,6 +158,7 @@ func (s *mountSession) shareWorkload(name, dir string) bool {
 		leaveOut: leaveOutArg(s.cfg.mountPolicy),
 	}
 	if m.pass == "" {
+		s.refused = fmt.Errorf("%s: its files and volumes could not be served live: no entropy to mint the mount credential", name)
 		return false
 	}
 	type answer struct {
@@ -188,6 +193,16 @@ func (s *mountSession) shareWorkload(name, dir string) bool {
 		}
 		return false
 	}
+	failed := func(why string) bool {
+		if p != nil {
+			p.done("failed")
+		}
+		if !mountedAt(m.spec.path) {
+			_ = os.RemoveAll(dir) // empty once nothing is mounted under it
+		}
+		s.refused = fmt.Errorf("%s: its files and volumes could not be served live: %s", name, why)
+		return false
+	}
 	switch {
 	case errors.Is(a.err, errShareUnsupported), errors.Is(a.err, errShareNone):
 		return fallback("nothing to serve", "")
@@ -197,7 +212,7 @@ func (s *mountSession) shareWorkload(name, dir string) bool {
 		// The agent may have started it before it failed: released, so the
 		// sweep does not have to.
 		s.release(m, port)
-		return fallback("failed", "its share could not be started ("+a.err.Error()+")")
+		return failed("its share could not be started (" + a.err.Error() + ")")
 	}
 	if p == nil {
 		p = startProgress("serving " + name + "'s files and volumes live")
@@ -209,7 +224,7 @@ func (s *mountSession) shareWorkload(name, dir string) bool {
 	p.step("clone " + reply.host + " starting")
 	if err := mountHelperReady(s.tr, target, mountHelperBudget, func() string { return helperStatus(s.tr, m, port) }, p); err != nil {
 		s.release(m, port)
-		return fallback("failed", "its share did not answer ("+err.Error()+")")
+		return failed("its share did not answer (" + err.Error() + ")")
 	}
 	p.step("mounting")
 	t := mountTarget{mountReply: reply, pass: m.pass}
@@ -217,7 +232,7 @@ func (s *mountSession) shareWorkload(name, dir string) bool {
 		fw, err := newMountForward(mountForwardBind, target, s.tr.DialCluster)
 		if err != nil {
 			s.release(m, port)
-			return fallback("failed", "its share could not be forwarded ("+err.Error()+")")
+			return failed("its share could not be forwarded (" + err.Error() + ")")
 		}
 		m.fw = fw
 		t.local = fw.Addr()
@@ -236,7 +251,7 @@ func (s *mountSession) shareWorkload(name, dir string) bool {
 			s.refused = err
 			return false
 		}
-		return fallback("failed", "its share could not be mounted here ("+err.Error()+")")
+		return failed("its share could not be mounted here (" + err.Error() + ")")
 	}
 	m.spec.path = at
 	m.mounted = true

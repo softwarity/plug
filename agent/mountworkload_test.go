@@ -121,8 +121,8 @@ func TestPlanShare(t *testing.T) {
 	if !reflect.DeepEqual(vols, []string{"/data", "/logs"}) {
 		t.Errorf("volumes %v, want /data and /logs", vols)
 	}
-	if empty := planShare(workloadSpec{}, nil, nil, soloIsRWOP); !empty.empty() || shareReply("", empty) != "none" {
-		t.Errorf("nothing to serve answers none, got %q", shareReply("", empty))
+	if empty := planShare(workloadSpec{}, nil, nil, soloIsRWOP); !empty.empty() || shareReply("", hexPass, empty) != "none" {
+		t.Errorf("nothing to serve answers none, got %q", shareReply("", hexPass, empty))
 	}
 }
 
@@ -217,10 +217,10 @@ func TestWorkloadSharePodLayout(t *testing.T) {
 		t.Errorf("downward annotations %v: the workload's name, limit and labels, nothing for the token's own projection", ann)
 	}
 
-	reply := shareReply(helper, plan)
+	reply := shareReply(helper, hexPass, plan)
 	lines := strings.Split(reply, "\n")
 	if len(lines) != 3 || !strings.HasPrefix(lines[0], "# ") ||
-		lines[2] != mountReply(helper)+" file=/etc/tls file=/etc/app/app.yaml file=/etc/info file=/var/run/secrets/tokens volume=/data" {
+		lines[2] != mountReply(helper, hexPass)+" file=/etc/tls file=/etc/app/app.yaml file=/etc/info file=/var/run/secrets/tokens volume=/data" {
 		t.Errorf("reply %q", reply)
 	}
 }
@@ -280,7 +280,7 @@ func TestK8sMountWorkloadServesTheShareAndReadsThroughIt(t *testing.T) {
 
 	helper := mountHelperName("orders", mountWorkloadVolume, "41020")
 	said := verbReply(t, func() { k8sMountWorkload(testNS, "orders", "41020", hexPass, nil) })
-	if want := mountReply(helper) + " file=/etc/tls file=/etc/amqp-ca file=/etc/info volume=/data"; said != want {
+	if want := mountReply(helper, hexPass) + " file=/etc/tls file=/etc/amqp-ca file=/etc/info volume=/data"; said != want {
 		t.Fatalf("answered %q, want %q", said, want)
 	}
 	if fa.get("pods", helper) == nil {

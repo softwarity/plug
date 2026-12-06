@@ -153,9 +153,8 @@ func TestStartMountsServesTheWorkloadAsOneShare(t *testing.T) {
 	}
 }
 
-// Whatever keeps the share from being mounted, the session takes the volumes
-// one by one (and the projection copies the files), having given back what
-// the agent started.
+// Where there is no share to have (off Kubernetes, an agent before 2.34), the
+// session takes the volumes one by one and the projection copies the files.
 func TestStartMountsFallsBackFromTheShare(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -166,8 +165,6 @@ func TestStartMountsFallsBackFromTheShare(t *testing.T) {
 	}{
 		{name: "Docker or Swarm", reply: "error: unsupported: off Kubernetes"},
 		{name: "an agent before 2.34", reply: `error: unknown command "mount-workload"`, said: "predates serving a workload's files live"},
-		{name: "the agent fails", reply: "error: the workload's share plug-mnt-geo got no address in 30s", released: true, said: "got no address"},
-		{name: "this machine fails", reply: "mounted host=plug-mnt-geo-share port=445 share=vol user=plug file=/etc/tls volume=/data", smbFails: true, released: true, said: "could not be mounted here"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -215,6 +212,66 @@ func TestStartMountsFallsBackFromTheShare(t *testing.T) {
 			}
 			if len(smb.at) != 2 {
 				t.Errorf("mounted at %v, want the two volumes", smb.at)
+			}
+		})
+	}
+}
+
+// A share that exists and cannot be had ends the session before anything is
+// taken over, with the cause: no copy stands in for it, nothing is mounted,
+// and what the agent started is given back.
+func TestStartMountsStopsWhenTheShareFails(t *testing.T) {
+	cases := []struct {
+		name     string
+		reply    string
+		smbFails bool
+		said     string
+	}{
+		{name: "the agent fails", reply: "error: the workload's share plug-mnt-geo got no address in 30s", said: "got no address"},
+		{name: "this machine fails", reply: "mounted host=plug-mnt-geo-share port=445 share=vol user=plug file=/etc/tls volume=/data", smbFails: true, said: "could not be mounted here"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sandboxHome(t)
+			sandboxTemp(t)
+			smb := installFakeSMB(t)
+			if tc.smbFails {
+				inner := mountSMB
+				mountSMB = func(target mountTarget, path string) (string, error) {
+					if target.host == "plug-mnt-geo-share" {
+						return "", errors.New("mount_smbfs: server rejected the connection")
+					}
+					return inner(target, path)
+				}
+			}
+			f := fakeMountSession(func(cmd string) (string, error) {
+				if strings.HasPrefix(cmd, "mount-workload ") {
+					return tc.reply, nil
+				}
+				return mountAgent(cmd)
+			})
+			installFakeSession(t, f)
+			said := captureStderr(t)
+			stop, err := startMounts(config{host: "agent.example", port: "2222", exposes: exposeSpecs("geo:80:3000")})
+			out := said()
+			if err == nil {
+				stop()
+				t.Fatal("the session went on without the share")
+			}
+			if !strings.Contains(err.Error(), tc.said) || !strings.Contains(err.Error(), "could not be served live") {
+				t.Errorf("error %q, want %q and that nothing is served live", err, tc.said)
+			}
+			if strings.Contains(out, "copied once") {
+				t.Errorf("said %q: a copy stood in for the share", out)
+			}
+			if got := f.askedPrefixed("mount-volume "); len(got) != 0 {
+				t.Errorf("volumes asked one by one %v, want none", got)
+			}
+			if len(f.askedPrefixed("unmount-volume geo "+workloadShareVolume+" ")) != 1 {
+				t.Errorf("the share was not released: %v", f.verbs())
+			}
+			if len(smb.at) != 0 {
+				t.Errorf("mounted at %v, want nothing", smb.at)
 			}
 		})
 	}

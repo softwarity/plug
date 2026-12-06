@@ -2,6 +2,19 @@
 
 ## NEXT RELEASE
 
+### macOS: several sessions at once each mount their workload's files
+
+Every share a session mounts has an account of its own, so a second session
+started while another one is running mounts its workload's files and volumes
+like the first.
+
+### A workload's files are served live, or the session says why and stops
+
+On Kubernetes, when the workload's share cannot be started, reached or mounted,
+the session ends before it takes the service over and names the cause. Your
+process then never runs on a one-time copy of files that the cluster goes on
+updating.
+
 ---
 
 ## 2.34.4

@@ -307,10 +307,19 @@ func mountImage(self string) string {
 	return self
 }
 
-// mountUser is the one SMB account the helper serves: fixed, so the verb
-// validates only the password. passArgOK is that password's shape: hex, so it
-// is one token and carries nothing a shell or a label would read.
-const mountUser = "plug"
+// mountUser is the one SMB account a helper serves, its own: plug- and eight
+// hex digits drawn from the mount's password, which every mount mints anew.
+// Not one name for all: macOS keeps one SMB session per server and user, and
+// every mount is reached at 127.0.0.1 through its forward, so a second mount
+// as the same user presented the first one's credentials and was refused
+// (Authentication error) for as long as the first stayed mounted. Derived, so
+// the verb still validates only the password. passArgOK is that password's
+// shape: hex, so it is one token and carries nothing a shell or a label would
+// read.
+func mountUser(pass string) string {
+	sum := sha256.Sum256([]byte("plug mount user " + pass))
+	return "plug-" + hex.EncodeToString(sum[:4])
+}
 
 func passArgOK(p string) bool {
 	if len(p) < 32 || len(p) > 64 {
@@ -327,8 +336,8 @@ func passArgOK(p string) bool {
 // mountReply is the one line the client parses. Space-separated key=value,
 // like `info`: every value here is a token without spaces (an address, a
 // port, a share name, hex).
-func mountReply(host string) string {
-	return fmt.Sprintf("mounted host=%s port=%s share=%s user=%s", host, mountHelperPort, mountShare, mountUser)
+func mountReply(host, pass string) string {
+	return fmt.Sprintf("mounted host=%s port=%s share=%s user=%s", host, mountHelperPort, mountShare, mountUser(pass))
 }
 
 // volumeArgOK is what <volume> may be: a volume/PVC name (the DNS-ish shape
@@ -804,7 +813,7 @@ func dockerMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 		"Entrypoint": []string{"/usr/local/bin/plug-agent", "mount-serve"},
 		// The workload's uid and gid; "" leaves the image's user in place.
 		"User": ids.user(),
-		"Env":  mountEnv(pass, "", mountAllow(self.addrs()...), ids.note(read)),
+		"Env":  mountEnv(mountUser(pass), pass, "", mountAllow(self.addrs()...), ids.note(read)),
 		"Labels": map[string]string{
 			mountLabel:        "1",
 			mountOfLabel:      name,
@@ -829,7 +838,7 @@ func dockerMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 	}
 	// Its name: an alias on the one network it shares with the agent, which
 	// the embedded DNS answers - the same footing as a signpost's alias.
-	answer("%s", mountReply(helper))
+	answer("%s", mountReply(helper, pass))
 }
 
 // mountEnv is the helper's environment: the account, the share, the addresses
@@ -845,8 +854,8 @@ func dockerMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 // environment: no new audience. passFile names a file the orchestrator mounts
 // instead (a Swarm secret), and the environment then carries only its path.
 // note is one line for the helper's log, "" for none.
-func mountEnv(pass, passFile string, allow []string, note string) []string {
-	env := []string{smbUserEnv + "=" + mountUser, smbShareEnv + "=" + mountShare}
+func mountEnv(user, pass, passFile string, allow []string, note string) []string {
+	env := []string{smbUserEnv + "=" + user, smbShareEnv + "=" + mountShare}
 	if passFile != "" {
 		env = append(env, smbPassFileEnv+"="+passFile)
 	} else {
@@ -1062,7 +1071,7 @@ func swarmMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 	}
 	allow := mountAllow(self.addrs()...)
 	if secretID, err := swarmMountSecret(helper, pass, labels); err == nil {
-		container["Env"] = mountEnv("", secretsMount+"/"+helper, allow, ids.note(read))
+		container["Env"] = mountEnv(mountUser(pass), "", secretsMount+"/"+helper, allow, ids.note(read))
 		container["Secrets"] = []map[string]any{{
 			"File":       map[string]any{"Name": helper, "UID": fileUID, "GID": fileGID, "Mode": 0o400},
 			"SecretID":   secretID,
@@ -1073,7 +1082,7 @@ func swarmMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 		if n := ids.note(read); n != "" {
 			note += "; " + n
 		}
-		container["Env"] = mountEnv(pass, "", allow, note)
+		container["Env"] = mountEnv(mountUser(pass), pass, "", allow, note)
 	}
 	task := map[string]any{
 		"ContainerSpec": container,
@@ -1107,7 +1116,7 @@ func swarmMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 	}
 	// The service name: the overlay's embedded DNS answers it with the VIP, and
 	// the client's dial goes through this agent's resolver on that overlay.
-	answer("%s", mountReply(helper))
+	answer("%s", mountReply(helper, pass))
 }
 
 // swarmMountSecret creates the secret carrying one helper's password, under
@@ -1299,7 +1308,7 @@ func k8sMountPod(ns, helper, name, volume, claim, agentImage, owner, pass string
 // server's. volume is what the helper is labelled as serving.
 func k8sHelperPod(ns, helper, name, volume, agentImage, owner, pass string, allow []string, w workloadSpec, extraEnv []string, volumes, mounts []any) map[string]any {
 	env := []map[string]string{}
-	for _, kv := range append(mountEnv(pass, "", allow, ""), extraEnv...) {
+	for _, kv := range append(mountEnv(mountUser(pass), pass, "", allow, ""), extraEnv...) {
 		k, v, _ := strings.Cut(kv, "=")
 		env = append(env, map[string]string{"name": k, "value": v})
 	}
@@ -1419,7 +1428,7 @@ func k8sMountVolume(ns, name, volume, agentPort, pass string) {
 	if !k8sAwaitHelper(ns, helper) {
 		answer("error: the mount helper pod got no address in 30s: is the claim %q bindable on node %q?", claim, node)
 	}
-	answer("%s", mountReply(helper))
+	answer("%s", mountReply(helper, pass))
 }
 
 // k8sStartHelper creates the helper pod and the Service in front of it, and

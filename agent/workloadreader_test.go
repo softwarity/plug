@@ -270,7 +270,7 @@ func TestK8sDistrolessMountHelperCarriesTheSpec(t *testing.T) {
 	fa.add("persistentvolumeclaims", k8sObject("PersistentVolumeClaim", "fd-data", nil, nil, map[string]any{"accessModes": []string{"ReadWriteOnce"}}))
 	t.Setenv(mountAllowEnv, "")
 	helper := mountHelperName("orders", "fd-data", "41020")
-	if said := verbReply(t, func() { k8sMountVolume(testNS, "orders", "fd-data", "41020", hexPass) }); said != mountReply(helper) {
+	if said := verbReply(t, func() { k8sMountVolume(testNS, "orders", "fd-data", "41020", hexPass) }); said != mountReply(helper, hexPass) {
 		t.Fatalf("mount answered %q", said)
 	}
 	h := fa.get("pods", helper)
