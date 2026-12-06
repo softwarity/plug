@@ -2,6 +2,10 @@
 
 ## NEXT RELEASE
 
+---
+
+## 2.34.4
+
 ### macOS: each of a workload's volumes shows its own files
 
 A workload that mounts several Secrets, ConfigMaps or projected volumes has
