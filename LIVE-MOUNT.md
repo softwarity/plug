@@ -154,12 +154,18 @@ process ─ OS SMB client ─ R (one mount) ─ forward ─ tunnel ─ agent ─
   a dead session's mounts and `plug doctor` cover it. Teardown: unmount R,
   `unmount-volume <name> _workload <port>`, and the session directory is
   removed only once no mount point of the session is still mounted.
-- Fallback, which is today's code and no third path: an agent before 2.34
-  ("unknown command", said in one line), a Docker or Swarm agent (said
-  nothing: those backends keep a helper per volume and the copy; a Swarm
-  secret is immutable, a Compose one a host file), a clone that cannot start,
-  or a share this machine cannot mount (said, with the reason, and the clone
-  released). Then: volumes-of, a helper per volume, and files-of copies.
+- Docker and Compose have the same share (`dockerMountWorkload`): ONE helper
+  container for the session, with the container's secret files (the binds
+  under /run/secrets) read-only and its data volumes as the container has
+  them, each at its path under liveRoot. A host file edited in place is read
+  next; one replaced by rename is not seen through a single-file bind.
+- No share to have, which is today's code and no third path: an agent before
+  2.34 ("unknown command", said in one line), a Swarm agent, a Docker agent
+  before the share (said nothing: a helper per volume and the copy). Then:
+  volumes-of, a helper per volume, and files-of copies.
+- A share that exists and cannot be had (a clone that cannot start, a share
+  this machine cannot mount) ends the session before the takeover, with the
+  reason, the clone released.
 - Not under `--dockerrun`: its container is given the copy (`-v … :ro`) and a
   cifs docker volume per data volume, as before.
 

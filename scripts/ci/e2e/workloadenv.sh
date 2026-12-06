@@ -92,6 +92,20 @@ do_workloadenv() {
     echo "    --- what plug said across the four sessions ---"; grep -E "^\[plug\]" /tmp/wenv.err | grep -vE "using cluster version|serving |path verified|proving the path" | head -24 | sed "s/^/    /"
     sum "**workload env (projected+file, caller wins, --no-env, -c --env-of)** ❌: \`$r1\` · \`$r2\` · \`$r3\` · \`$r4\` · distroless \`$r6\`"; return 1
   fi
+  # Compose: that file reached the process through the workload's share, as
+  # on Kubernetes, and not through a copy on this machine. The sessions above
+  # said which: every one that handed the file over says "served live", none
+  # says a file was "materialised" (the copy's word).
+  if [ "$family" = compose ]; then
+    if grep -q "mounted file path(s) served live" /tmp/wenv.err && ! grep -q "materialised" /tmp/wenv.err; then
+      echo "workload env OK: on compose the secret file is served live from the workload's share, nothing copied here"
+      sum "**workload env, compose (the secret file served live over the share, no copy)** ✅"
+    else
+      echo "--- workload env FAIL: on compose the secret file did not come through the workload's share"
+      echo "    --- what plug said ---"; grep -E "^\[plug\]" /tmp/wenv.err | grep -E "live|materialised|share|mount" | tail -16 | sed "s/^/    /"
+      sum "**workload env, compose (share)** ❌: the file was copied or not served"; return 1
+    fi
+  fi
   # Kubernetes only: the workload's files are LIVE. A takeover or an --env-of
   # mounts the workload's share (its Secret and ConfigMap files, its volumes,
   # served by its clone), so a Secret rotated in the middle of the session is

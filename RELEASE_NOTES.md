@@ -2,6 +2,15 @@
 
 ## NEXT RELEASE
 
+### Docker and Compose: a service's secret files are served live, with its volumes
+
+A service's secret files reach your process the way a Kubernetes workload's
+do: served live from the cluster with its volumes, as one share mounted once
+for the session. Nothing of them is written to your disk, a large file costs
+nothing at launch, and a secret file edited on the host during the session is
+what your process reads next. They are read-only through the mount; volumes
+stay read-write. Update the agent (`plug update`) to get it.
+
 ---
 
 ## 2.34.5

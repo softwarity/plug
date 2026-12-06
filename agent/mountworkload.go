@@ -2,6 +2,7 @@ package agent
 
 import (
 	"path"
+	"sort"
 	"strings"
 )
 
@@ -78,21 +79,101 @@ func doMountWorkload(cmd []string) {
 			leaveOut[path.Clean(p)] = true
 		}
 	}
-	if !k8sAvailable() {
-		answer("error: unsupported: off Kubernetes a workload's volumes are served one by one and its files copied")
+	if k8sAvailable() {
+		k8sMountWorkload(k8sNamespace(), cmd[1], cmd[2], cmd[3], leaveOut)
 	}
-	k8sMountWorkload(k8sNamespace(), cmd[1], cmd[2], cmd[3], leaveOut)
+	if dockerAvailable() {
+		self, err := dockerSelf()
+		if err != nil {
+			answer("error: cannot identify this agent: %v", err)
+		}
+		if self.service == "" || !swarmManager() {
+			dockerMountWorkload(cmd[1], cmd[2], cmd[3], leaveOut, self)
+		}
+	}
+	answer("error: unsupported: on Swarm a workload's volumes are served one by one and its files copied")
+}
+
+// dockerSharePlan is what the share of a container serves, on plain Docker
+// and Compose: its secret files (the binds under /run/secrets, what files-of
+// used to copy), read-only, and its data volumes (dataVolumePaths), as the
+// container has them. Each comes with the mount the helper is given for it,
+// at the same path under liveRoot. A path the session leaves out is not
+// mounted; one a reply cannot carry as one token is left out, said.
+func dockerSharePlan(mounts []dockerMount, leaveOut map[string]bool) (plan sharePlan, specs []map[string]any, ownerOf string) {
+	data := map[string]bool{}
+	for _, p := range dataVolumePaths(mounts) {
+		data[p] = true
+	}
+	sorted := append([]dockerMount(nil), mounts...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Destination < sorted[j].Destination })
+	for i := range sorted {
+		m := &sorted[i]
+		dest := path.Clean(m.Destination)
+		secret := m.Type == "bind" && strings.HasPrefix(dest, secretsMount+"/")
+		if (!secret && !data[m.Destination]) || leftOut(dest, leaveOut) {
+			continue
+		}
+		if !volumeArgOK(dest) {
+			plan.notes = append(plan.notes, dest+": not served live, its path does not fit the reply")
+			continue
+		}
+		spec := mountSpec(m)
+		spec["Target"] = liveRoot + dest
+		if secret {
+			// Read-only by the kernel: the server has one setting for the
+			// whole share, and the volumes beside are written.
+			spec["ReadOnly"] = true
+			plan.files = append(plan.files, dest)
+		} else {
+			plan.paths = append(plan.paths, dest)
+			if ownerOf == "" {
+				ownerOf = liveRoot + dest
+			}
+		}
+		specs = append(specs, spec)
+	}
+	return plan, specs, ownerOf
+}
+
+// dockerMountWorkload starts the share of the container behind name: one
+// helper with every secret file and every data volume of the plan under
+// liveRoot, and mount-serve on liveRoot. The container is the parked one or
+// the running one, as for a volume (dockerWorkloadMounts); none behind the
+// name answers "none".
+func dockerMountWorkload(name, agentPort, pass string, leaveOut map[string]bool, self selfInfo) {
+	w, found := dockerWorkloadMounts(name, self)
+	if !found {
+		answer("none")
+	}
+	plan, specs, ownerOf := dockerSharePlan(w.mounts, leaveOut)
+	if plan.empty() {
+		answer("%s", shareReply("", pass, plan))
+	}
+	nets := self.attachableNets()
+	if len(nets) == 0 {
+		answer("error: the agent is on no network a mount helper can join — put it on the " +
+			"application network (an attachable overlay, or the Compose network your services share)")
+	}
+	helper := mountHelperName(name, mountWorkloadVolume, agentPort)
+	env := []string{smbRootEnv + "=" + liveRoot}
+	if ownerOf != "" {
+		env = append(env, smbOwnerOfEnv+"="+ownerOf)
+	}
+	dockerStartHelper(self, mountNetwork(nets), helper, name, mountWorkloadVolume, agentPort, pass, w, specs, env)
+	answer("%s", shareReply(helper, pass, plan))
 }
 
 // sharePlan is what a workload's share serves: the cluster paths of its file
 // mounts, its data volumes, and a note for each one it does not serve.
 type sharePlan struct {
 	files   []string
-	volumes []claimMount
+	volumes []claimMount // Kubernetes: the claims behind the data volumes
+	paths   []string     // Docker: the data volumes' paths, the mounts being built beside
 	notes   []string
 }
 
-func (p sharePlan) empty() bool { return len(p.files) == 0 && len(p.volumes) == 0 }
+func (p sharePlan) empty() bool { return len(p.files) == 0 && len(p.volumes) == 0 && len(p.paths) == 0 }
 
 // leftOut: p is one of the paths the session leaves out (--no-mount=/a,/b),
 // or under one.
@@ -220,6 +301,9 @@ func shareReply(helper, pass string, plan sharePlan) string {
 	}
 	for _, v := range plan.volumes {
 		b.WriteString(" volume=" + path.Clean(v.path))
+	}
+	for _, v := range plan.paths {
+		b.WriteString(" volume=" + v)
 	}
 	return b.String()
 }

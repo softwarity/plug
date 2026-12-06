@@ -256,10 +256,14 @@ func TestMountWorkloadVerbValidates(t *testing.T) {
 			t.Errorf("%v: expected a refusal, got %q", c, r)
 		}
 	}
-	// Off Kubernetes the verb says it does not apply, which the client takes
-	// as "the volumes one by one, the files copied", without a word.
+	// Where the verb has no share to give (Swarm, for now; no orchestrator at
+	// all here) it says it does not apply, which the client takes as "the
+	// volumes one by one, the files copied", without a word.
+	old := dockerSock
+	dockerSock = filepath.Join(t.TempDir(), "no-docker.sock")
+	defer func() { dockerSock = old }()
 	if r := refusalFor(t, "mount-workload", "orders", "41020", hexPass, "/logs"); !strings.HasPrefix(r, "error: unsupported:") {
-		t.Errorf("off Kubernetes: %q", r)
+		t.Errorf("with no share to give: %q", r)
 	}
 }
 
@@ -464,5 +468,87 @@ func TestHelperEnvDump(t *testing.T) {
 	}
 	if code := helperEnvDump([]string{filepath.Join(t.TempDir(), "absent", "image.env")}, &strings.Builder{}); code != 0 {
 		t.Errorf("an unwritable place still exits 0, got %d", code)
+	}
+}
+
+// A Compose workload's share: ONE helper for the session, with every secret
+// file of the container read-only and every data volume as the container has
+// it, each at its own path under liveRoot, and mount-serve on liveRoot. Would
+// have caught: a secret served writable, a tmpfs or a left-out path mounted,
+// a share whose owner is the directory Docker made rather than the volume's.
+func TestDockerMountWorkloadServesSecretsAndVolumesAsOneShare(t *testing.T) {
+	fe := newFakeEngine(t)
+	t.Setenv(mountAllowEnv, "")
+	fe.addNetwork("shop_default", "bridge", true)
+	agent := fe.addContainer("shop-plug-1", true, nil, map[string][]string{"shop_default": {"plug"}})
+	self := selfInfo{id: agent.ID, name: "shop-plug-1", image: "example/plug:test",
+		nets: []netRef{{name: "shop_default", attachable: true, addrs: []string{"172.18.0.5"}}}}
+	db := fe.addContainer("shop-db-1", true, nil, map[string][]string{"shop_default": {"db"}})
+	fe.setContainerMounts(db.ID,
+		dockerMount{Type: "volume", Name: "pgdata", Source: "/var/lib/docker/volumes/pgdata/_data", Destination: "/var/lib/postgresql/data"},
+		dockerMount{Type: "bind", Source: "/srv/shop/tls.pem", Destination: "/run/secrets/tls"},
+		dockerMount{Type: "bind", Source: "/srv/shop/ca.pem", Destination: "/run/secrets/ca"},
+		dockerMount{Type: "volume", Name: "cache", Destination: "/cache"},
+		dockerMount{Type: "tmpfs", Destination: "/scratch"},
+	)
+	fe.setContainerUser(db.ID, "70:70")
+	liveSessions(t)
+
+	helper := mountHelperName("db", mountWorkloadVolume, "41020")
+	said := verbReply(t, func() {
+		dockerMountWorkload("db", "41020", hexPass, map[string]bool{"/cache": true}, self)
+	})
+	want := mountReply(helper, hexPass) + " file=/run/secrets/ca file=/run/secrets/tls volume=/var/lib/postgresql/data"
+	if said != want {
+		t.Fatalf("mount-workload answered %q, want %q", said, want)
+	}
+	c := fe.container(helper)
+	if c == nil || !c.Running {
+		t.Fatalf("no running helper: %v", c)
+	}
+	got := map[string]string{}
+	for _, m := range c.HostMounts {
+		ro := ""
+		if m["ReadOnly"] == true {
+			ro = " ro"
+		}
+		got[m["Target"].(string)] = m["Type"].(string) + " " + m["Source"].(string) + ro
+	}
+	wantMounts := map[string]string{
+		liveRoot + "/run/secrets/ca":          "bind /srv/shop/ca.pem ro",
+		liveRoot + "/run/secrets/tls":         "bind /srv/shop/tls.pem ro",
+		liveRoot + "/var/lib/postgresql/data": "volume pgdata",
+	}
+	if !reflect.DeepEqual(got, wantMounts) {
+		t.Errorf("the helper mounts %v, want %v", got, wantMounts)
+	}
+	if envValue(c.Env, smbRootEnv) != liveRoot || envValue(c.Env, smbOwnerOfEnv) != liveRoot+"/var/lib/postgresql/data" {
+		t.Errorf("the helper serves liveRoot as the volume's owner, got %v", c.Env)
+	}
+	if c.Labels[mountVolumeLabel] != mountWorkloadVolume || c.Labels[mountOfLabel] != "db" || c.Labels[sessionOwnerLabel] != "shop-plug-1:41020" {
+		t.Errorf("the helper is labelled as the session's share of db, got %v", c.Labels)
+	}
+	if c.User != "70:70" {
+		t.Errorf("the helper runs as the workload declares (70:70), got %q", c.User)
+	}
+}
+
+// Nothing to serve answers none, and no helper is started: a container with
+// no secret and no volume, and a name no container answers to.
+func TestDockerMountWorkloadWithNothingToServe(t *testing.T) {
+	fe := newFakeEngine(t)
+	fe.addNetwork("shop_default", "bridge", true)
+	agent := fe.addContainer("shop-plug-1", true, nil, map[string][]string{"shop_default": {"plug"}})
+	self := selfInfo{id: agent.ID, name: "shop-plug-1", image: "example/plug:test",
+		nets: []netRef{{name: "shop_default", attachable: true, addrs: []string{"172.18.0.5"}}}}
+	fe.addContainer("shop-web-1", true, nil, map[string][]string{"shop_default": {"web"}})
+	liveSessions(t)
+	for _, name := range []string{"web", "absent"} {
+		if said := verbReply(t, func() { dockerMountWorkload(name, "41020", hexPass, nil, self) }); said != "none" {
+			t.Errorf("%s: answered %q, want none", name, said)
+		}
+		if fe.container(mountHelperName(name, mountWorkloadVolume, "41020")) != nil {
+			t.Errorf("%s: a helper was started for nothing", name)
+		}
 	}
 }

@@ -802,6 +802,16 @@ func dockerMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 		answer("error: %s", why)
 	}
 	helper := mountHelperName(name, volume, agentPort)
+	dockerStartHelper(self, network, helper, name, volume, agentPort, pass, w, []map[string]any{mountSpec(m)}, nil)
+	// Its name: an alias on the one network it shares with the agent, which
+	// the embedded DNS answers - the same footing as a signpost's alias.
+	answer("%s", mountReply(helper, pass))
+}
+
+// dockerStartHelper creates and starts the helper container that serves
+// mounts for the workload w, a volume's or a workload's share alike, or
+// answers why it could not. extraEnv is added to the server's environment.
+func dockerStartHelper(self selfInfo, network, helper, name, volume, agentPort, pass string, w dockerWorkload, mounts []map[string]any, extraEnv []string) {
 	// A helper already under this name is this same session's earlier try
 	// (the name carries the port): replace it, credential and all.
 	if code, err := dockerAPI("GET", "/containers/"+helper+"/json", nil, nil); err == nil && code == 200 {
@@ -813,7 +823,7 @@ func dockerMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 		"Entrypoint": []string{"/usr/local/bin/plug-agent", "mount-serve"},
 		// The workload's uid and gid; "" leaves the image's user in place.
 		"User": ids.user(),
-		"Env":  mountEnv(mountUser(pass), pass, "", mountAllow(self.addrs()...), ids.note(read)),
+		"Env":  append(mountEnv(mountUser(pass), pass, "", mountAllow(self.addrs()...), ids.note(read)), extraEnv...),
 		"Labels": map[string]string{
 			mountLabel:        "1",
 			mountOfLabel:      name,
@@ -823,7 +833,7 @@ func dockerMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 		},
 		"HostConfig": map[string]any{
 			"NetworkMode":   network,
-			"Mounts":        []map[string]any{mountSpec(m)},
+			"Mounts":        mounts,
 			"RestartPolicy": map[string]any{"Name": "unless-stopped"},
 		},
 		"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{
@@ -836,9 +846,6 @@ func dockerMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 		}
 		answer("error: starting the mount helper: %v", err)
 	}
-	// Its name: an alias on the one network it shares with the agent, which
-	// the embedded DNS answers - the same footing as a signpost's alias.
-	answer("%s", mountReply(helper, pass))
 }
 
 // mountEnv is the helper's environment: the account, the share, the addresses

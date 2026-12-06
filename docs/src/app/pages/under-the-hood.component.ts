@@ -217,11 +217,12 @@ import { RouterLink } from '@angular/router';
       Kubernetes they are served <strong>live</strong> by the plug pod, a clone of the workload,
       together with its volumes: a Secret renewed or a token rotated during the session reaches
       your process within about a minute, and nothing of them lands on your disk
-      (<a routerLink="/kubernetes" fragment="plug-pod">details</a>). Elsewhere, or when the share
-      cannot be mounted, they are read through the same exec with the image's own
-      <code>ls</code> and <code>cat</code> and copied for the session (or mounted at their exact
-      path under <code>--dockerrun</code>), and a Secret renewed afterwards is seen by the next
-      session. The command's <strong>arguments</strong> are repointed by the same
+      (<a routerLink="/kubernetes" fragment="plug-pod">details</a>). On Docker Compose a
+      service's secret files and volumes are served the same way, by one helper container for
+      the session. On Swarm the files are read through the agent and copied for the session (or
+      mounted at their exact path under <code>--dockerrun</code>), and a secret changed
+      afterwards is seen by the next session. A share that cannot be mounted ends the session
+      with the cause; no copy stands in for it. The command's <strong>arguments</strong> are repointed by the same
       rule: an argument that is such a path, or the value after the first <code>=</code> of a
       <code>--opt=</code> or <code>-Dkey=</code>, names the file plug brings over, so
       <code>--ssl-cert=/etc/tls/tls.crt</code> works as written; never a piece of a longer argument
