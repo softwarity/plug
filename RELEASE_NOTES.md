@@ -2,6 +2,13 @@
 
 ## NEXT RELEASE
 
+### macOS: each of a workload's volumes shows its own files
+
+A workload that mounts several Secrets, ConfigMaps or projected volumes has
+each of them listed with its own content on your Mac, including when two
+volumes hold a file of the same name (`ca.crt` in a TLS Secret and in a
+service-account token volume).
+
 ---
 
 ## 2.34.3
