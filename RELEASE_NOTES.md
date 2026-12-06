@@ -2,6 +2,10 @@
 
 ## NEXT RELEASE
 
+---
+
+## 2.34.6
+
 ### Docker and Compose: a service's secret files are served live, with its volumes
 
 A service's secret files reach your process the way a Kubernetes workload's
