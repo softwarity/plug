@@ -131,6 +131,36 @@ do_workloadenv() {
         echo "    --- what plug said ---"; grep -E "^\[plug\]" /tmp/wenv.err | grep -vE "using cluster version|serving |path verified|proving the path" | tail -16 | sed "s/^/    /"
         sum "**workload env, live files** ❌: \`$r9\`"; return 1 ;;
     esac
+    # Two sessions AT ONCE, each on its own workload's share. A first session
+    # holds live-files' share mounted (it says so, then waits for a file)
+    # while a second one mounts tko-dl's and reads its file. Every mount is
+    # reached at 127.0.0.1 through its forward, and macOS keeps one SMB
+    # session per server and user: under one user for all, the second mount
+    # was refused (Authentication error) for as long as the first one stayed.
+    local go="/tmp/two-sessions-go.$$" aout="/tmp/two-sessions-a.$$" apid r10 r11 i=0
+    rm -f "$go" "$aout"
+    local holdprobe='echo "held:$(cat "$TWIN_A/ca.crt" 2>/dev/null)"; i=0; while [ ! -f "$TWO_GO" ] && [ "$i" -lt 100 ]; do sleep 1; i=$((i + 1)); done; echo "after:$(cat "$TWIN_B/token" 2>/dev/null)"'
+    env $noconv TWO_GO="$go" perl -e 'alarm 200; exec @ARGV or exit 127' "$PLUG" --host "$ip" --port "$port" -c --env-of live-files \
+      bash -c "$holdprobe" >"$aout" 2>>/tmp/wenv.err &
+    apid=$!
+    while ! grep -q "^held:" "$aout" 2>/dev/null && [ "$i" -lt 90 ] && kill -0 "$apid" 2>/dev/null; do sleep 1; i=$((i + 1)); done
+    r10="$(tr -d '\r' <"$aout" | grep "^held:" | tail -1)"
+    r11="not-run"
+    if [ "$r10" = "held:a-ca" ]; then
+      r11="$(env $noconv perl -e 'alarm 120; exec @ARGV or exit 127' "$PLUG" --host "$ip" --port "$port" -c --env-of tko-dl \
+        bash -c 'cat "${CERT_FILE:-/none}" 2>/dev/null || echo unset' 2>>/tmp/wenv.err | tr -d '\r' | tail -1)"
+    fi
+    : >"$go"; wait "$apid" 2>/dev/null
+    r10="$r10/$(tr -d '\r' <"$aout" | grep "^after:" | tail -1)"
+    rm -f "$go" "$aout"
+    if [ "$r10" = "held:a-ca/after:b-token" ] && [ "$r11" = "from-a-file" ]; then
+      echo "workload env OK: two sessions at once each read their own workload's share (the first held live-files' while the second read tko-dl's: $r11)"
+      sum "**workload env, two sessions at once (each its own share)** ✅"
+    else
+      echo "--- workload env FAIL: two sessions at once: the first said '$r10' (want 'held:a-ca/after:b-token'), the second read '$r11' (want 'from-a-file')"
+      echo "    --- what plug said ---"; grep -E "^\[plug\]" /tmp/wenv.err | grep -vE "using cluster version|serving |path verified|proving the path" | tail -16 | sed "s/^/    /"
+      sum "**workload env, two sessions at once** ❌: first \`$r10\` · second \`$r11\`"; return 1
+    fi
   fi
   # Swarm only: a DISTROLESS service (tko-dl in e2e/swarm.cluster.yml: no
   # shell, no ls, no cat). Its secret is read in a reader service of the
