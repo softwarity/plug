@@ -38,6 +38,13 @@ do_setup() {
   echo "=== wait for cluster A ($peer:$port) ==="
   ip="$(wait_cluster "$peer")" || { echo "cluster $peer never became reachable" >&2; why_no_cluster; exit 1; }
   echo "cluster A reachable at $ip:$port"
+  # How this runner reaches the cluster's, said once: direct, or relayed by a
+  # DERP server. Every byte of the leg takes that path, and a leg whose cells
+  # all run slower than the run before (the install below took 4s, then 26s,
+  # for the same binary) is otherwise read as a regression of plug.
+  if command -v tailscale >/dev/null 2>&1; then
+    echo "tailnet path to cluster A: $(tailscale ping -c 3 --timeout 3s "$ip" 2>&1 | tail -1)"
+  fi
 
   echo "=== install plug from the cluster (real user flow) ==="
   case "$os" in
