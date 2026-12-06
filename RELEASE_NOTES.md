@@ -2,6 +2,10 @@
 
 ## NEXT RELEASE
 
+---
+
+## 2.34.5
+
 ### macOS: several sessions at once each mount their workload's files
 
 Every share a session mounts has an account of its own, so a second session
