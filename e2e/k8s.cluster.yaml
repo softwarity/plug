@@ -508,6 +508,21 @@ kind: Secret
 metadata: { name: live-files }
 stringData: { linux: first, mac: first, win: first, linuxarm: first }
 ---
+# Two more Secrets of the same workload, with a file of the SAME NAME in each
+# (ca.crt, as a TLS Secret and a token volume have). Each volume is a tmpfs of
+# its own, numbering its inodes from 1, all served under one share: the cell
+# reads both and wants each directory with its own files, which a share whose
+# file ids were the inode alone did not give on macOS.
+apiVersion: v1
+kind: Secret
+metadata: { name: twin-a }
+stringData: { ca.crt: a-ca, tls.crt: a-crt }
+---
+apiVersion: v1
+kind: Secret
+metadata: { name: twin-b }
+stringData: { ca.crt: b-ca, token: b-token }
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata: { name: live-files, labels: { app: live-files } }
@@ -521,10 +536,19 @@ spec:
         - name: files
           image: busybox:1.37
           command: ["sh", "-c", "mkdir -p /www && printf live-files > /www/index.html && exec httpd -f -p 8124 -h /www"]
-          env: [{ name: LIVE_DIR, value: /run/live }]
+          env:
+            - { name: LIVE_DIR, value: /run/live }
+            - { name: TWIN_A, value: /run/twin-a }
+            - { name: TWIN_B, value: /run/twin-b }
           ports: [{ containerPort: 8124 }]
-          volumeMounts: [{ name: live, mountPath: /run/live, readOnly: true }]
-      volumes: [{ name: live, secret: { secretName: live-files } }]
+          volumeMounts:
+            - { name: live, mountPath: /run/live, readOnly: true }
+            - { name: twin-a, mountPath: /run/twin-a, readOnly: true }
+            - { name: twin-b, mountPath: /run/twin-b, readOnly: true }
+      volumes:
+        - { name: live, secret: { secretName: live-files } }
+        - { name: twin-a, secret: { secretName: twin-a } }
+        - { name: twin-b, secret: { secretName: twin-b } }
 ---
 apiVersion: v1
 kind: Service

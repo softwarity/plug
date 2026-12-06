@@ -101,11 +101,17 @@ do_workloadenv() {
   # like any service), then reads $LIVE_DIR/<leg>, repointed at the share,
   # every 2s for up to 150s. The value is new for every run, so a previous
   # run's rotation can never pass for this one.
+  # Before it rotates anything, the same process lists and reads the
+  # workload's two other Secrets, twin-a and twin-b, which each hold a ca.crt:
+  # every volume must show its own files, though each is a filesystem of its
+  # own whose inodes repeat the others'.
   if [ "$family" = k8s ]; then
     local fresh r9
     fresh="rotated-$leg-$$-$(date +%s)"
     local liveprobe='f="$LIVE_DIR/'"$leg"'"; before="$(cat "$f" 2>/dev/null)"
       [ -n "$before" ] || { echo "unread:${LIVE_DIR:-unset}"; exit 0; }
+      twins="$(ls "$TWIN_A" 2>&1 | tr "\n" " ")$(cat "$TWIN_A/ca.crt" 2>/dev/null)/$(cat "$TWIN_A/tls.crt" 2>/dev/null) $(ls "$TWIN_B" 2>&1 | tr "\n" " ")$(cat "$TWIN_B/ca.crt" 2>/dev/null)/$(cat "$TWIN_B/token" 2>/dev/null)"
+      [ "$twins" = "ca.crt tls.crt a-ca/a-crt ca.crt token b-ca/b-token" ] || { echo "twins:$twins"; exit 0; }
       curl -s --max-time 15 "http://chaos:8095/rotate-secret?name=live-files&key='"$leg"'&value='"$fresh"'" | grep -q rotated || { echo "not-rotated"; exit 0; }
       i=0; while [ "$i" -lt 75 ]; do
         [ "$(cat "$f" 2>/dev/null)" = "'"$fresh"'" ] && { echo "seen after $((i * 2))s"; exit 0; }
@@ -117,6 +123,9 @@ do_workloadenv() {
       "seen after "*)
         echo "workload env OK: a Secret rotated mid-session reached the process through the workload's share, $r9"
         sum "**workload env, live files (a Secret rotated mid-session, read through the share: $r9)** ✅" ;;
+      "twins:"*)
+        echo "--- workload env FAIL: two volumes of one workload do not each show their own files: '${r9#twins:}' (want 'ca.crt tls.crt a-ca/a-crt ca.crt token b-ca/b-token')"
+        sum "**workload env, live files** ❌: volumes mixed up, \`${r9#twins:}\`"; return 1 ;;
       *)
         echo "--- workload env FAIL: the Secret rotated mid-session never reached the process: '$r9' (want 'seen after Ns')"
         echo "    --- what plug said ---"; grep -E "^\[plug\]" /tmp/wenv.err | grep -vE "using cluster version|serving |path verified|proving the path" | tail -16 | sed "s/^/    /"
