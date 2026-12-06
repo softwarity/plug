@@ -2,6 +2,10 @@
 
 ## NEXT RELEASE
 
+---
+
+## 2.34.8
+
 ### `--dockerrun`: the container gets the workload's files and volumes live
 
 A container started with `--dockerrun` gets what the workload mounts the way a
