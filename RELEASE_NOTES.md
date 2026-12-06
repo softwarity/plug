@@ -2,6 +2,10 @@
 
 ## NEXT RELEASE
 
+---
+
+## 2.34.7
+
 ### Swarm: a service's secrets and configs are served live, with its volumes
 
 A Swarm service's secret and config files reach your process the way they do
