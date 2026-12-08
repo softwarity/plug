@@ -987,3 +987,24 @@ func TestSessionWithNothingServedReadsNothing(t *testing.T) {
 		t.Fatalf("out %v said %s", out, said)
 	}
 }
+
+// The copy and the two directories above it are given to the user the
+// command runs as: on macOS plug keeps euid 0 and only the command is dropped.
+func TestTheCopyIsGivenToTheCommandsUser(t *testing.T) {
+	t.Cleanup(removeConfigClones)
+	var given []string
+	was := cloneOwner
+	cloneOwner = func(p string) { given = append(given, p) }
+	t.Cleanup(func() { cloneOwner = was })
+	f := newHardFixture(t)
+	f.write("proxy.conf", "ca /etc/tls/ca.crt;\n")
+	in := []string{"cmd", "--config=proxy.conf"}
+	done := captureStderr(t)
+	out := applyHardPlan(config{}, f.cwd, in, f.plan(in[1:]...))
+	done()
+	to := strings.TrimPrefix(out[1], "--config=")
+	want := []string{filepath.Dir(filepath.Dir(to)), filepath.Dir(to), to}
+	if !reflect.DeepEqual(given, want) {
+		t.Fatalf("given to the user: %v, want %v", given, want)
+	}
+}

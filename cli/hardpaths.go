@@ -656,6 +656,9 @@ var hardClones = struct {
 	dirs []string
 }{}
 
+// cloneOwner gives a path of a copy to the user the command runs as.
+var cloneOwner = chownToUser
+
 // removeConfigClones removes the copies of configuration files the session
 // handed its command.
 func removeConfigClones() {
@@ -681,16 +684,21 @@ func writeClones(clones []configClone) error {
 	hardClones.Lock()
 	hardClones.dirs = append(hardClones.dirs, dir)
 	hardClones.Unlock()
+	// The copy is the user's, like the command that reads it: the macOS
+	// launcher keeps euid 0 and only the command is dropped to the user.
+	cloneOwner(dir)
 	for i := range clones {
 		sub := filepath.Join(dir, strconv.Itoa(i))
 		if err := os.Mkdir(sub, 0o700); err != nil {
 			return err
 		}
+		cloneOwner(sub)
 		to := filepath.Join(sub, filepath.Base(clones[i].file))
 		// 0600: a configuration file is as likely as not to carry a password.
 		if err := os.WriteFile(to, clones[i].data, 0o600); err != nil {
 			return err
 		}
+		cloneOwner(to)
 		clones[i].to = to
 	}
 	return nil

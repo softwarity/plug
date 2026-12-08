@@ -185,6 +185,78 @@ import { CodeComponent } from '../code/code.component';
       fixed in its code unchanged, use <code>--dockerrun</code>: in the container, the service's
       files are at the pod's paths.
     </p>
+    <table>
+      <thead>
+      <tr>
+        <th scope="col">what the file is</th>
+        <th scope="col">which files</th>
+        <th scope="col">what plug does</th>
+      </tr>
+      </thead>
+      <tbody>
+      <tr>
+        <td>any file naming a variable</td>
+        <td>any file of the directory you run in</td>
+        <td>sets the variable named in <code>$&#123;NAME:/path&#125;</code> or <code>$&#123;NAME:-/path&#125;</code></td>
+      </tr>
+      <tr>
+        <td>dotenv</td>
+        <td><code>.env</code>, <code>.env.local</code>, <code>.env.<em>name</em></code></td>
+        <td>sets the variable of the line</td>
+      </tr>
+      <tr>
+        <td>Spring Boot, Quarkus, Micronaut</td>
+        <td>
+          <code>application.yml</code>, <code>.yaml</code>, <code>.properties</code>, and
+          <code>application-<em>profile</em></code> when that profile runs
+        </td>
+        <td>
+          sets the key in capitals, every other character as <code>_</code>:
+          <code>app.tls.key-store</code> is <code>APP_TLS_KEY_STORE</code>
+        </td>
+      </tr>
+      <tr>
+        <td>.NET</td>
+        <td>
+          <code>appsettings.json</code>, and <code>appsettings.<em>Environment</em>.json</code>
+          when that environment runs (<code>Production</code> when none is set)
+        </td>
+        <td>
+          sets the key with <code>__</code> between its parts, an array's index included:
+          <code>Tls__Stores__0__Cert</code>
+        </td>
+      </tr>
+      <tr>
+        <td>a configuration file your command names</td>
+        <td>
+          <code>.conf</code> <code>.cfg</code> <code>.cnf</code> <code>.ini</code>
+          <code>.yml</code> <code>.yaml</code> <code>.json</code> <code>.toml</code>
+          <code>.properties</code> <code>.xml</code> <code>.config</code> <code>.hcl</code>
+          <code>.env</code>
+        </td>
+        <td>gives your command a copy with the paths replaced</td>
+      </tr>
+      <tr>
+        <td>anything else</td>
+        <td>source code, a list in a Spring Boot configuration, a file nothing names</td>
+        <td>says the file, the line and where the path is served</td>
+      </tr>
+      </tbody>
+    </table>
+    <p>
+      A project is Quarkus or Micronaut when its <code>pom.xml</code> or
+      <code>build.gradle</code> names it, and Spring Boot otherwise.
+      <code>--no-env NAME</code> keeps plug from setting that variable, and a path under a mount
+      left out with <code>--no-mount</code> is not looked for.
+    </p>
+    <p>
+      plug does not read: build and dependency directories (<code>target</code>,
+      <code>build</code>, <code>dist</code>, <code>node_modules</code>, <code>vendor</code>,
+      <code>bin</code>, <code>obj</code>…), <code>src/test</code>, documentation
+      (<code>.md</code>, <code>.txt</code>, <code>.html</code>), lock files, a
+      <code>Dockerfile</code>, a Compose file, a Kubernetes manifest, or a file over 1&nbsp;MiB.
+      On a very large project it stops after 20,000 files or two seconds, and says so.
+    </p>
 
     <h3>Its volumes, live</h3>
     <div class="diagram">
