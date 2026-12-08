@@ -2,6 +2,33 @@
 
 ## NEXT RELEASE
 
+### A pod path written in a configuration file is served too
+
+A certificate at `/etc/tls/tls.crt` is as often written in a configuration
+file as on a command line, because the pod always has it there. plug now looks
+through the files of the directory you run in, and through the configuration
+files the workload itself mounts, for the paths it serves, and gives your
+process the served path. No file of yours is written.
+
+- **The file names a variable**: `${TLS_CERT:/etc/tls/tls.crt}`, the shell's
+  `${TLS_CERT:-/etc/tls/tls.crt}`, or a `.env` line. plug sets the variable
+  before your command starts.
+- **The file is a framework's configuration**: plug builds the variable that
+  overrides the key and sets it. `server.ssl.certificate` in an
+  `application.yml` or `.properties` becomes `SERVER_SSL_CERTIFICATE` (Spring
+  Boot, Quarkus, Micronaut); `Kestrel:Certificates:Default:Path` in an
+  `appsettings.json` becomes `Kestrel__Certificates__Default__Path` (.NET). A
+  profile's file or document counts when that profile runs.
+- **Your command names the file** (`nginx -c conf/nginx.conf`,
+  `--config=app.toml`, a variable whose value is the file): your command is
+  given a copy with the paths replaced, in a temporary directory removed with
+  the session.
+
+A variable that is already set is never replaced, and `--no-repoint` leaves
+everything as written. A path plug has no variable for (source code, an
+element of a list in a Spring Boot configuration) is said before your command
+starts: the file, the line, and where the path is served on your machine.
+
 ---
 
 ## 2.34.8

@@ -265,7 +265,7 @@ func startExposes(cfg config) (func(), error) {
 		forgetProjectedFiles()
 		return nil, err
 	}
-	return func() { stop(); forgetProjectedFiles() }, nil
+	return func() { stop(); forgetProjectedFiles(); removeConfigClones() }, nil
 }
 
 func armExposes(cfg config) (func(), error) {

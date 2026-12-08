@@ -77,16 +77,20 @@ import { CodeComponent } from '../code/code.component';
 
     <h3>Your process does not find a file the service mounts (<code>/etc/…</code>: no such file)</h3>
     <p>
-      plug brings the service's files over and replaces their pod paths where it can see them: in
-      the service's variables and in your command's arguments. A path written in a configuration
-      file or in the code is not replaced, and on your machine nothing is there. The session says
-      so before your command starts, with a line that begins <code>nothing names</code> and gives
-      each such path and where it is on your machine.
+      plug serves the service's files and replaces their pod paths where it can: in the service's
+      variables, in your command's arguments, and for a path written in a configuration file,
+      through the variable that file or its framework reads. A path written in source code, or in
+      a configuration plug has no variable for, is not replaced, and on your machine nothing is
+      there. The session says so before your command starts: a line that ends
+      <code>is left as written</code> gives the file, the line and where the path is served, and a
+      line that begins <code>nothing names</code> gives each mounted path that no variable, no
+      argument and no file of the project names.
     </p>
     <p>
-      Pass the file on the command line with the pod's path (<code>--cert=/etc/tls/tls.crt</code>),
-      and plug replaces it; or run under <code>--dockerrun</code>, where the container has the pod's
-      paths. See <a routerLink="/how-it-works" fragment="pod-paths">The pod's files: name them in
+      Read the path from a variable (<code>$&#123;TLS_CERT:/etc/tls/tls.crt&#125;</code> in a
+      configuration, <code>process.env.TLS_CERT</code> in code), or pass the file on the command
+      line with the pod's path (<code>--cert=/etc/tls/tls.crt</code>), and plug replaces it; or
+      run under <code>--dockerrun</code>, where the container has the pod's paths. See <a routerLink="/how-it-works" fragment="pod-paths">The pod's files: name them in
       your command</a>.
     </p>
 

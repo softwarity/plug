@@ -92,6 +92,32 @@ do_workloadenv() {
     echo "    --- what plug said across the four sessions ---"; grep -E "^\[plug\]" /tmp/wenv.err | grep -vE "using cluster version|serving |path verified|proving the path" | head -24 | sed "s/^/    /"
     sum "**workload env (projected+file, caller wins, --no-env, -c --env-of)** ❌: \`$r1\` · \`$r2\` · \`$r3\` · \`$r4\` · distroless \`$r6\`"; return 1
   fi
+  # The same file where a FILE of the project writes its pod path, and no
+  # variable and no argument names it. Four ways, one session, nothing parked:
+  # a .env line and a ${NAME:-default} (plug sets the variable the file
+  # names), a Spring application.yml (plug builds the variable from the key),
+  # and a configuration file the command names (the command gets a copy with
+  # the path repointed, and the project's own file is not written).
+  local hproj hprobe r12 want12="from-a-file/from-a-file/from-a-file/from-a-file/untouched"
+  hproj="$(mktemp -d)"
+  printf 'E2E_DOTENV_CA=%s\n' "$certarg" > "$hproj/.env"
+  printf 'ca ${E2E_HARD_CA:-%s}\n' "$certarg" > "$hproj/app.conf"
+  printf 'e2e:\n  tls:\n    ca-file: %s\n' "$certarg" > "$hproj/application.yml"
+  printf 'ca %s;\n' "$certarg" > "$hproj/proxy.conf"
+  hprobe='f="${1#--config=}"; echo "$(cat "${E2E_DOTENV_CA:-/none}" 2>/dev/null || echo unset)/$(cat "${E2E_HARD_CA:-/none}" 2>/dev/null || echo unset)/$(cat "${E2E_TLS_CA_FILE:-/none}" 2>/dev/null || echo unset)/$(cat "$(sed -n "s/^ca \(.*\);\$/\1/p" "$f")" 2>/dev/null || echo unset)"'
+  restored || true
+  r12="$(cd "$hproj" && env $noconv perl -e 'alarm 60; exec @ARGV or exit 127' "$PLUG" --host "$ip" --port "$port" -c --env-of "$tname" \
+    bash -c "$hprobe" _ --config=proxy.conf 2>>/tmp/wenv.err | tr -d '\r' | tail -1)"
+  if [ "$(cat "$hproj/proxy.conf")" = "ca $certarg;" ]; then r12="$r12/untouched"; else r12="$r12/WRITTEN"; fi
+  rm -rf "$hproj"
+  if [ "$r12" = "$want12" ]; then
+    echo "workload env OK: a path written in a file of the project is served too ($r12): .env, \${NAME:-default}, a Spring key, a copy of the configuration file the command names"
+    sum "**workload env, paths written in files (.env, placeholder, Spring key, copied config)** ✅"
+  else
+    echo "--- workload env FAIL: paths written in files: '$r12' (want $want12)"
+    echo "    --- what plug said ---"; grep -E "^\[plug\]" /tmp/wenv.err | grep -vE "using cluster version|serving |path verified|proving the path" | tail -14 | sed "s/^/    /"
+    sum "**workload env, paths written in files** ❌: \`$r12\`"; return 1
+  fi
   # Compose and Swarm: that file reached the process through the workload's
   # share, as on Kubernetes: every session above that handed the file over
   # says "served live".

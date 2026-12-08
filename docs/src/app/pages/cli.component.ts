@@ -257,17 +257,22 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
       <tr>
         <td><code>--no-repoint</code></td>
         <td>
-          leave your command's <strong>arguments</strong> as written. By default an argument that names
+          leave your command's <strong>arguments</strong>, and the paths your files write, as
+          written. By default an argument that names
           a path the workload mounts names the file plug brings over (a secret or config file) or
           the live mount (a volume), as the variables do:
           <code>plug -s ui:443:PORT ng serve --port=&#123;PORT&#125; --ssl-cert=/etc/tls/tls.crt</code>
           serves with the pod's certificate. The whole argument, or the value after the first
           <code>=</code> of a <code>-option</code>; never a piece of a longer argument, never inside
-          <code>sh -c '…'</code> (use the variables there), never a path your process reads from its
-          own configuration file. The session says how many it repointed, and which keep the pod's
-          path because the file was not brought over, and which mounted paths nothing names at all
-          (a path only your configuration file or your code writes), with where they are on your
-          machine. The files are served live from the cluster, so on Kubernetes a
+          <code>sh -c '…'</code> (use the variables there). A pod path written in a
+          <strong>file</strong> is served too, and no file of yours is written: a
+          <code>$&#123;NAME:default&#125;</code> or a <code>.env</code> line gets its variable set, a
+          key of a Spring Boot, Quarkus, Micronaut or .NET configuration gets the variable that
+          overrides it, and a configuration file your command names is handed over as a copy with
+          the paths repointed (<a routerLink="/how-it-works" fragment="pod-paths-in-files">details</a>).
+          The session says each one, file and line, which arguments keep the pod's path because the
+          file was not brought over, and which mounted paths nothing names at all, with where they
+          are on your machine. The files are served live from the cluster, so on Kubernetes a
           Secret renewed during the session (cert-manager) is seen within about a minute; a Swarm
           secret never changes under a service, a new one comes with a new deployment.
           <code>--dockerrun</code> needs none of it, the container has the files at their cluster path.

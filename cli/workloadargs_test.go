@@ -166,6 +166,7 @@ func TestRepointArgsAfterPortVars(t *testing.T) {
 // as written and says how many it left; the --dockerrun sidecar is never
 // touched.
 func TestRepointSessionArgs(t *testing.T) {
+	t.Chdir(t.TempDir())
 	ui := tlsSource(t, "ui")
 	recordLiveFiles("ui", ui.dir, ui.paths)
 	t.Cleanup(func() {
@@ -288,6 +289,7 @@ func TestUnnamedPaths(t *testing.T) {
 // The session says it before the command starts, one line per workload, and
 // not under --dockerrun, where the container has the pod's paths.
 func TestRepointSessionArgsSaysUnnamed(t *testing.T) {
+	t.Chdir(t.TempDir())
 	ui := tlsSource(t, "ui")
 	recordLiveFiles("ui", ui.dir, ui.paths)
 	recordEnvPaths("ui", []string{"APP=/opt/app", "PORT=3000"})

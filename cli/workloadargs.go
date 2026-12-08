@@ -286,7 +286,26 @@ func repointSessionArgs(cfg config, args []string) []string {
 		return args
 	}
 	srcs := sessionArgSources(cfg)
-	sayUnnamedPaths(unnamedPaths(srcs, args, envPathsOf, cfg.mountPolicy))
+	// The arguments first: a configuration file the workload mounts, named
+	// by its pod path, is on this machine once the argument is repointed.
+	out := repointWorkloadArgs(cfg, args, srcs)
+	// Then the paths the FILES write (hardpaths.go), and last what nothing
+	// names anywhere, argument, variable or file.
+	us := unnamedPaths(srcs, args, envPathsOf, cfg.mountPolicy)
+	unnamedRoots := map[string]bool{}
+	for _, u := range us {
+		for _, p := range u.paths {
+			unnamedRoots[strings.TrimRight(p, "/")] = true
+		}
+	}
+	out, written := resolveHardPaths(cfg, out, srcs, unnamedRoots)
+	sayUnnamedPaths(notWritten(us, written))
+	return out
+}
+
+// repointWorkloadArgs repoints the arguments that name a workload's path and
+// says what it did.
+func repointWorkloadArgs(cfg config, args []string, srcs []argSource) []string {
 	out, hits := repointArgs(args, srcs)
 	// What --no-mount=/a,/b left out keeps the pod's path, even inside a
 	// mount that was brought.
@@ -378,6 +397,28 @@ func unnamedPaths(srcs []argSource, args []string, envVals func(string) []string
 		}
 		if len(u.paths) > 0 {
 			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// notWritten leaves out the paths a file of the project writes: those were
+// said, file and line, with what was done about each.
+func notWritten(us []unnamed, written map[string]bool) []unnamed {
+	if len(written) == 0 {
+		return us
+	}
+	var out []unnamed
+	for _, u := range us {
+		k := unnamed{workload: u.workload}
+		for i, p := range u.paths {
+			if !written[strings.TrimRight(p, "/")] {
+				k.paths = append(k.paths, p)
+				k.locals = append(k.locals, u.locals[i])
+			}
+		}
+		if len(k.paths) > 0 {
+			out = append(out, k)
 		}
 	}
 	return out

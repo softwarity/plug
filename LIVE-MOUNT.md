@@ -91,6 +91,15 @@ process ─ OS's own SMB client ─ 127.0.0.1:<port> (plug's forward) ─ tunnel
   path under a volume, or the value after the first `=` of a `-option`,
   names the mount (`cli/workloadargs.go`; `--no-repoint` leaves them as
   written).
+- **A path written in a file** (`cli/hardpaths.go`): no operating system
+  shows a process another file at a path without a privilege or a private
+  root, and mounting at the pod's path would make two sessions collide. So
+  the answer is at the level of the configuration, and no file of the
+  project is written: the variable the file names (`${NAME:default}`, a
+  `.env` line) is set; the variable a framework reads over a key is built
+  and set (Spring Boot, Quarkus, Micronaut, .NET, each rule observed on a
+  running application); a configuration file the command names is handed
+  over as a copy in a temporary directory. The rest is said, file and line.
 
 ## The workload's share (Kubernetes)
 

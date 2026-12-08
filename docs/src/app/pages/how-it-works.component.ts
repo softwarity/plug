@@ -133,14 +133,57 @@ import { CodeComponent } from '../code/code.component';
       files the service has, served live. The session says how many arguments it replaced.
     </p>
     <p>
-      What plug does not see, it cannot replace: a path written in a configuration file your
-      process reads, or in its code, still says <code>/etc/cert</code> and finds nothing on your
-      machine. The same goes for a path inside <code>sh -c '…'</code>, which is the shell's
-      string, not an argument: use the variable there. Before your command starts, the session
-      names every mounted path that no variable and no argument names, with where it is on your
-      machine, so a missing file is never a mystery. To run a process whose paths are fixed in its
-      configuration or its code unchanged, use <code>--dockerrun</code>: in the container, the
-      service's files are at the pod's paths.
+      A path inside <code>sh -c '…'</code> is the shell's string, not an argument: use the
+      variable there.
+    </p>
+
+    <h3 id="pod-paths-in-files">A pod path written in a file</h3>
+    <p>
+      A certificate at <code>/etc/tls/tls.crt</code> is as often written in a configuration file
+      as on a command line, because the pod always has it there. plug looks through the files of
+      the directory you run in, and through the configuration files the service itself mounts,
+      for the paths it serves, and gives your process the served path
+      <strong>without writing any file of yours</strong>. In this order:
+    </p>
+    <ul>
+      <li>
+        <strong>the file names a variable</strong>:
+        <code>$&#123;TLS_CERT:/etc/tls/tls.crt&#125;</code>, the shell's
+        <code>$&#123;TLS_CERT:-/etc/tls/tls.crt&#125;</code>, or a <code>.env</code> line
+        <code>TLS_CERT=/etc/tls/tls.crt</code>. plug sets <code>TLS_CERT</code> before your command
+        starts;
+      </li>
+      <li>
+        <strong>the file is a framework's configuration</strong>: plug builds the variable that
+        overrides the key and sets it. <code>server.ssl.certificate</code> in an
+        <code>application.yml</code> or <code>.properties</code> becomes
+        <code>SERVER_SSL_CERTIFICATE</code> (Spring Boot, Quarkus, Micronaut), and
+        <code>Kestrel:Certificates:Default:Path</code> in an <code>appsettings.json</code> becomes
+        <code>Kestrel__Certificates__Default__Path</code> (.NET). A profile's file or document
+        counts when that profile runs;
+      </li>
+      <li>
+        <strong>your command names the file</strong> (<code>nginx -c conf/nginx.conf</code>,
+        <code>--config=app.toml</code>, a variable whose value is the file): your command is given
+        a copy with the paths replaced, in a temporary directory removed with the session.
+      </li>
+    </ul>
+    <p>
+      A variable that is already set is never replaced, yours or the service's, and
+      <code>--no-repoint</code> leaves everything as written. The session says each one: the file,
+      the line, the variable it set or the copy it made.
+    </p>
+    <p>
+      What is left is <strong>said, not guessed</strong>: a path in source code, an element of a
+      list in a Spring Boot configuration (a variable there would replace the whole list), a
+      configuration read from a fixed place by a tool plug has no variable for. The session gives
+      the file, the line and where the path is served on your machine, and names every mounted
+      path that nothing names at all, so a missing file is never a mystery. Three limits to know:
+      a <code>.env</code> loaded in override mode puts the pod's path back; a copied configuration
+      that includes other files by a relative path no longer finds them; and a configuration
+      edited during the session is read again at the next one. To run a process whose paths are
+      fixed in its code unchanged, use <code>--dockerrun</code>: in the container, the service's
+      files are at the pod's paths.
     </p>
 
     <h3>Its volumes, live</h3>

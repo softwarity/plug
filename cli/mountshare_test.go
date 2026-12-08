@@ -322,6 +322,7 @@ func TestProjectWorkloadEnvCopiesNothingWithoutAShare(t *testing.T) {
 // An argument naming a left-out path keeps it, even inside a mount that was
 // brought.
 func TestRepointSessionArgsHoldsBackWhatNoMountLeftOut(t *testing.T) {
+	t.Chdir(t.TempDir())
 	root := t.TempDir()
 	for _, f := range []string{"tls.crt", "tls.key"} {
 		p := filepath.Join(root, "etc", "tls", f)

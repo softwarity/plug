@@ -115,10 +115,18 @@ Options:
                          runs with the certificate brought from the pod's
                          /etc/tls. The whole argument or the value after the
                          first = of a -option, never a piece of a longer one,
-                         never inside sh -c '…' (use the variables there),
-                         never a path your process reads from its own config
-                         file. --dockerrun needs none of it: the container has
-                         the files at their cluster path.
+                         never inside sh -c '…' (use the variables there).
+                         A pod path written in a FILE is served too, with no
+                         file of yours written: a ${NAME:default} or a .env
+                         line gets its variable set; a key of a Spring Boot,
+                         Quarkus, Micronaut or .NET configuration gets the
+                         variable that overrides it; a configuration file
+                         your command names (-c conf/nginx.conf) is handed
+                         over as a copy with the paths repointed. A path in
+                         source code is said, file and line. --no-repoint
+                         leaves the files as written too. --dockerrun needs
+                         none of it: the container has the files at their
+                         cluster path.
       --dockerrun        put a CONTAINER in the cluster, not a process:
                            plug -p prod -c --dockerrun docker run my-image
                          Prefixing docker with plug alone cannot work: the
