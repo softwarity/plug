@@ -2,6 +2,10 @@
 
 ## NEXT RELEASE
 
+---
+
+## 2.35.0
+
 ### A pod path written in a configuration file is served too
 
 A certificate at `/etc/tls/tls.crt` is as often written in a configuration
