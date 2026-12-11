@@ -768,6 +768,7 @@ func (f *forwardSet) open(payload []byte) (uint32, error) {
 	// port, per the protocol.
 	f.lns[key(req.Addr, port)] = ln
 	f.mu.Unlock()
+	holdPort(port)
 
 	go f.serve(ln, req.Addr, port)
 	return port, nil
@@ -822,6 +823,7 @@ func (f *forwardSet) cancel(payload []byte) bool {
 	if !ok {
 		return false
 	}
+	releasePort(req.Port)
 	return ln.Close() == nil
 }
 
@@ -834,6 +836,9 @@ func (f *forwardSet) closeAll() {
 	f.lns = nil
 	f.mu.Unlock()
 	for _, ln := range lns {
+		if a, ok := ln.Addr().(*net.TCPAddr); ok {
+			releasePort(uint32(a.Port))
+		}
 		_ = ln.Close()
 	}
 }

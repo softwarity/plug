@@ -2,6 +2,13 @@
 
 ## NEXT RELEASE
 
+### Your process only hears from real clients
+
+The agent checks every minute that each session holding a service is still
+there. It now answers that from the sessions it holds itself, without opening
+a connection: your process receives the cluster's traffic and nothing else,
+and a TLS server no longer logs a handshake that never started once a minute.
+
 ---
 
 ## 2.35.0

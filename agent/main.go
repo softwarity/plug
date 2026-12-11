@@ -1380,7 +1380,8 @@ func sessionOwner(addr string, pairs []portPair) string {
 }
 
 // sessionLive reports whether the session an owner address names is still there.
-// One dial, from wherever the asking agent runs - a sibling replica's forward
+// A forward this process holds is known as it is (ownForwardHeld). Any other is
+// one dial, from wherever the asking agent runs - a sibling replica's forward
 // answers on the network exactly as this one's does, which 127.0.0.1 could never
 // see. An empty address is nobody: gone.
 //
@@ -1390,6 +1391,11 @@ func sessionOwner(addr string, pairs []portPair) string {
 var sessionLive = func(owner string) bool {
 	if owner == "" {
 		return false
+	}
+	// A forward this process holds is known without a connection, and a
+	// connection to it would land on the developer's process (heldports.go).
+	if ownForwardHeld(owner) {
+		return true
 	}
 	conn, err := net.DialTimeout("tcp", owner, 500*time.Millisecond)
 	if err != nil {
