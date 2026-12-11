@@ -2,6 +2,10 @@
 
 ## NEXT RELEASE
 
+---
+
+## 2.35.1
+
 ### Your process only hears from real clients
 
 The agent checks every minute that each session holding a service is still
