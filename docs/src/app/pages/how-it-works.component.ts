@@ -71,9 +71,18 @@ import { CodeComponent } from '../code/code.component';
 
     <h3>Taking a deployed service's place</h3>
     <p>
-      If the name you serve already belongs to a deployed service, plug <strong>parks</strong> it
-      for the session: it stops answering, and your process answers instead. When your command ends,
-      the service is <strong>restored</strong> as it was. Nobody redeploys anything.
+      If the name you serve already belongs to a deployed service, plug <strong>stops</strong> it
+      for the session and puts a <strong>stand-in</strong> in its place: one container, with the
+      service's name, labels, files and volumes, that runs plug instead of the application. What
+      calls the service reaches your process, and the deployed one no longer takes messages off a
+      queue you are reading. When your command ends, the service is <strong>restored</strong> as it
+      was. Nobody redeploys anything.
+    </p>
+    <p>
+      The stand-in also writes <strong>your process's output</strong>, stdout and stderr, to its own
+      log. Whatever reads the logs of that service in the cluster, an OpenTelemetry collector or an
+      audit pipeline, reads yours for the length of the session: you can test what your service
+      logs, all the way to where it lands. <code>--no-logs</code> keeps it on your machine.
     </p>
     <!-- Same reason for an <img> and a <picture> as the first diagram above. -->
     <div class="diagram">
@@ -267,16 +276,17 @@ import { CodeComponent } from '../code/code.component';
     </div>
     <p class="cap">
       The claim on the storage, a PVC or a volume, stays where it is. While your session lives,
-      a <strong>plug helper</strong> started by the agent mounts it in place of the parked
-      workload, and what your process reads and writes goes through the tunnel and the agent to
-      that helper: its files are the real volume, <strong>nothing is copied</strong>. The helper
-      is removed when the session ends, and the workload gets its claim back.
+      the container that stands in for the workload mounts it, and what your process reads and
+      writes goes through the tunnel and the agent to that container: its files are the real
+      volume, <strong>nothing is copied</strong>. When the session ends, the workload gets its
+      claim back.
     </p>
     <p>
-      On Kubernetes the helper is a clone of the workload, its own image and its own spec, and it
-      serves the service's secret and config files the same way, read-only: a certificate renewed
-      or a token rotated during your session reaches your process as it reaches the workload, and
-      none of it is written to your disk.
+      It serves the service's secret and config files the same way, read-only. On Kubernetes a certificate renewed
+      or a token rotated during your session reaches your process as it would the workload, and
+      none of it is written to your disk. A workload you only borrow from, with
+      <code>--env-of</code> or <code>--mount</code>, keeps running: a helper of plug's, beside it,
+      serves the same.
     </p>
 
     <h3>What it asks of your machine</h3>
@@ -289,8 +299,8 @@ import { CodeComponent } from '../code/code.component';
 
     <h3>A session cleans up after itself</h3>
     <p>
-      Everything plug sets up belongs to the session: the name it serves, the service it parked,
-      the helper on a volume. They go when your command ends. If your machine disappears instead,
+      Everything plug sets up belongs to the session: the name it serves, the service it stopped,
+      what stands in for it. They go when your command ends. If your machine disappears instead,
       the agent notices and puts things back within the minute. And a connection that drops, a
       laptop that sleeps, a VPN that reconnects, an agent that restarts, is re-established without
       restarting your command.

@@ -110,6 +110,10 @@ func Main() {
 			// source filter turned away (mountserve.go, mountRefusedFile).
 			printRefusal()
 			return
+		case standinVerb:
+			// In place of a workload's process, in its own pod (standin.go).
+			standinMain()
+			return
 		case "preflight":
 			preflight()
 			return
@@ -300,6 +304,8 @@ func routeVerb(cmd []string) {
 	switch cmd[0] {
 	case "serve-name":
 		doServeName(cmd)
+	case standinVerb:
+		doStandin(cmd)
 	case "unserve-name":
 		doUnserveName(cmd)
 	case "info":
@@ -346,8 +352,13 @@ func doServeName(cmd []string) {
 	if !nameRe.MatchString(name) {
 		answer("error: %q is not a valid DNS label", name)
 	}
+	serveName(name, parsePairs(cmd[2]))
+}
+
+// parsePairs reads <cluster-port>:<agent-port>[,…], refusing anything else.
+func parsePairs(s string) []portPair {
 	var pairs []portPair
-	for _, pp := range strings.Split(cmd[2], ",") {
+	for _, pp := range strings.Split(s, ",") {
 		c, a, ok := strings.Cut(pp, ":")
 		if !ok {
 			answer("error: %q is not <cluster-port>:<agent-port>", pp)
@@ -359,7 +370,7 @@ func doServeName(cmd []string) {
 		}
 		pairs = append(pairs, portPair{cluster: c, agent: a})
 	}
-	serveName(name, pairs)
+	return pairs
 }
 
 // portArgOK is the shape every verb accepts a port in: a decimal in 1..65535,
@@ -1641,6 +1652,10 @@ func restoreContainerParked(name string) error {
 		return fmt.Errorf("could not restart what this session parked (%s) — leaving the %s signpost in place "+
 			"so its receipt survives; start them by hand, or restart the agent (its boot gc retries)",
 			strings.Join(failed, ", "), name)
+	}
+	if insp.Config.Labels[standinSessionLabel] != "" {
+		// Its log goes with it: a collector is left the time to read the end.
+		time.Sleep(standinRemoveWait)
 	}
 	if code, err := dockerAPI("DELETE", "/containers/"+signpostName(name)+"?force=1", nil, nil); err != nil && code != 404 {
 		return err

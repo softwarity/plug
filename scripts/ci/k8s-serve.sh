@@ -45,35 +45,14 @@ kind_load() {
 # runs while ci.yml is still building that image; the serve phase loads the
 # tested image, deploys and idles. Run alone, the serve phase prepares first.
 prepare() {
-  # Pinned, checksummed and retried, because this binary is written as ROOT into
-  # /usr/local/bin and then run, and it sat on the critical path of the three k8s
-  # legs with none of the three.
-  #
-  # Pinned: `latest` meant an upstream release could change what kind-config.yaml
-  # means, or what --wait does, and turn the whole k8s family red on a day nobody
-  # touched this repository. Checksummed: the Dockerfile already does exactly this
-  # for the WinTUN driver, for exactly this reason, and kind was the one download
-  # that escaped it. Retried: a bad minute on the network must not redden a good
-  # commit, which is why go-mod-download.sh exists next door.
-  KIND_VERSION=v0.33.0
-  KIND_SHA256=aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
-  echo "=== install kind $KIND_VERSION ==="
-  curl -fsSL --retry 3 --retry-connrefused --retry-delay 2 -o /tmp/kind \
-    "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
-  echo "$KIND_SHA256  /tmp/kind" | sha256sum -c - || {
-    echo "::error::kind $KIND_VERSION does not match the digest this script pins. Either the download was" >&2
-    echo "         corrupted, or the release was replaced upstream. Refusing to run it as root." >&2
-    exit 1
-}
-sudo install -m 0755 /tmp/kind /usr/local/bin/kind
-rm -f /tmp/kind
-kind version
+  bash "$root/scripts/ci/install-kind.sh"
 
 echo "=== create the kind cluster ==="
 kind create cluster --config "$root/e2e/kind-config.yaml" --wait 120s
 
 build_service_images
 echo "=== load them into kind ==="
+# shellcheck disable=SC2154 # set by build_service_images
 kind_load "${service_images[@]}"
 # And the fixtures' Docker Hub images, which the workflow loaded on this runner
 # from the Actions cache (e2e/images.txt): pulled by kind's own containerd they
@@ -158,7 +137,7 @@ rbac="$(yaml_docs_of_kind 'Role|RoleBinding' "$root/deploy/plug-k8s.yaml")"
 # would fail far from here (or, worse, a renamed rule would quietly bring the
 # drift back). Each rule the copies had lost is required by name.
 rbac_missing=""
-for needle in 'kind: Role' 'kind: RoleBinding' '"services"' '"endpoints"' '"endpointslices"' '"deployments"' '"pods"' '"pods/exec"' '"persistentvolumeclaims"' '"secrets"'; do
+for needle in 'kind: Role' 'kind: RoleBinding' '"services"' '"endpoints"' '"endpointslices"' '"deployments"' '"statefulsets"' '"pods"' '"pods/exec"' '"persistentvolumeclaims"' '"secrets"'; do
   grep -qF -- "$needle" <<<"$rbac" || rbac_missing="$rbac_missing${rbac_missing:+, }$needle"
 done
 if [ -n "$rbac_missing" ]; then

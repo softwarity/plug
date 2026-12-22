@@ -105,12 +105,16 @@ docker stack deploy -c plug-stack.yml plug</app-code>
     </p>
     <p>
       The name already belongs to a <strong>deployed</strong> service - the very one you are
-      developing? plug <strong>takes it over</strong>: the deployed workload is parked for the
-      session (its containers are stopped; on Swarm the service is scaled to 0) and
-      <strong>restored when the session ends</strong> - replica count included, and even across an
-      agent restart. Your local process answers the name in its place; afterwards the cluster is
-      exactly as it was. A name held by <em>another live plug session</em> is still refused -
-      takeover applies to deployed workloads only. (Callers holding a cached DNS answer - the JVM
+      developing? plug <strong>takes its place</strong>. The application is really stopped, so it
+      consumes no queue and runs no job, and one container, the <strong>stand-in</strong>, is there
+      instead for the session. It relays the name to your process, serves you the workload's
+      secrets, configs and volumes, and <strong>its log is your process's output</strong>: whatever
+      collects the logs of that service receives yours (<code>--no-logs</code> keeps them on your
+      machine). On Swarm the stand-in runs in the service itself, which keeps its name, labels,
+      networks, published ports and logging driver; on Compose it is a container beside the stopped one, with
+      its labels, volumes and logging options. The workload is <strong>put back when the session
+      ends</strong>, exactly as it was, even across an agent restart. A name held by <em>another live plug session</em> is still refused -
+      only a deployed workload is replaced. (Callers holding a cached DNS answer - the JVM
       caches ~30&thinsp;s - may see a few connection errors right at the switch.)
     </p>
     <p>

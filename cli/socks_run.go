@@ -258,9 +258,17 @@ func verifyExposed(ex pathVerifier, name string, stopped func() bool) error {
 // user is launching.
 // Returns the transport teardown (a no-op when nothing is exposed).
 func startExposes(cfg config) (func(), error) {
+	s, err := openExposes(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return finishExposes(cfg, s)
+}
+
+func finishExposes(cfg config, s *exposeSession) (func(), error) {
 	// What the projections below record of the workload's files is forgotten
 	// with the session.
-	stop, err := armExposes(cfg)
+	stop, err := serveExposes(cfg, s)
 	if err != nil {
 		forgetProjectedFiles()
 		return nil, err
@@ -268,7 +276,72 @@ func startExposes(cfg config) (func(), error) {
 	return func() { stop(); forgetProjectedFiles(); removeConfigClones() }, nil
 }
 
-func armExposes(cfg config) (func(), error) {
+// startSession is everything between the tunnel and the command: the stand-ins
+// first, which hold the workload's files; its volumes; then the names that no
+// stand-in serves and the environment, whose variables name the volumes. The
+// returned teardown goes the other way round: a share is unmounted while the
+// stand-in that serves it is still there.
+func startSession(cfg config, cmdArgs []string) (func(), error) {
+	s, err := openExposes(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("expose: %w", err)
+	}
+	stopMounts, err := startMounts(cfg)
+	if err != nil {
+		if s != nil {
+			s.teardown()
+		}
+		return nil, fmt.Errorf("mount: %w", err)
+	}
+	stopExposes, err := finishExposes(cfg, s)
+	if err != nil {
+		stopMounts()
+		return nil, fmt.Errorf("expose: %w", err)
+	}
+	startSessionLogs(cfg, cmdArgs)
+	return func() {
+		stopSessionLogs()
+		stopMounts()
+		stopExposes()
+	}, nil
+}
+
+// openExposes arms every -s on a transport of its own and puts a stand-in in
+// place of each deployed workload that can have one. Nil when there is no -s.
+func openExposes(cfg config) (*exposeSession, error) {
+	if len(cfg.exposes) == 0 {
+		return nil, nil
+	}
+	tr, err := dialSession(cfg)
+	if err != nil {
+		return nil, err
+	}
+	s := &exposeSession{cfg: cfg, tr: tr, groups: map[string][]exposedMapping{}, standins: map[string]*standin{}}
+	// Arm every forward first (each -s gets its own sshd-allocated port) and
+	// group the mappings by NAME: one signpost carries a name, so a name's
+	// ports must reach the agent in one verb (a second one would read as a
+	// second SESSION on the name and bounce on the liveness check).
+	for _, spec := range cfg.exposes {
+		ex, err := tr.Expose(spec)
+		if err != nil {
+			_, err = s.fail(err)
+			return nil, err
+		}
+		if _, seen := s.groups[spec.Name]; !seen {
+			s.order = append(s.order, spec.Name)
+		}
+		s.groups[spec.Name] = append(s.groups[spec.Name], ex)
+	}
+	for _, name := range s.order {
+		if err := s.standIn(name); err != nil {
+			_, err = s.fail(err)
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func serveExposes(cfg config, s *exposeSession) (func(), error) {
 	// --env-of: the environment of a workload the session does not park,
 	// asked for on its own connection before anything is served. This is how
 	// a -c gets an environment at all, and how a -s borrows another service's
@@ -276,35 +349,23 @@ func armExposes(cfg config) (func(), error) {
 	if from := cfg.envPolicy.from; from != "" {
 		tr, err := dialSession(cfg)
 		if err != nil {
+			if s != nil {
+				s.teardown()
+			}
 			return nil, err
 		}
 		projectWorkloadEnv(tr, from, cfg.envPolicy, cfg.mountPolicy)
 		tr.Close()
 	}
-	if len(cfg.exposes) == 0 {
+	if s == nil {
 		return func() {}, nil
 	}
-	tr, err := dialSession(cfg)
-	if err != nil {
-		return nil, err
-	}
-	s := &exposeSession{cfg: cfg, tr: tr, groups: map[string][]exposedMapping{}}
-	// Arm every forward first (each -s gets its own sshd-allocated port) and
-	// group the mappings by NAME: one signpost carries a name, so a name's
-	// ports must reach the agent in one verb (a second one would read as a
-	// second SESSION on the name and bounce on the liveness check).
-	var order []string
-	for _, spec := range cfg.exposes {
-		ex, err := tr.Expose(spec)
-		if err != nil {
-			return s.fail(err)
+	for _, name := range s.order {
+		if s.standins[name] != nil {
+			s.projectEnv(name)
+			s.prove(s.groups[name])
+			continue
 		}
-		if _, seen := s.groups[spec.Name]; !seen {
-			order = append(order, spec.Name)
-		}
-		s.groups[spec.Name] = append(s.groups[spec.Name], ex)
-	}
-	for _, name := range order {
 		if err := s.provision(name); err != nil {
 			return s.fail(err)
 		}
@@ -332,6 +393,9 @@ type exposeSession struct {
 	// WHICH session is releasing the name, and that identity is the current
 	// agent port of the name's first mapping.
 	groups map[string][]exposedMapping
+	order  []string // the names, as asked
+	// The names a stand-in serves.
+	standins map[string]*standin
 	// Forgets this session's ~/.plug/served records, the breadcrumb that lets a
 	// LATER session name whoever holds a name it is refused.
 	unmark []func()
@@ -351,6 +415,9 @@ func (s *exposeSession) servedAt(group []exposedMapping) servedAt {
 func (s *exposeSession) drop() {
 	for _, f := range s.unmark {
 		f()
+	}
+	for _, st := range s.standins {
+		st.close()
 	}
 	for _, name := range s.dynamic {
 		// Say it when this fails. Releasing a name is not just removing a
@@ -415,11 +482,91 @@ func (s *exposeSession) teardown() {
 // CURRENT AgentPort at call time, so a re-arm that re-allocated one forward's
 // port re-provisions the signpost with every port fresh.
 func serveNameVerb(group []exposedMapping) string {
+	return "serve-name " + group[0].Spec().Name + " " + portPairs(group) + " takeover"
+}
+
+// portPairs is <cluster-port>:<agent-port>[,...] as the ports are now.
+func portPairs(group []exposedMapping) string {
 	pairs := make([]string, 0, len(group))
 	for _, g := range group {
 		pairs = append(pairs, g.Spec().ClusterPort+":"+g.AgentPort())
 	}
-	return "serve-name " + group[0].Spec().Name + " " + strings.Join(pairs, ",") + " takeover"
+	return strings.Join(pairs, ",")
+}
+
+// freeOwnHolder offers to stop the session holding name when it is one of
+// OURS (same agent port, so it is the holder and not a leftover naming a
+// recycled PID). A terminal is required to ask: no prompt in a script or a CI
+// job. True when it is gone and the name can be asked for again.
+func freeOwnHolder(name, reply string) (bool, error) {
+	h := servedHolder(name)
+	if !holderIsOurs(h, reply) || !askToStop(h) {
+		return false, nil
+	}
+	if err := stopHolder(h); err != nil {
+		return false, fmt.Errorf("%s: could not stop the session holding it: %w", name, err)
+	}
+	info("%s released - taking it", name)
+	return true, nil
+}
+
+// standIn has a stand-in take name's place. Nil without one when there is
+// nothing to replace or it cannot be: provision serves the name then.
+func (s *exposeSession) standIn(name string) error {
+	group := s.groups[name]
+	st, err := takeStandin(s.tr, name, group, s.cfg.mountPolicy, func(st *standin) (standinReply, []string, error) {
+		r, notes, err := st.ask()
+		if errors.Is(err, errStandinHeld) {
+			freed, ferr := freeOwnHolder(name, err.Error())
+			if ferr != nil {
+				return r, nil, ferr
+			}
+			if freed {
+				return st.ask()
+			}
+		}
+		return r, notes, err
+	})
+	var no errStandinUnsupported
+	switch {
+	case errors.Is(err, errStandinNone):
+		return nil
+	case errors.As(err, &no):
+		info("%s: the deployed workload keeps running beside this session: %s", name, no.why)
+		return nil
+	case errors.Is(err, errStandinHeld):
+		return errors.New(holderVerdict(name, err.Error(), servedHolder(name), s.tr.LocalAddr()))
+	case st != nil:
+		// In place, and to be undone whatever follows.
+		s.dynamic = append(s.dynamic, name)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	s.standins[name] = st
+	s.unmark = append(s.unmark, markServed(name, group[0].AgentPort(), os.Args[1:], s.servedAt(group)))
+	info("took the place of %s: the deployed workload is stopped for this session (put back on exit)", name)
+	st.onAsked = func() { remarkServed(name, group[0].AgentPort(), os.Args[1:], s.servedAt(group)) }
+	st.whenLost(func() {
+		if s.done.Load() {
+			return
+		}
+		if m, err := s.tr.Exec(serveNameVerb(group)); err != nil || strings.HasPrefix(m, "error:") {
+			info("WARNING %s: it could not be served the other way either: %s%v", name, m, err)
+			return
+		}
+		s.armRearm(group)
+	})
+	st.maintain()
+	return nil
+}
+
+// projectEnv gives the command the environment of the workload it replaces.
+// --env-of named another one: that one was projected already.
+func (s *exposeSession) projectEnv(name string) {
+	if !s.cfg.envPolicy.off && s.cfg.envPolicy.from == "" {
+		projectWorkloadEnv(s.tr, name, s.cfg.envPolicy, s.cfg.mountPolicy)
+	}
 }
 
 // provision asks the agent for the NAME (a docker signpost, a Swarm service, a
@@ -429,16 +576,12 @@ func serveNameVerb(group []exposedMapping) string {
 func (s *exposeSession) provision(name string) error {
 	group := s.groups[name]
 	reply, err := s.tr.Exec(serveNameVerb(group))
-	// Refused because a live session holds the name? If that session is one
-	// of OURS (same agent port, so it is the holder and not a leftover naming
-	// a recycled PID) offer to stop it. A terminal is required to ask: no
-	// prompt in a script or a CI job.
 	if err == nil && strings.Contains(reply, "another live session") {
-		if h := servedHolder(name); holderIsOurs(h, reply) && askToStop(h) {
-			if serr := stopHolder(h); serr != nil {
-				return fmt.Errorf("%s: could not stop the session holding it: %w", name, serr)
-			}
-			info("%s released — taking it", name)
+		freed, ferr := freeOwnHolder(name, reply)
+		if ferr != nil {
+			return ferr
+		}
+		if freed {
 			reply, err = s.tr.Exec(serveNameVerb(group))
 		}
 	}
@@ -488,9 +631,7 @@ func (s *exposeSession) provision(name string) error {
 		// runs with the caller's environment alone, as it always did.
 		// --env-of named another workload: its environment was projected
 		// before the takeover, and the parked one's is not wanted.
-		if !s.cfg.envPolicy.off && s.cfg.envPolicy.from == "" {
-			projectWorkloadEnv(s.tr, name, s.cfg.envPolicy, s.cfg.mountPolicy)
-		}
+		s.projectEnv(name)
 	}
 	return nil
 }
@@ -634,22 +775,14 @@ func runCoreInProcess(cfg config, cmdArgs []string) int {
 	}
 	defer tr.Close()
 
-	// Volumes first: the environment projection in startExposes repoints
-	// the variables that name them, so the mounts have to be there. And
-	// before the child exists: on Linux it clones its mount namespace from
+	// Before the child exists: on Linux it clones its mount namespace from
 	// this one (tun.Run's shim), so what is mounted here is what it sees.
-	stopMounts, err := startMounts(cfg)
+	stop, err := startSession(cfg, cmdArgs)
 	if err != nil {
-		info("mount: %v", err)
+		info("%v", err)
 		return 1
 	}
-	defer stopMounts()
-	stopExposes, err := startExposes(cfg)
-	if err != nil {
-		info("expose: %v", err)
-		return 1
-	}
-	defer stopExposes()
+	defer stop()
 
 	info("tunnel ready - running your command")
 	// After the projections, which brought the files the arguments may name.

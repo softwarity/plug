@@ -45,7 +45,7 @@ do_workloadenv() {
     # plug's own lines (took over, the agent's notes, N variable(s) given) go
     # to a file, printed only when the cell fails: three k8s legs answered
     # "unset" for every variable and the log held nothing to say why.
-    env $2 $noconv perl -e 'alarm 60; exec @ARGV or exit 127' "$PLUG" --host "$ip" --port "$port" $1 -s "$tname:$tfwd:$tfwd" \
+    env $2 $noconv perl -e 'alarm 120; exec @ARGV or exit 127' "$PLUG" --host "$ip" --port "$port" $1 -s "$tname:$tfwd:$tfwd" \
       bash -c "$probe" _ "$certarg" 2>>/tmp/wenv.err | tr -d '\r' | tail -1
   }
   : > /tmp/wenv.err

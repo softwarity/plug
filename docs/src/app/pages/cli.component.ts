@@ -181,7 +181,7 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
         <td><code>-s, --serve &lt;name:cluster-port:local-port&gt;</code></td>
         <td>
           serve this process under a cluster name for the session (repeatable; a deployed owner of
-          the name is parked, then restored). <code>local-port</code> may be a
+          the name is stopped for the session, then put back). <code>local-port</code> may be a
           <strong>name</strong> instead of a number - plug then picks a free port per session and
           writes it into your command wherever <code>&#123;NAME&#125;</code> appears
         </td>
@@ -201,7 +201,7 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
           whatever the shell or a <code>.env</code> left inherited - so the process behaves as in the
           cluster. <code>--no-env</code> alone turns projection off; <code>--no-env A,B</code> holds
           A and B back to <strong>your</strong> local value (the escape for a test database),
-          projecting the rest. On Kubernetes this reads the parked pod with <code>exec</code>; see the
+          projecting the rest. On Kubernetes this reads the workload's pod with <code>exec</code>; see the
           <code>pods/exec</code> rule in <code>plug-k8s.yaml</code>, and <code>plug doctor</code>
           says when a cluster lacks it.
         </td>
@@ -210,7 +210,7 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
         <td><code>--env-of &lt;name&gt;</code></td>
         <td>
           hand your command the environment of <strong>that</strong> deployed workload instead,
-          without parking it: a <code>-c</code> one-off script run with a service's own
+          without stopping it: a <code>-c</code> one-off script run with a service's own
           credentials (<code>plug -c --env-of orders-svc python job.py</code>), or a
           <code>-s</code> that borrows the variables of the service it talks to rather than of
           the one it replaces. Same rules as the default: secrets included, your own variables
@@ -235,9 +235,10 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
           when it does not exist yet, its nearest existing parent) must be yours: plug mounts
           with privilege and only where you could have written unprivileged. Unnamed, it is the
           <code>-s</code> one or the <code>--env-of</code> one. Repeatable. Nothing is installed:
-          the agent starts a helper beside the workload and plug mounts it through the tunnel with
+          the volumes are served from the cluster, by the container that stands in for the workload
+          or by a helper beside one that keeps running, and plug mounts them through the tunnel with
           the SMB client your OS ships with - <code>mount_smbfs</code> on macOS as you, the cifs
-          module on Linux through mount(2). On Kubernetes the helper is the
+          module on Linux through mount(2). On Kubernetes that helper is the
           <a routerLink="/kubernetes" fragment="plug-pod">plug pod</a>, a clone of the workload
           serving all its volumes and its secret and config files (read-only, kept current by the
           kubelet) as one share; on Docker and Swarm it is the agent's image with one volume.
@@ -252,6 +253,18 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
           letter (an automatic one takes a free letter from Z down; <code>--mount /data:Y:</code>
           names one), the variables repointed at it the same way. With <code>--dockerrun</code>
           the container gets the volume at its exact cluster path.
+        </td>
+      </tr>
+      <tr>
+        <td><code>--no-logs</code></td>
+        <td>
+          keep your command's output on this machine. By default, while you serve a deployed name,
+          what your command writes on stdout and stderr goes to your terminal <strong>and</strong> to
+          the log of the container that stands in for the workload, where the cluster's log
+          collector reads it, line for line. It never slows your command down: if the connection
+          cannot follow, lines are lost there, not here, and the session says so once. A bare
+          interactive shell (<code>plug -s orders:80:3000 bash</code>) keeps its terminal to itself.
+          Needs plug ≥ 3.0 on both sides.
         </td>
       </tr>
       <tr>

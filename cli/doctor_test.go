@@ -215,6 +215,11 @@ func TestDoctorInfoReportsTheMountGrant(t *testing.T) {
 		t.Errorf("RBAC verdict with every rule = %+v, want OK", c)
 	}
 
+	got = collect(base + " mount=granted standin=missing")
+	if c := got["kubernetes RBAC"]; c.status != stFail || !strings.Contains(c.detail, "statefulsets") {
+		t.Errorf("RBAC verdict without the statefulsets rule = %+v, want a FAIL naming it", c)
+	}
+
 	got = collect(base) // an agent from before the probe
 	if c := got["kubernetes RBAC"]; c.status != stOK {
 		t.Errorf("RBAC verdict without the field = %+v, want OK: absent is too old to know", c)

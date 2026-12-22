@@ -89,6 +89,7 @@ const (
 	mountHelperPort  = "445"               // the port the client is told; the helper binds smbListenPort
 	mountShare       = "vol"
 	mountHelperPfx   = "plug-mnt-" // what every helper's name starts with
+	swarmTasksPfx    = "tasks."    // Docker's name for a service's tasks, past its virtual address
 )
 
 // mountHelperName is the helper's cluster name: one per (workload, volume,
@@ -108,9 +109,9 @@ func mountHelperName(name, volume, agentPort string) string {
 // mountDialPort is the port the agent dials for a destination a client asked
 // for: a mount helper's announced port becomes the one it listens on, anything
 // else is left alone. A helper is known by its name, the prefix every one of
-// them carries.
+// them carries, a Swarm stand-in's asked for by its task (swarmTasksPfx).
 func mountDialPort(host, port string) string {
-	if port == mountHelperPort && strings.HasPrefix(host, mountHelperPfx) {
+	if port == mountHelperPort && strings.HasPrefix(strings.TrimPrefix(host, swarmTasksPfx), mountHelperPfx) {
 		return strconv.Itoa(smbListenPort)
 	}
 	return port
@@ -147,7 +148,8 @@ func k8sHelperPodIP(ns, helper string) string {
 		} `json:"status"`
 	}
 	if code, err := k8sAPI("GET", "/api/v1/namespaces/"+ns+"/pods/"+helper, nil, &pod); err != nil || code != 200 {
-		return ""
+		// A stand-in's share: its Service selects the workload's own pods.
+		return k8sStandinPodIP(ns, helper)
 	}
 	return pod.Status.PodIP
 }
@@ -933,7 +935,7 @@ func swarmWorkloadMounts(name string, self selfInfo) (w swarmWorkload, found boo
 			} `json:"TaskTemplate"`
 		} `json:"Spec"`
 	}
-	if code, err := dockerAPI("GET", "/services/"+own.id, nil, &svc); err != nil || code != 200 {
+	if code, err := swarmService(own.id, &svc); err != nil || code != 200 {
 		return w, false
 	}
 	w.user = svc.Spec.TaskTemplate.ContainerSpec.User

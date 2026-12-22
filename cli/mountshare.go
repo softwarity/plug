@@ -111,11 +111,17 @@ func parseShareReply(out string) (mountReply, []string, error) {
 // provisionShare asks the agent for the workload's share under the session's
 // current liveness port.
 func provisionShare(tr sessionTransport, m *liveMount, agentPort string) (mountReply, []string, error) {
+	// The workload's stand-in serves them itself: nothing to start.
+	if st := standinOf(m.spec.name); st != nil {
+		r, err := st.shareReply()
+		return r, nil, err
+	}
 	cmd := "mount-workload " + m.spec.name + " " + agentPort + " " + m.pass
 	if m.leaveOut != "" {
 		cmd += " " + m.leaveOut
 	}
-	out, err := tr.Exec(cmd)
+	// All of the answer: the notes come before the line that matters.
+	out, err := tr.ExecAll(cmd)
 	if err != nil {
 		return mountReply{}, nil, fmt.Errorf("asking the agent for %s's share: %w", m.spec.name, err)
 	}
@@ -154,6 +160,14 @@ func (s *mountSession) shareWorkload(name, dir string) bool {
 	if m.pass == "" {
 		s.refused = fmt.Errorf("%s: its files and volumes could not be served live: no entropy to mint the mount credential", name)
 		return false
+	}
+	st := standinOf(name)
+	if st != nil {
+		// Its file server runs with the run's credential, and it is let go of
+		// when the cluster takes the workload back: a share of its own then
+		// takes over under the same credential, behind the same mount.
+		m.pass = st.id.pass
+		st.whenLost(s.rearm)
 	}
 	type answer struct {
 		reply mountReply
@@ -210,7 +224,9 @@ func (s *mountSession) shareWorkload(name, dir string) bool {
 	reply := a.reply
 	pinMountName(s.cfg, reply.host)
 	target := net.JoinHostPort(reply.host, reply.port)
-	p.step("clone " + reply.host + " starting")
+	if st == nil {
+		p.step("clone " + reply.host + " starting")
+	}
 	if err := mountHelperReady(s.tr, target, mountHelperBudget, func() string { return helperStatus(s.tr, m, port) }, p); err != nil {
 		s.release(m, port)
 		return failed("its share did not answer (" + err.Error() + ")")
@@ -285,5 +301,8 @@ func (s *mountSession) shareWorkload(name, dir string) bool {
 
 // release gives a share the session will not use back to the agent.
 func (s *mountSession) release(m *liveMount, port string) {
+	if standinOf(m.spec.name) != nil {
+		return // served by the stand-in, which goes with the name
+	}
 	_, _ = s.tr.Exec("unmount-volume " + m.spec.name + " " + workloadShareVolume + " " + port)
 }

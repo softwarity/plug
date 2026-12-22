@@ -370,7 +370,7 @@ func doctorProfile(name string, add func(check)) {
 // does not send is "too old to know", never a missing rule.
 func doctorInfo(name, out string, add func(check)) {
 	backend, grant, execGrant, sliceGrant, doubled := "none", "", "", "", ""
-	mountGrant := ""
+	mountGrant, standinGrant := "", ""
 	for _, f := range strings.Fields(out) {
 		if v, ok := strings.CutPrefix(f, "backend="); ok {
 			backend = v
@@ -386,6 +386,9 @@ func doctorInfo(name, out string, add func(check)) {
 		}
 		if v, ok := strings.CutPrefix(f, "mount="); ok {
 			mountGrant = v
+		}
+		if v, ok := strings.CutPrefix(f, "standin="); ok {
+			standinGrant = v
 		}
 		if v, ok := strings.CutPrefix(f, "doubled="); ok {
 			doubled = v
@@ -417,6 +420,9 @@ func doctorInfo(name, out string, add func(check)) {
 		}
 		if mountGrant == "missing" {
 			missing = append(missing, "pods create/delete + persistentvolumeclaims (2.20.0: the live mount's helper pod beside the workload)")
+		}
+		if standinGrant == "missing" {
+			missing = append(missing, "apps/statefulsets (3.0.0: your process takes the place of a StatefulSet's pods, which stop for the session)")
 		}
 		if len(missing) > 0 {
 			add(check{area: name, name: "kubernetes RBAC", status: stFail,

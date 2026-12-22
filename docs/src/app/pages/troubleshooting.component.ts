@@ -42,10 +42,9 @@ import { CodeComponent } from '../code/code.component';
     </p>
     <p>
       One cause hides better than the others: if the cluster is driven by a continuous-deployment
-      controller (<strong>Argo CD</strong>, <strong>Flux</strong>, <strong>Fleet</strong>), it puts
-      the object back to its declared state minutes after plug repoints it - so the name stops
-      serving your session without anything failing loudly, and when the deployed workload is
-      running it answers in your place. <a routerLink="/continuous-deployment">CD &amp; GitOps</a>
+      controller (<strong>Argo CD</strong>, <strong>Flux</strong>, <strong>Fleet</strong>), it can
+      put the workload back under your session, which then says so: the deployed one is running and
+      answers in your place. <a routerLink="/continuous-deployment">CD &amp; GitOps</a>
       covers how to recognise it and what to configure.
     </p>
 
@@ -70,8 +69,8 @@ import { CodeComponent } from '../code/code.component';
     </p>
     <app-code lang="bash">docker service update --force your-gateway</app-code>
     <p>
-      On <strong>Kubernetes</strong> this does not happen: the takeover repoints the existing
-      Service, so the address behind the name survives the switch - see
+      On <strong>Kubernetes</strong> this does not happen: the Service is the same object
+      throughout, so the address behind the name survives the switch - see
       <a routerLink="/kubernetes">the Kubernetes page</a>.
     </p>
 
@@ -153,7 +152,7 @@ import { CodeComponent } from '../code/code.component';
 
     <h3>My session is over and the deployed service has not come back</h3>
     <p>
-      A takeover parks the deployed workload and the session's clean exit puts it back. The exit
+      A session on a deployed name stops the workload, and its clean exit puts it back. The exit
       can fail to reach the agent - the likeliest moment is a network that has just gone, which is
       exactly when you hit Ctrl-C - and plug says so on the way out:
       <em>"could not release &lt;name&gt; - anything this session parked is STILL parked"</em>.
@@ -167,11 +166,24 @@ import { CodeComponent } from '../code/code.component';
       not happen again.
     </p>
     <p>
-      <strong>Kubernetes with a GitOps controller</strong> (Argo CD, Flux): a takeover edits the
-      Service, and a controller that self-heals will put its own version back under your session -
-      the workload returns to normal, and your session stops receiving the name. That is the safe
-      failure. To let takeovers hold, exclude <code>spec.selector</code> from the controller's diff
-      for that Service.
+      <strong>Kubernetes with a GitOps controller</strong> (Argo CD, Flux): where the chart
+      declares the container's <code>command</code>, a controller that self-heals puts the workload
+      back under your session, which says so. That is the safe failure. One rule lets sessions
+      hold: <a routerLink="/continuous-deployment">CD &amp; GitOps</a>.
+    </p>
+
+    <h3>My process's logs do not show up in the collector</h3>
+    <p>
+      While you serve a deployed name, your command's output is also the log of the container that
+      stands in for it, so check there first: <code>kubectl logs deploy/&lt;name&gt;</code>,
+      <code>docker service logs &lt;service&gt;</code>, or
+      <code>docker logs plug-sp-&lt;name&gt;</code> on Compose. Nothing there means
+      <code>--no-logs</code>, an agent older than 3.0, a program that writes its logs to a file, or a
+      session that said the deployed workload runs beside it. The lines are there but not in the
+      collector: it selects on something the stand-in does not have, a container name on Compose
+      for instance, where a label is what follows. Several names served at once: the output goes to
+      the first one. A connection that drops for a while can lose lines; the session says so once,
+      and your command is never slowed down for it.
     </p>
 
     <h3>A name that exists nowhere answers "unknown host"</h3>

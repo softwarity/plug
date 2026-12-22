@@ -54,20 +54,12 @@ func coreRun(cfg config, cmdArgs []string) int {
 	defer stopSession()
 	// The reverse direction is per-session, not per-cluster: it rides its own
 	// transport in THIS process, not the shared daemon — Ctrl-C closes the port.
-	// Volumes first: the environment projection in startExposes repoints
-	// the variables that name them, so the mounts have to be there.
-	stopMounts, err := startMounts(cfg)
+	stop, err := startSession(cfg, cmdArgs)
 	if err != nil {
-		info("mount: %v", err)
+		info("%v", err)
 		return 1
 	}
-	defer stopMounts()
-	stopExposes, err := startExposes(cfg)
-	if err != nil {
-		info("expose: %v", err)
-		return 1
-	}
-	defer stopExposes()
+	defer stop()
 	// After the projections, which brought the files the arguments may name.
 	return runChildEnv(repointSessionArgs(cfg, cmdArgs), goResolverEnv())
 }

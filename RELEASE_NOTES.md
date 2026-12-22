@@ -2,6 +2,64 @@
 
 ## NEXT RELEASE
 
+### The deployed workload is stopped while you serve its name
+
+`plug -s orders:8080:3000 npm start`, and `orders` is deployed: for the
+session, the application is really stopped on Kubernetes too, as on Compose and
+Swarm. It takes no message off a queue you are reading, runs no cron, writes to
+no volume: your process is the only `orders` there is.
+
+One container, the **stand-in**, is there instead, with the workload's name,
+labels, files and volumes. It relays the requests to your process and serves
+you the files and volumes, live. When your command ends the workload is put
+back exactly as it was; if your machine disappears, the agent does it, within a
+minute or so. A version deployed during the session is kept.
+
+It takes a few seconds, plus the time the application needs to stop: plug waits
+for it to be gone before it starts your command, and says so while it waits.
+
+### Your process's logs are the workload's logs
+
+What your command writes on stdout and stderr goes to your terminal and to the
+stand-in's own log. An OpenTelemetry collector, Loki or an audit pipeline that
+reads the logs of `orders` reads yours, under the same labels, on Compose,
+Swarm and Kubernetes, `--dockerrun` included. What your service logs, an
+audit trail for instance, can be tested from your machine to where it lands.
+
+Lines are passed on as they are. Your command is never slowed down for it: if
+the connection cannot follow, lines are missing in the cluster, not here, and
+the session says it once. `--no-logs` keeps the output on your machine.
+
+### Argo CD: nothing to set for most charts
+
+plug no longer edits the Service of a Deployment or a StatefulSet. A chart that
+leaves `command` to the image needs **no rule**, self-heal on. One that declares
+`command` needs a single rule, which holds nothing back between sessions:
+
+```yaml
+ignoreDifferences:
+  - group: apps
+    kind: Deployment
+    managedFieldsManagers: [plug]
+syncPolicy:
+  syncOptions: [RespectIgnoreDifferences=true]
+```
+
+Without it, the session says what to set. Flux, Fleet and Crossplane:
+[CD & GitOps](https://plug.softwarity.dev/continuous-deployment/).
+
+### Upgrading from 2.x
+
+- **Kubernetes: apply `plug-k8s.yaml` again.** The Role covers `statefulsets`
+  beside `deployments`. `plug doctor -p <profile>` says when it is missing.
+- **Argo CD**: the rule on the `Service` (`/spec/selector`, `/spec/ports`) is
+  no longer used for a Deployment or a StatefulSet. Replace it with the one
+  above if your chart declares `command`.
+- **A workload that must keep running** beside your process: serve another name,
+  and take its configuration with `--env-of orders`.
+- The deployed pods restart at the start and at the end of a session, which
+  shows in what watches them.
+
 ---
 
 ## 2.35.1

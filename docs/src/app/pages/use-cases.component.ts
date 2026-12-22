@@ -114,7 +114,8 @@ plug -p demo -s orders:8080:3000 npm run start:dev</app-code>
     <app-code lang="bash">plug -p demo -s orders:8080:3000 npm run start:debug</app-code>
     <ul>
       <li>
-        The deployed <code>orders</code> is <strong>parked</strong> for the session. Whatever calls
+        The deployed <code>orders</code> is <strong>stopped</strong> for the session: it consumes no
+        message behind your back. Whatever calls
         <code>orders</code> in the cluster, <code>web</code>, a consumer, a cron job, now lands on
         your process: you reproduce the failing request from the real front end, and the breakpoint
         hits.
@@ -124,6 +125,11 @@ plug -p demo -s orders:8080:3000 npm run start:dev</app-code>
         secrets included, and its <strong>volumes</strong>, mounted live. It behaves as the deployed
         one does, with nothing copied into a <code>.env</code>. <code>--no-env DB_URL</code> keeps
         one variable at your local value.
+      </li>
+      <li>
+        What your process logs is also the <strong>log of <code>orders</code></strong> in the
+        cluster: the collector picks it up, so an audit trail or an alert can be tested from your
+        machine, to the end of the chain.
       </li>
       <li>
         <strong>Ctrl-C</strong> and the deployed <code>orders</code> answers again. Nothing was
@@ -322,9 +328,10 @@ plug -p preprod -s orders:8080:PORT npm run start:dev -- --port=&#123;PORT&#125;
     <!-- ===================================================================== -->
     <h3 id="gitops">A cluster driven by Argo CD</h3>
     <p>
-      Argo CD keeps every object equal to the repository, so it puts back the Service your session
-      repointed, a few minutes in, and the name quietly stops answering on your machine. Tell it,
-      once, to leave the two fields plug changes alone, and plug sessions live beside GitOps.
+      Argo CD keeps every object equal to the repository. If your chart leaves
+      <code>command</code> to the image, a plug session changes nothing the repository declares, and
+      there is nothing to set. If it declares one, tell Argo CD, once, to leave what plug writes
+      alone, and plug sessions live beside GitOps.
       The setting for Argo CD, Flux, Fleet and Crossplane:
       <a routerLink="/continuous-deployment">CD &amp; GitOps</a>.
     </p>

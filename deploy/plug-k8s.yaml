@@ -28,14 +28,18 @@
 # namespace and to nothing narrower; rule by rule, it lets the agent:
 #
 #   services (get/list/create/delete/update/patch): create, remove and REPOINT
-#     any Service of the namespace. A takeover (plug -s on a deployed name)
-#     sends a real Service's traffic to one developer's machine for a session.
+#     any Service of the namespace. A name whose workload cannot be replaced
+#     (a DaemonSet, a bare pod) is served by repointing its Service for the
+#     session.
 #   endpoints (get/create/update/delete): write the addresses behind any
 #     Service of the namespace, i.e. decide where it delivers.
 #   endpointslices (list/deletecollection): remove the slices Kubernetes built
 #     for a taken-over Service (see the rule).
-#   deployments (get/list/patch): patch ANY Deployment of the namespace. The
-#     agent uses it on its own, found by the app=plug label (`plug update`).
+#   deployments, statefulsets (get/list/patch): patch ANY of them in the
+#     namespace, that is, decide what their pods run. plug -s on a deployed
+#     name uses it to put a stand-in in place of the application for the
+#     session, and to put the application back; `plug update` uses it on the
+#     agent's own Deployment, found by the app=plug label.
 #   pods (get/list/create/delete) and pods/exec (get/create): list the pods,
 #     run a command in ANY of them, create pods carrying any ServiceAccount or
 #     mounting any Secret of the namespace, and delete pods. This is the right
@@ -205,13 +209,15 @@ rules:
   - apiGroups: ["discovery.k8s.io"]
     resources: ["endpointslices"]
     verbs: ["list", "deletecollection"]
-  # `plug update`: the agent rolls and retags its OWN Deployment (a template
-  # patch: the restart annotation, and the image when the tag moves). It finds
-  # it by the app=plug label, but the rule has no resourceNames, so `patch`
-  # reaches every Deployment of the namespace. Narrow it with
-  # `resourceNames: ["plug"]` if the Deployment keeps that name.
+  # plug -s on a deployed name (since 3.0): for the session, the workload's pods
+  # run plug's binary instead of the application, which is really stopped. The
+  # agent edits the Deployment or StatefulSet behind the name, keeps a receipt
+  # of what it changed on the object, and puts it back; `list` is how it finds
+  # one whose session is gone. `plug update` patches the agent's own Deployment.
+  # Without this rule the workload keeps running beside the session, which
+  # repoints its Service instead, and `plug doctor` says so.
   - apiGroups: ["apps"]
-    resources: ["deployments"]
+    resources: ["deployments", "statefulsets"]
     verbs: ["get", "list", "patch"]
   # The process that takes a deployed service's place inherits that service's
   # environment, read with `exec cat /proc/1/environ` in the parked pod - the

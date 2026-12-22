@@ -26,8 +26,8 @@ stringData: { password: from-a-secret }
 ---
 # The mounted-FILE canary for the file-projection cell: a secret mounted as a
 # file (a CA in PEM is the real case) rather than fed through a variable. The
-# takeover repoints the Service but leaves the pod running, so the agent reads
-# it with `exec tar` and the plugged process gets it under its session temp.
+# stand-in that takes the workload's place still mounts it, and serves it to
+# the plugged process.
 apiVersion: v1
 kind: Secret
 metadata: { name: tko-file }

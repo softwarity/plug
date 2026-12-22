@@ -966,7 +966,7 @@ func (s *sshServer) runForced(ch ssh.Channel, user, who string, fwd *forwardSet,
 	// here, because "ok" and "ok reassigned" mean different things to the Host
 	// and the exit status tells them apart in neither case (answer() exits 0
 	// even for an error line).
-	tail := &tailWriter{max: 4096}
+	tail := &tailWriter{max: 64 << 10}
 	cmd.Stdout = io.MultiWriter(ch, tail)
 	cmd.Stderr = ch.Stderr()
 	// Stdin through a pipe of our own, not the channel itself. Handed the

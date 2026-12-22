@@ -537,6 +537,11 @@ func dockerUnserve(name string) {
 		answer("error: removing the %s signpost: %v", name, err)
 	}
 	if swarmManager() {
+		if was, err := swarmUnserveStandin(name); err != nil {
+			answer("error: putting the workload behind %s back: %v", name, err)
+		} else if was {
+			answer("ok")
+		}
 		if err := restoreServiceParked(name); err != nil {
 			answer("error: removing the %s signpost service: %v", name, err)
 		}
@@ -609,6 +614,7 @@ func dockerGC() {
 	sweep(dockerSignpostContainers(mine, swarm))
 	// Swarm-service signposts (only reachable on a manager).
 	if swarm {
+		swarmSweepStandins(time.Now())
 		sweep(dockerSignpostServices(mine))
 	}
 }
@@ -630,9 +636,13 @@ func dockerSignpostContainers(mine string, swarm bool) sweepTarget {
 			}
 			id, owner, session, receipt := c.Id, c.Labels[signpostOwnerLabel], c.Labels[sessionOwnerLabel], c.Labels[parkedContainersLabel]
 			items = append(items, sweepItem{
-				key:  "container:" + id,
-				live: func() bool { return sessionLive(session) },
-				held: func() bool { return owner != mine && ownerAlive(owner, swarm) },
+				key:     "container:" + id,
+				live:    func() bool { return sessionLive(session) },
+				serving: func() { standinSilence.forget(id) },
+				held: func() bool {
+					return owner != mine && ownerAlive(owner, swarm) ||
+						c.Labels[standinSessionLabel] != "" && standinSilence.within(id, time.Now())
+				},
 				// An orphaned signpost's receipt is a takeover that never got
 				// restored (the session died with the agent): restore it now,
 				// and the sweep removes the signpost only once that succeeded.

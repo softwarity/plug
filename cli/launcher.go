@@ -207,6 +207,7 @@ func finalizeInProcess(cfg config, opts options) config {
 	attachMounts(&cfg, opts.mounts)
 	attachMountPolicy(&cfg, opts.noMount, opts.noMountList)
 	cfg.noRepoint = opts.noRepoint
+	cfg.noLogs = opts.noLogs
 	return cfg
 }
 
@@ -238,6 +239,10 @@ func checkAgentCompat(remote string, opts options) {
 	if opts.noRepoint && versionBefore(remote, 2, 33) {
 		fatal("the cluster agent reports v%s, which predates --no-repoint (needs plug ≥ 2.33).\n"+
 			"Its core leaves your command's arguments as written anyway: run again without the flag.", remote)
+	}
+	if opts.noLogs && versionBefore(remote, 3, 0) {
+		fatal("the cluster agent reports v%s, which predates --no-logs (needs plug ≥ 3.0).\n"+
+			"Its core leaves your command's output here anyway: run again without the flag.", remote)
 	}
 	// A NAMED local port (-s web:8080:PORT) is a 2.4 feature. The mapping crosses
 	// the exec raw, so an older core would parse that third field as a port and
@@ -299,6 +304,9 @@ func encodeCoreArgv(opts options, cmdArgs []string) []string {
 		} else {
 			cmdArgs = append([]string{"--no-mount"}, cmdArgs...)
 		}
+	}
+	if opts.noLogs {
+		cmdArgs = append([]string{"--no-logs"}, cmdArgs...)
 	}
 	if opts.noRepoint {
 		cmdArgs = append([]string{"--no-repoint"}, cmdArgs...)

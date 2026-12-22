@@ -45,19 +45,60 @@ import { FileComponent } from '../file/file.component';
     <table class="rules">
       <thead><tr><th scope="col">Rule</th><th scope="col">Why</th><th scope="col">Since</th><th scope="col">Without it, <code>doctor</code> says</th></tr></thead>
       <tbody>
-        <tr><td><code>services</code> get, list, create, delete, update, patch</td><td><code>-s</code> creates the Service carrying the name and deletes it after; a takeover repoints an existing one and restores it.</td><td>always</td><td>the agent refuses to start</td></tr>
+        <tr><td><code>services</code> get, list, create, delete, update, patch</td><td><code>-s</code> creates the Service carrying the name and deletes it after; one whose workload is neither a Deployment nor a StatefulSet is repointed, and restored.</td><td>always</td><td>the agent refuses to start</td></tr>
         <tr><td><code>endpoints</code> get, create, update, delete</td><td>a served name points at the ONE agent pod holding the session, through Endpoints the agent writes (no selector).</td><td>2.12.0</td><td>"endpoints grant"</td></tr>
         <tr><td><code>discovery.k8s.io/endpointslices</code> list, deletecollection</td><td>a taken-over Service keeps the EndpointSlice Kubernetes built for its pod; kube-proxy routes over every slice, so without this half the requests still reach the deployed pod. The agent deletes it at park.</td><td>2.20.1</td><td>"endpointslices grant", and "taken-over names" still doubled</td></tr>
-        <tr><td><code>apps/deployments</code> get, list, patch</td><td><code>plug update</code> rolls the agent's own Deployment so the node re-pulls the tag.</td><td>2.9</td><td>update by hand</td></tr>
+        <tr><td><code>apps/deployments</code>, <code>apps/statefulsets</code> get, list, patch</td><td><code>-s</code> on a deployed name puts a stand-in in place of the workload's pods, and puts the workload back (<a routerLink="/kubernetes" fragment="stand-in">below</a>). <code>plug update</code> also rolls the agent's own Deployment so the node re-pulls the tag.</td><td>3.0.0 (<code>deployments</code> 2.9)</td><td>"kubernetes RBAC"; the pods keep running and the Service is repointed instead</td></tr>
         <tr><td><code>pods</code> get, list · <code>pods/exec</code> get, create</td><td>a plugged process inherits the workload's environment (<code>exec cat /proc/1/environ</code>, or in the plug pod for an image with no shell).</td><td>2.16.0</td><td>"exec grant"</td></tr>
         <tr><td><code>secrets</code> get, patch, on <code>plug-members</code> only</td><td>an agent deployed with <code>PLUG_ADMISSION=invite</code> keeps its members in that Secret, which the manifest creates empty (<a routerLink="/security" fragment="admission">admission by approval</a>). Unused otherwise.</td><td>2.26.0</td><td>an invite agent refuses to start</td></tr>
         <tr><td><code>pods</code> create, delete · <code>persistentvolumeclaims</code> get</td><td>the plug pod (below): a clone of the workload serves its volumes and its Secret, ConfigMap and token files over SMB for the session, and reads a workload whose image has no shell; a claim is read to refuse a ReadWriteOncePod one with the reason.</td><td>2.20.0</td><td>"mount grant"</td></tr>
       </tbody>
     </table>
 
+    <h3 id="stand-in">The stand-in: what takes a deployed workload's place</h3>
+    <p>
+      <code>plug -s orders:80:3000 npm start</code>, and <code>orders</code> is deployed: for the
+      session, plug edits its Deployment (or StatefulSet) so that its pods run
+      <strong>plug's binary instead of the application</strong>. Same object, same name, same
+      labels, same image, same volumes, same service account; an init container brings the binary,
+      and the container's <code>command</code> starts it. The Service is not touched.
+    </p>
+    <ul>
+      <li><strong>The application is stopped.</strong> It consumes no queue, runs no cron, writes
+        nothing: your process is the only <code>orders</code> there is.</li>
+      <li><strong>Its requests come to you</strong>, on every port you serve, through its own
+        Service.</li>
+      <li><strong>Its files and volumes are served to you</strong> from there, live, the volumes
+        read-write.</li>
+      <li><strong>Your process's output is the pod's log.</strong> What it writes on stdout and
+        stderr goes to your terminal and to the container's own log, line for line, so whatever
+        collects the logs of <code>orders</code>, an OpenTelemetry collector, Loki, an audit
+        pipeline, receives yours under the same pod labels. <code>--no-logs</code> keeps it on your
+        machine.</li>
+    </ul>
+    <p>
+      Kubernetes rolls the change out as any other: a few seconds for the stand-in to start, plus the
+      time the application takes to stop, which plug waits for before it starts your command. Its
+      grace period (<code>terminationGracePeriodSeconds</code>) is respected. HTTP probes are
+      answered by the stand-in, so the pod stays ready while you sit on a breakpoint.
+    </p>
+    <p>
+      When your command ends, the workload is put back <strong>exactly as it was</strong>, from a
+      receipt kept on the object itself; a new image deployed in the meantime is kept. If your
+      machine disappears, the agent does it, within a minute or so. An agent that restarts
+      during a session changes nothing for the stand-in: the session reaches it again.
+    </p>
+    <p>
+      A name whose workload is something else (a DaemonSet, a bare pod), or one whose object a
+      controller keeps putting back, is served the way it was before 3.0: its Service is repointed
+      at the agent, its pods keep running, and the session says so.
+    </p>
+
     <h3 id="plug-pod">The plug pod</h3>
     <p>
-      For a session, the agent starts one pod beside the workload: a <strong>clone</strong> of it.
+      For a workload that keeps running, one <code>--env-of</code> or <code>--mount</code> names
+      without <code>-s</code>, the agent starts one pod beside it for the session: a
+      <strong>clone</strong> of it.
       It runs the workload container's own image, pinned to the digest the workload runs, with its
       <code>env</code>, <code>envFrom</code>, its Secret, ConfigMap, projected and downwardAPI
       volumes, its service account, its uid, gid and <code>fsGroup</code>, on its node. Only the
@@ -166,26 +207,20 @@ kubectl -n my-namespace port-forward svc/plug 2222:2222</app-code>
       is gone when the session ends (leftovers from a crashed session are swept on agent restart).
       plug verifies the full path at startup; the port closes with the session. A Service name is
       unique, so unlike Swarm there is no DNS round-robin - if the real <code>service1</code> is
-      deployed it already owns the name, and plug <strong>takes it over</strong>: the existing
-      Service is repointed at the agent (its original selector and ports saved in an annotation on
-      the Service itself) and <strong>restored when the session ends</strong> - even across an
-      agent restart. Note the pods themselves keep running (only the name is rerouted) - a parked
-      k8s workload still consumes queues and runs its crons. A nice property of this design: the
-      Service keeps its <strong>ClusterIP</strong> through park and restore, so cached DNS answers
-      (a JVM caches ~30&thinsp;s) stay <em>valid</em> across the switch - kube-proxy reroutes
-      underneath, and <em>new</em> connections reach your session immediately. No stale-IP window,
-      unlike Swarm where the address behind the name changes. The mirror-image caveat: since the
-      parked pods keep running, a caller holding a <strong>keep-alive connection</strong> opened
-      before the switch keeps reaching the old pod until that connection closes or idles out
-      (typically under two minutes) - where Swarm's stopped container kills them outright. The
+      deployed it already owns the name, and plug <strong>takes its place</strong>: its pods run the
+      <a routerLink="/kubernetes" fragment="stand-in">stand-in</a> for the session, and the
+      workload is <strong>put back when the session ends</strong>, even across an agent restart.
+      The Service is the same object throughout, so its <strong>ClusterIP</strong> does not move:
+      a cached DNS answer (a JVM caches ~30&thinsp;s) stays <em>valid</em> across the switch, and a
+      keep-alive connection to the old pod ends with that pod. The
       <a href="https://github.com/softwarity/plug/blob/main/deploy/plug-k8s.yaml" target="_blank" rel="noopener">manifest</a>
       and the <a routerLink="/security">security model</a> spell out exactly what the grant allows.
     </p>
 
     <div class="callout">
-      <strong>Cluster driven by Argo CD, Flux or Fleet?</strong> A controller that reconciles
-      continuously undoes the takeover a few minutes in, so a name can stop pointing at your
-      machine without anything failing loudly. One directive on the controller settles it - see
+      <strong>Cluster driven by Argo CD, Flux or Fleet?</strong> Nothing to set if your chart leaves
+      <code>command</code> to the image. If it declares one, the controller puts it back, and one
+      rule on the controller settles it - see
       <a routerLink="/continuous-deployment">CD &amp; GitOps</a>.
     </div>
 

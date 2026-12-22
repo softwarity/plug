@@ -134,8 +134,8 @@ import { MatIconModule } from '@angular/material/icon';
     <p class="cap">
       One SSH tunnel carries both directions: your process reaches the cluster by name, and the
       cluster reaches your process by the name you serve with <code>-s</code>. Already deployed?
-      plug <strong>parks</strong> the in-cluster <code>service1</code> for the session - your
-      process takes its place, and it is restored when the session ends.
+      plug <strong>stops</strong> the in-cluster <code>service1</code> for the session - your
+      process takes its place, down to its logs, and it is restored when the session ends.
     </p>
 
     <div class="dirs">
@@ -183,7 +183,7 @@ import { MatIconModule } from '@angular/material/icon';
       <a routerLink="/how-it-works" class="card feature-card">
         <mat-icon class="feature-icon">swap_horiz</mat-icon>
         <span class="feature-title">Reachable from the cluster</span>
-        <span class="feature-desc"><code>-s</code> publishes a local port under a cluster name - a gateway or workload reaches your process, for the session. A deployed service owning the name is <strong>parked</strong> meanwhile, restored on exit.</span>
+        <span class="feature-desc"><code>-s</code> publishes a local port under a cluster name - a gateway or workload reaches your process, for the session. A deployed service owning the name is <strong>stopped</strong> meanwhile, restored on exit.</span>
       </a>
       <a routerLink="/profiles" class="card feature-card">
         <mat-icon class="feature-icon">hub</mat-icon>

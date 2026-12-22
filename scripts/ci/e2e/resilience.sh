@@ -55,7 +55,7 @@ do_resilience() {
   local res_pid=$! during="" after_crash="" after="" t0 res_deadline
   t0=$(date +%s); res_deadline=$((t0 + 220)); aa_clock=$t0
   sleep 8
-  retry_until 3 3 "local-res-$leg" bprobe; during="$ru_out"
+  retry_until 10 3 "local-res-$leg" bprobe; during="$ru_out"
   # Five reads, all ours, while the session lives (see assert_all): one
   # matching answer said nothing about the half of the requests that could
   # still be reaching the deployed pod.

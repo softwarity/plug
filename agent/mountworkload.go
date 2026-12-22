@@ -73,12 +73,7 @@ func doMountWorkload(cmd []string) {
 	}
 	leaveOut := map[string]bool{}
 	if len(cmd) == 5 {
-		for _, p := range strings.Split(cmd[4], ",") {
-			if !strings.HasPrefix(p, "/") || !volumeArgOK(p) {
-				answer("error: %q is not an absolute path to leave out", p)
-			}
-			leaveOut[path.Clean(p)] = true
-		}
+		leaveOut = parseLeaveOut(cmd[4])
 	}
 	if k8sAvailable() {
 		k8sMountWorkload(k8sNamespace(), cmd[1], cmd[2], cmd[3], leaveOut)
@@ -94,6 +89,18 @@ func doMountWorkload(cmd []string) {
 		dockerMountWorkload(cmd[1], cmd[2], cmd[3], leaveOut, self)
 	}
 	answer("error: unsupported: this agent has no orchestrator access, so it has no share to start")
+}
+
+// parseLeaveOut reads the paths --no-mount=/a,/b named.
+func parseLeaveOut(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, p := range strings.Split(s, ",") {
+		if !strings.HasPrefix(p, "/") || !volumeArgOK(p) {
+			answer("error: %q is not an absolute path to leave out", p)
+		}
+		out[path.Clean(p)] = true
+	}
+	return out
 }
 
 // swarmShareFiles retargets a service's secrets or configs, as its spec
@@ -159,7 +166,7 @@ func swarmMountWorkload(name, agentPort, pass string, leaveOut map[string]bool, 
 			} `json:"TaskTemplate"`
 		} `json:"Spec"`
 	}
-	if code, err := dockerAPI("GET", "/services/"+own.id, nil, &svc); err != nil || code != 200 {
+	if code, err := swarmService(own.id, &svc); err != nil || code != 200 {
 		answer("error: reading the service behind %q: status %d, %v", name, code, err)
 	}
 	cs := svc.Spec.TaskTemplate.ContainerSpec

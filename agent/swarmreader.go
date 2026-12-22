@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -48,7 +49,7 @@ func swarmEnvOf(name string, own *swarmOwner) (env []string, ok bool) {
 			} `json:"TaskTemplate"`
 		} `json:"Spec"`
 	}
-	if code, err := dockerAPI("GET", "/services/"+own.id, nil, &s); err != nil || code != 200 {
+	if code, err := swarmService(own.id, &s); err != nil || code != 200 {
 		return nil, false
 	}
 	cs := s.Spec.TaskTemplate.ContainerSpec
@@ -115,10 +116,12 @@ func swarmLocalTaskEnv(serviceID string) ([]string, bool) {
 		}
 		var insp struct {
 			Config struct {
-				Env []string `json:"Env"`
+				Env        []string `json:"Env"`
+				Entrypoint []string `json:"Entrypoint"`
 			} `json:"Config"`
 		}
-		if code, err := dockerAPI("GET", "/containers/"+id+"/json", nil, &insp); err == nil && code == 200 {
+		// A stand-in's own environment is not the workload's.
+		if code, err := dockerAPI("GET", "/containers/"+id+"/json", nil, &insp); err == nil && code == 200 && !slices.Contains(insp.Config.Entrypoint, standinVerb) {
 			return insp.Config.Env, true
 		}
 	}

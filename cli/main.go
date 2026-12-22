@@ -34,6 +34,9 @@ type config struct {
 	// noRepoint: --no-repoint, the command's arguments are left as written
 	// even where they name a path the workload mounts (workloadargs.go).
 	noRepoint bool
+	// noLogs: --no-logs, the command's output is not copied to the log of the
+	// workload it stands in for (sessionlogs.go).
+	noLogs bool
 	// dockerRun: the mounts go to a container (cifs volumes), not to this host.
 	// dockerTargets are the container paths the user's own -v, --mount and
 	// --tmpfs take, which the workload's mounts and files leave alone.
@@ -356,6 +359,7 @@ func coreMain() {
 	attachMounts(&cfg, lead.mounts)
 	attachMountPolicy(&cfg, lead.noMount, lead.noMountList)
 	cfg.noRepoint = lead.noRepoint
+	cfg.noLogs = lead.noLogs
 	if len(cmdArgs) == 0 {
 		fatal("core: no command")
 	}

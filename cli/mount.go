@@ -470,6 +470,9 @@ func mountHelperReady(tr sessionTransport, addr string, budget time.Duration, st
 // helperStatus asks the agent where the helper stands; "" when it cannot say
 // (an agent too old for the verb answers "unknown command", which is no news).
 func helperStatus(tr sessionTransport, m *liveMount, agentPort string) string {
+	if m.share() && standinOf(m.spec.name) != nil {
+		return "" // no helper: the stand-in is up already
+	}
 	out, err := tr.Exec("mount-status " + m.spec.name + " " + m.spec.volume + " " + agentPort)
 	if err != nil || !strings.HasPrefix(out, "status ") {
 		return ""
@@ -575,7 +578,7 @@ func startMounts(cfg config) (func(), error) {
 		tr.Close()
 		return nil, fmt.Errorf("opening the mount session's liveness forward: %w", err)
 	}
-	s := &mountSession{cfg: cfg, tr: tr, live: live}
+	s := &mountSession{cfg: cfg, tr: tr, live: live, kick: make(chan struct{}, 1)}
 	// What the workloads mount, from the agent. On Kubernetes, ONE share per
 	// workload, its files and its volumes (mountshare.go); otherwise, or when
 	// the share cannot be had, each volume under the session dir at its own
@@ -628,6 +631,7 @@ type mountSession struct {
 	tr     sessionTransport
 	live   exposedMapping
 	mounts []*liveMount
+	kick   chan struct{} // the re-provisioner's (rearm)
 	done   atomic.Bool
 	// refused is why a workload's share ends the session rather than falling
 	// back (errNetworkVolumes): the copy and the per-volume mounts would be
@@ -651,7 +655,9 @@ func (s *mountSession) stop() {
 		if m.fw != nil {
 			m.fw.Close()
 		}
-		if out, err := s.tr.Exec("unmount-volume " + m.spec.name + " " + m.spec.volume + " " + s.live.AgentPort()); err != nil || strings.HasPrefix(out, "error:") {
+		if m.share() && standinOf(m.spec.name) != nil {
+			// Served by the stand-in, which goes with the name.
+		} else if out, err := s.tr.Exec("unmount-volume " + m.spec.name + " " + m.spec.volume + " " + s.live.AgentPort()); err != nil || strings.HasPrefix(out, "error:") {
 			info("could not release the mount helper for %s: %s%v", m.spec, out, err)
 		}
 		if m.unmark != nil {
@@ -775,18 +781,20 @@ func (s *mountSession) mountOne(spec mountSpec) error {
 	return nil
 }
 
+// rearm asks for every helper again, without waiting for it.
+func (s *mountSession) rearm() {
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
+}
+
 // armRearm installs the re-provisioner. A reconnect re-allocates the liveness
 // port: every helper is re-provisioned under the new one, or the sweep reaps
 // them within the minute. The hook must not block (see Exposed.OnRearm); the
 // work happens on its own.
 func (s *mountSession) armRearm() {
-	kick := make(chan struct{}, 1)
-	poke := func() {
-		select {
-		case kick <- struct{}{}:
-		default:
-		}
-	}
+	poke, kick := s.rearm, s.kick
 	s.live.OnRearm(poke)
 	// A reconnect between the last helper's start and this hook went unseen:
 	// a mount provisioned under a port that is no longer the session's is

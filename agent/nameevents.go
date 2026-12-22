@@ -81,7 +81,7 @@ func (s *sshServer) announce(fwd *forwardSet, who, command, reply string) {
 		return
 	}
 	switch f[0] {
-	case "serve-name":
+	case "serve-name", standinVerb:
 		if len(f) < 3 {
 			return
 		}
@@ -90,7 +90,7 @@ func (s *sshServer) announce(fwd *forwardSet, who, command, reply string) {
 		// and answer() exits 0 for both, so the reply is the only thing that
 		// tells them apart. Matched the same way the CLI matches it.
 		fields := strings.Fields(reply)
-		if len(fields) == 0 || fields[0] != "dynamic" {
+		if len(fields) == 0 || fields[0] != "dynamic" && fields[0] != standinVerb {
 			return
 		}
 		name, ports := f[1], clusterPorts(f[2])
@@ -106,7 +106,7 @@ func (s *sshServer) announce(fwd *forwardSet, who, command, reply string) {
 			Session: sessionID,
 			Who:     who,
 			Ports:   ports,
-			Parked:  containsWord(fields[1:], "parked"),
+			Parked:  fields[0] == standinVerb || containsWord(fields[1:], "parked"),
 			Since:   time.Now(),
 		}
 		s.post(func() { s.host.Served(ev) })

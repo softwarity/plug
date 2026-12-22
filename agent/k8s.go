@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -764,15 +765,17 @@ var k8sGrantProbes = []k8sGrantProbe{
 		vouches: []string{"discovery.k8s.io/endpointslices:list", "discovery.k8s.io/endpointslices:deletecollection"}},
 	{field: "mount", granted: k8sMountGranted,
 		vouches: []string{"pods:create", "pods:delete", "persistentvolumeclaims:get"}},
+	// Whether a -s takes the workload's own place, a StatefulSet's included.
+	{field: "standin", granted: k8sStandinGranted,
+		vouches: []string{"apps/deployments:get", "apps/deployments:list", "apps/deployments:patch",
+			"apps/statefulsets:get", "apps/statefulsets:list", "apps/statefulsets:patch"}},
 }
 
 // k8sUnprobed are the rules whose absence is already said where it bites,
 // so a probe would add nothing: without services the agent refuses to start,
-// as an agent that admits by approval does without its roster's Secret, and
-// without deployments `plug update` says to update by hand.
+// as an agent that admits by approval does without its roster's Secret.
 var k8sUnprobed = []string{
 	"services:get", "services:list", "services:create", "services:delete", "services:update", "services:patch",
-	"apps/deployments:get", "apps/deployments:list", "apps/deployments:patch",
 	"secrets:get", "secrets:patch",
 }
 
@@ -802,6 +805,12 @@ func k8sMountGranted(ns string) bool {
 // `<user> cannot <verb> resource "<resource>"`.
 func rbacDenied(code int, err error) bool {
 	return code == 403 && err != nil && strings.Contains(err.Error(), "cannot ")
+}
+
+// k8sStandinGranted patches a StatefulSet that does not exist, the rule an
+// older Role lacks: 404 with the right, 403 without.
+func k8sStandinGranted(ns string) bool {
+	return !rbacDenied(k8sMergePatch("/apis/apps/v1/namespaces/"+ns+"/statefulsets/plug-standin-grant-probe", map[string]any{}))
 }
 
 // k8sExecGranted is the same probe for pods/exec: a POST on the exec subresource
@@ -1021,7 +1030,8 @@ func k8sWorkloadSelector(ns, name string) (sel map[string]string, code int, err 
 // name, the environment and the mounts.
 type k8sWorkloadPod struct {
 	Metadata struct {
-		Name string `json:"name"`
+		Name              string `json:"name"`
+		DeletionTimestamp string `json:"deletionTimestamp"`
 	} `json:"metadata"`
 	Status struct {
 		Phase string `json:"phase"`
@@ -1053,6 +1063,11 @@ func k8sPodsSelected(ns string, sel map[string]string) ([]k8sWorkloadPod, int, e
 		}
 		return nil, code, err
 	}
+	// Those that are leaving last: a caller takes the first that runs, and one
+	// being replaced is still running for the length of its grace period.
+	slices.SortStableFunc(pods.Items, func(a, b k8sWorkloadPod) int {
+		return strings.Compare(a.Metadata.DeletionTimestamp, b.Metadata.DeletionTimestamp)
+	})
 	return pods.Items, code, nil
 }
 
@@ -1088,6 +1103,11 @@ func k8sRestoreParked(ns, name string, ann map[string]string, current map[string
 
 func k8sUnserve(name string) {
 	ns := k8sNamespace()
+	if was, err := k8sUnserveStandin(ns, name); err != nil {
+		answer("error: putting back the workload behind %q: %v", name, err)
+	} else if was {
+		answer("ok")
+	}
 	var existing struct {
 		Metadata struct {
 			Labels      map[string]string `json:"labels"`
@@ -1169,6 +1189,7 @@ func k8sServices(ns, selector string) ([]k8sServiceRec, error) {
 // (sweepOrchestrators), and the note belongs to boot (gc), as it says.
 func k8sGC() {
 	ns := k8sNamespace()
+	k8sSweepStandins(ns, time.Now())
 	sweep(func() []sweepItem {
 		list, err := k8sServices(ns, "")
 		if err != nil {

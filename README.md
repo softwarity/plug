@@ -32,9 +32,11 @@ plug -s my-app:8080:3000 npm run start:dev
 - Cluster services by their real names, from your machine: no port-forward, no
   `/etc/hosts` edit, no proxy setting.
 - A name of your own in the cluster: workloads call `my-app:8080` and reach your
-  process. A deployed service with that name is set aside for the session and
-  restored when it ends.
-- On that takeover, the workload's environment, files and volumes on your
+  process. A deployed service with that name is stopped for the session, its
+  queue consumers included, and restored when it ends.
+- Your process's logs in the cluster: while it stands in for a deployed service,
+  what it prints is that service's log, where your collector reads it.
+- With that name, the workload's environment, files and volumes on your
   machine. A path of the pod, in a variable or in your command's arguments,
   names where it is served on your machine: `plug -s ui:443:PORT ng serve --port={PORT}
   --ssl-cert=/etc/tls/tls.crt` serves with the certificate the pod mounts.

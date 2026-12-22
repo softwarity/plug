@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -104,8 +105,7 @@ func runChildEnv(cmdArgs []string, env []string) int {
 	}
 	child.Env = env
 	child.Stdin = os.Stdin
-	child.Stdout = os.Stdout
-	child.Stderr = os.Stderr
+	tun.WireOutput(child)
 	// When plug is the macOS setuid-root helper, this process runs with euid 0 so
 	// it can hold the utun + DNS — but YOUR command must not. Drop the child back to
 	// the human user (no-op on the Linux caps path). See privdrop_unix.go.
@@ -162,7 +162,7 @@ func runChildEnv(cmdArgs []string, env []string) int {
 	}()
 
 	err := child.Wait()
-	if err == nil {
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return 0
 	}
 	if ee, ok := err.(*exec.ExitError); ok {

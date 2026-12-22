@@ -43,6 +43,13 @@ a helper per volume on every backend.
 process ─ OS's own SMB client ─ 127.0.0.1:<port> (plug's forward) ─ tunnel ─ agent ─ helper (SMB server, the volume at /mnt/vol)
 ```
 
+- **A workload that is replaced needs no helper** (since 3.0). `-s` on a
+  deployed name puts a stand-in in its place (`agent/standin*.go`): the
+  workload's own object with plug's binary for a command, its volumes and files
+  still mounted. The same SMB server runs in it, so everything below about the
+  share holds, with one container instead of two. The helper is for a workload
+  that keeps running (`--env-of`, `--mount`) and for one that cannot be
+  replaced (a DaemonSet, a bare pod, one whose controller puts it back).
 - **The helper is the agent's image** (`plug-agent mount-serve`, `agent/mountserve.go`),
   started beside the workload with the volume mounted: a container on the
   agent's network (Docker), a service on the overlay placed on the node of
@@ -176,8 +183,10 @@ process ─ OS SMB client ─ R (one mount) ─ forward ─ tunnel ─ agent ─
   session that declares the service's own secrets and configs, each
   retargeted to its path under liveRoot (owner and mode as declared, mounted
   read-only by Swarm), and its data volumes, on the node of the service's
-  last task. No reader service, no task of the workload needed: one scaled
-  to zero by a takeover, or with no shell, is served the same.
+  last task. No reader service, no task of the workload needed: one with no
+  shell is served the same. A stand-in is dialled at its task's address
+  (`tasks.<alias>`): through the service's own, the share would see the
+  overlay's load balancer connect, which its filter refuses.
 - Nothing to serve (`none`, or an agent with no orchestrator access):
   nothing is mounted, and nothing is copied. There is no other path for a
   workload's files and volumes than its share.

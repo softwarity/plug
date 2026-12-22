@@ -127,6 +127,14 @@ Options:
                          leaves the files as written too. --dockerrun needs
                          none of it: the container has the files at their
                          cluster path.
+      --no-logs          keep your command's output here. By default, while a -s
+                         stands in for a deployed workload, what the command
+                         writes is ALSO that workload's log: what collects it
+                         (OpenTelemetry, Loki, kubectl logs) finds an audit
+                         trail written to stdout where production has it. The
+                         command then writes to a pipe, as in a container, so
+                         some tools leave their colours out; --no-logs gives
+                         it the terminal back.
       --dockerrun        put a CONTAINER in the cluster, not a process:
                            plug -p prod -c --dockerrun docker run my-image
                          Prefixing docker with plug alone cannot work: the
@@ -192,6 +200,8 @@ type options struct {
 	noMountList string
 	// noRepoint: --no-repoint, the command's arguments left as written.
 	noRepoint bool
+	// noLogs: --no-logs, the command's output stays here.
+	noLogs bool
 }
 
 // policy is the environment policy the three flags add up to. The one
@@ -286,6 +296,8 @@ func parseArgs(args []string) (options, []string) {
 			o.envOf = value()
 		case "--no-repoint":
 			o.noRepoint = true
+		case "--no-logs":
+			o.noLogs = true
 		case "--mount":
 			o.mounts = append(o.mounts, value())
 		case "--no-mount":
@@ -449,6 +461,7 @@ type leadingFlags struct {
 	noMount     bool
 	noMountList string
 	noRepoint   bool
+	noLogs      bool
 }
 
 // stripLeadingAll pops what a launcher left at the head of the core's argv
@@ -474,6 +487,9 @@ func stripLeadingAll(args []string) (leadingFlags, []string, error) {
 			}
 		case len(args) >= 1 && args[0] == "--no-repoint":
 			lead.noRepoint = true
+			args = args[1:]
+		case len(args) >= 1 && args[0] == "--no-logs":
+			lead.noLogs = true
 			args = args[1:]
 		case len(args) >= 1 && args[0] == "--no-env":
 			args = args[1:]

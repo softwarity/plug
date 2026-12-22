@@ -97,7 +97,7 @@ export const routes: Routes = [
   {
     path: 'continuous-deployment',
     title: 'plug - CD & GitOps',
-    data: { description: 'plug alongside Argo CD, Flux, Rancher Fleet and operators: why a GitOps controller reverts a takeover, and the setting that lets both coexist.' },
+    data: { description: 'plug alongside Argo CD, Flux, Rancher Fleet and operators: what a GitOps controller does with a workload plug stands in for, and the one rule that lets both coexist.' },
     loadComponent: () =>
       import('./pages/continuous-deployment.component').then((m) => m.ContinuousDeploymentComponent),
   },

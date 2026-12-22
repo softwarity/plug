@@ -53,6 +53,7 @@ type fakeContainer struct {
 	Networks   map[string]*fakeEndpoint
 	Mounts     []dockerMount    // as inspect reports them
 	HostMounts []map[string]any // HostConfig.Mounts as the create carried them
+	LogConfig  map[string]any
 }
 
 type fakeEndpoint struct {
@@ -104,6 +105,7 @@ type fakeEngine struct {
 	// onServiceCreate runs, under mu, after a service is created: the daemon's
 	// scheduler, for a test that needs the service's task to exist.
 	onServiceCreate func(s *fakeService)
+	onServiceUpdate func(s *fakeService)
 }
 
 // newFakeEngine starts the fake and points the agent's Docker client and
@@ -266,6 +268,7 @@ func (fe *fakeEngine) createContainer(w http.ResponseWriter, name string, body m
 		c.Labels[k], _ = v.(string)
 	}
 	hc := anyMap(body["HostConfig"])
+	c.LogConfig = anyMap(hc["LogConfig"])
 	if mode, _ := hc["NetworkMode"].(string); mode != "" {
 		c.Networks[mode] = &fakeEndpoint{}
 	}
@@ -309,6 +312,7 @@ func (fe *fakeEngine) containerOp(w http.ResponseWriter, method, rest string, bo
 			"State":           map[string]any{"Status": c.state(), "Running": c.Running},
 			"Config":          map[string]any{"Image": c.Image, "Labels": c.Labels, "Entrypoint": c.Entrypoint, "Env": c.Env, "User": c.User},
 			"NetworkSettings": map[string]any{"Networks": nets},
+			"HostConfig":      map[string]any{"LogConfig": c.LogConfig},
 			"Mounts":          c.Mounts,
 		})
 	case method == "POST" && op == "start":
@@ -416,6 +420,9 @@ func (fe *fakeEngine) serviceOp(w http.ResponseWriter, method, rest string, q ur
 		}
 		s.Spec = roundTrip(body)
 		s.Version++
+		if fe.onServiceUpdate != nil {
+			fe.onServiceUpdate(s)
+		}
 		jsonReply(w, 200, map[string]any{"Warnings": nil})
 	default:
 		jsonReply(w, 405, apiMsg("method not allowed"))

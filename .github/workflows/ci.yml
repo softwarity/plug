@@ -501,7 +501,7 @@ jobs:
     # markers those jobs wrote, which is the only record that cannot lie: without
     # it the image of 33f8c40 shipped with a red Windows selftest, past a comment
     # promising the opposite.
-    needs: [image-build, image-build-hosted, build, selftest, platforms, ci-shape, e2e-compose, e2e-k8s, e2e-swarm, e2e-arm64, okd]
+    needs: [image-build, image-build-hosted, build, selftest, platforms, ci-shape, e2e-compose, e2e-k8s, e2e-swarm, e2e-arm64, okd, standin]
     if: success() && needs.platforms.outputs.verdict == 'pass' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     # id-token: write is cosign's keyless signature (see the last step): the
@@ -1247,6 +1247,40 @@ jobs:
       - name: plug on MicroShift
         run: scripts/ci/okd.sh "${{ needs.image-build.outputs.image }}"
 
+  # What takes a deployed workload's place, seen from inside the cluster: its
+  # container's log, which is where a collector reads and no leg can, its spec
+  # after the session against its spec before, and the same under a real Argo CD
+  # with self-heal (scripts/ci/standin.sh says it all). Client and cluster on
+  # one runner, no tailnet. Not named e2e-*, for the reason okd is not.
+  standin:
+    name: Stand-in (${{ matrix.family }})
+    needs: [test, image-build]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read # the image under test is on GHCR
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [compose, swarm, kubernetes]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Log in to GHCR
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Install kind
+        if: matrix.family == 'kubernetes'
+        run: scripts/ci/install-kind.sh
+      - name: The stand-in on ${{ matrix.family }}
+        run: scripts/ci/standin.sh "${{ matrix.family }}" "${{ needs.image-build.outputs.image }}"
+
   e2e-arm64:
     needs: [test, selftest, start-cluster, build-clients]
     permissions:
@@ -1337,7 +1371,7 @@ jobs:
   # before getting here go too, past two days (scripts/ci/ghcr-cleanup.sh).
   ghcr-cleanup:
     name: delete this run's test images from GHCR
-    needs: [start-cluster, image-build, image-build-hosted, image, okd, kill-compose, kill-k8s, kill-swarm]
+    needs: [start-cluster, image-build, image-build-hosted, image, okd, standin, kill-compose, kill-k8s, kill-swarm]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:

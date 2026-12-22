@@ -236,10 +236,13 @@ plug pubkey -p my-app</app-code>
     <p>
       Names, environments and mounts need a broad grant. On Docker and Swarm the agent needs the
       Docker socket, which is root on the host: it creates and removes signposts, reads a workload's
-      environment, starts the mount helper and refreshes its own deployment, but the capability it
+      environment, puts a stand-in in the place of a workload, starts the mount helper and refreshes its own deployment, but the capability it
       holds is the whole API. On Kubernetes the Role is namespace-scoped, and includes
-      <code>pods/exec</code> and <code>pods create</code>: in effect, every secret the namespace's
-      pods have resolved. The <a routerLink="/kubernetes">Kubernetes page</a> says which feature
+      <code>pods/exec</code>, <code>pods create</code> and the right to patch its Deployments and
+      StatefulSets: in effect, every secret the namespace's pods have resolved, and what they run.
+      A stand-in runs with the workload's own service account, uid and mounts, nothing added; the
+      session proves itself to it with a token drawn for that session, and its files are served
+      only to the agent, under a password drawn the same way. The <a routerLink="/kubernetes">Kubernetes page</a> says which feature
       needs which rule. Neither grant is optional, so mount the socket or apply the Role on a dev
       cluster only.
     </p>

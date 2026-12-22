@@ -31,7 +31,7 @@ do_takeover() {
   # what this cell asserts.
   local tko_stop; tko_stop="$(stop_file takeover)"
   "$PLUG" --host "$ip" --port "$port" -s "$tname:$tport:18096" \
-    "$root/echo-local$ext" -addr 127.0.0.1:18096 -text "local-$tname" -ttl 75s -stop-file "$tko_stop" >/tmp/takeover.out 2>&1 &
+    "$root/echo-local$ext" -addr 127.0.0.1:18096 -text "local-$tname" -ttl 100s -stop-file "$tko_stop" >/tmp/takeover.out 2>&1 &
   local tko_pid=$! during="" t0=$(date +%s)
   # 75s, not 36: the ten reads below are ten `plug curl` sessions of a second
   # or two each, after the wait for the first local answer. At 36s the session
@@ -39,7 +39,8 @@ do_takeover() {
   # tail of the ten read "deployed" - which looks exactly like a split route
   # and is not one. Every answer is stamped with its second for that reason.
   sleep 8 # arm + park + end-to-end verify
-  retry_until 3 3 "local-$tname" probe; during="$ru_out"
+  # The deployed workload is given the time to stop before ours starts.
+  retry_until 10 3 "local-$tname" probe; during="$ru_out"
   # A session that ended on its own before its reads is the failure to read
   # first: its teardown is what puts the deployed workload back.
   local tko_gone=""
@@ -47,11 +48,11 @@ do_takeover() {
   # Once the name answers at all, every read must be ours (see assert_all for
   # the split route this caught). Up to ten, but only while the session is
   # certainly alive: a read costs 8s on a Windows runner, so ten of them
-  # outlive the 75s echo. Reads stop at 60s, and at least five must have fitted.
+  # outlive the 100s echo. Reads stop at 85s, and at least five must have fitted.
   local seq_during=""
   if [ "$during" = "local-$tname" ]; then
     aa_clock=$t0
-    assert_all probe "local-$tname" 10 "deployed- local-" $((t0 + 60)) 5 || during="$aa_why"
+    assert_all probe "local-$tname" 10 "deployed- local-" $((t0 + 85)) 5 || during="$aa_why"
     seq_during="$aa_seq"
   fi
   # Not ours: ask the same prober, at once, which cluster it stands in. Cluster
@@ -69,7 +70,7 @@ do_takeover() {
   # The reads are in: end the session the natural way (the ttl is the bound
   # for a runner where they take a minute, not a wait for every leg).
   : > "$tko_stop"
-  wait_bg "$tko_pid" "the takeover session (ends on its -stop-file, or its -ttl)" 120
+  wait_bg "$tko_pid" "the takeover session (ends on its -stop-file, or its -ttl)" 150
 
   # Session over: the deployed service must be back (its container restarts),
   # and it alone: ten reads, all deployed, or the restore left our route in.

@@ -41,7 +41,7 @@ do_orphan() {
     "$root/echo-local$ext" -addr 127.0.0.1:18098 -text "orphan-$tname" -ttl 120s >/tmp/orphan.out 2>&1 &
   local or_pid=$! during=""
   sleep 8 # arm + park + end-to-end verify
-  retry_until 3 3 "orphan-$tname" probe; during="$ru_out"
+  retry_until 10 3 "orphan-$tname" probe; during="$ru_out"
   if [ "$during" != "orphan-$tname" ]; then
     hard_kill_tree "$or_pid"; wait "$or_pid" 2>/dev/null || true
     echo "--- orphan FAIL - the takeover never answered: prober said '${during:-nothing}' (want orphan-$tname)"

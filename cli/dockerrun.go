@@ -330,6 +330,27 @@ func dockerServerArch() (string, error) {
 // plus the container's start.
 const sidecarReadyWait = 30 * time.Second
 
+// sidecarStandinWait is that bound with a -s: the workload it takes the place
+// of is given its grace period to finish, and the stand-in the time to start.
+const sidecarStandinWait = 4 * time.Minute
+
+// sidecarHolds: the hold itself is among the container's processes. Not merely
+// its verb, which is also the end of the core's own command line from the first
+// instant, tunnel or not: the hold's line names the binary once, the core's
+// twice.
+func sidecarHolds(top string) bool {
+	for _, l := range strings.Split(top, "\n") {
+		f := strings.Fields(l)
+		if len(f) == 0 || f[len(f)-1] != sidecarHoldVerb {
+			continue
+		}
+		if strings.Count(l, sidecarBinPfx) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
 // sidecarStopWait bounds the sidecar's own teardown once its stdin is closed:
 // the goodbye to the agent, the names withdrawn, a parked workload put back.
 // Past it the container is removed regardless, as it always was.
@@ -406,6 +427,11 @@ func startDockerSidecar(cfg config, netFlags []string, plugFlags []string) (stri
 
 	cmd := dockerCommand(sidecarArgs(cfg, netFlags, plugFlags, arch, name, image, owner)...)
 	ownProcessGroup(cmd)
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	id := thisStandinID()
+	cmd.Env = append(cmd.Env, standinSessionEnv+"="+id.session, standinTokenEnv+"="+id.token)
 	hold, err := cmd.StdinPipe()
 	if err != nil {
 		return "", nil, refused("", err)
@@ -426,9 +452,13 @@ func startDockerSidecar(cfg config, netFlags []string, plugFlags []string) (stri
 		_ = dockerCommand("rm", "-f", name).Run()
 	}
 
-	deadline := time.Now().Add(sidecarReadyWait)
+	wait := sidecarReadyWait
+	if containsString(plugFlags, "-s") {
+		wait = sidecarStandinWait
+	}
+	deadline := time.Now().Add(wait)
 	for time.Now().Before(deadline) {
-		if top, err := dockerCommand("top", name).Output(); err == nil && strings.Contains(string(top), sidecarHoldVerb) {
+		if top, err := dockerCommand("top", name).Output(); err == nil && sidecarHolds(string(top)) {
 			return name, stop, nil
 		}
 		select {
@@ -638,6 +668,9 @@ func sidecarArgs(cfg config, netFlags []string, plugFlags []string, arch, name, 
 		"--device", "/dev/net/tun:/dev/net/tun",
 		"-e", "PLUG_CORE=1",
 		"-e", "PLUG_CORE_SIDECAR=1", // the session says it holds a container
+		// The stand-in it puts in place is the CLI's too (attachStandins). By
+		// name: the values are in the docker CLI's environment.
+		"-e", standinSessionEnv, "-e", standinTokenEnv,
 		"-e", "PLUG_CORE_HOST="+sidecarAgentHost(cfg.host),
 		"-e", "PLUG_CORE_PORT="+cfg.port,
 		"-e", sidecarHoldStdinEnv+"=1",
@@ -659,7 +692,7 @@ func sidecarArgs(cfg config, netFlags []string, plugFlags []string, arch, name, 
 	if cfg.key != "" {
 		args = append(args, "-v", cfg.key+":/plug/key:ro", "-e", "PLUG_CORE_KEY=/plug/key")
 	}
-	plugBin := "/opt/plug/bin/plug-linux-" + arch
+	plugBin := sidecarBinPfx + arch
 	args = append(args, "--entrypoint", plugBin, image)
 	// -s and -c are the user's, forwarded rather than swallowed. A container in a
 	// cluster is a member of it exactly as a process is, so the rule that a member
@@ -676,6 +709,9 @@ func sidecarArgs(cfg config, netFlags []string, plugFlags []string, arch, name, 
 // main(), and harmless whoever runs it: it takes no argument, touches nothing,
 // and waits.
 const sidecarHoldVerb = "__plug-hold"
+
+// sidecarBinPfx, the architecture after it, is where the image has plug.
+const sidecarBinPfx = "/opt/plug/bin/plug-linux-"
 
 // sidecarHold waits for the INT or TERM the core forwards when the session
 // ends, or, when the CLI holds its stdin (sidecarHoldStdinEnv), for that stdin
@@ -755,6 +791,15 @@ func runDockerRun(cfg config, cmdArgs []string, exposes []string, client bool) i
 	}
 	defer stop()
 
+	// The stand-ins the sidecar put in the workloads' place: their files are
+	// served from there, and the container's output goes to their log.
+	detach, err := attachStandins(cfg, exposes)
+	if err != nil {
+		info("%v", err)
+		return 1
+	}
+	defer detach()
+
 	// The workload's environment and mounted files, projected into the user's
 	// container as --env-file and -v. Built on THIS host: the sidecar holds only
 	// the datapath, so its own env never reaches the container. The files temp
@@ -780,7 +825,9 @@ func runDockerRun(cfg config, cmdArgs []string, exposes []string, client bool) i
 	// container is started by the CLI running as the user, with the user's
 	// $PATH and ~/.docker, like every other docker call here (dockerCommand).
 	cmd := dockerCommand(full[1:]...)
-	cmd.Stdin, cmd.Stdout = os.Stdin, os.Stdout
+	startSessionLogs(cfg, nil)
+	tun.WireOutput(cmd)
+	cmd.Stdin = os.Stdin
 	// The multi-line values, carried by the docker CLI's own environment and
 	// named in the env file by a bare KEY line (dockerProjectionFlags). Added
 	// to the environment dockerCommand chose, which is nil when nothing was
@@ -793,7 +840,7 @@ func runDockerRun(cfg config, cmdArgs []string, exposes []string, client bool) i
 		cmd.Env = append(env, cliEnv...)
 	}
 	var errBuf strings.Builder
-	cmd.Stderr = &teeWriter{to: os.Stderr, into: &errBuf}
+	cmd.Stderr = &teeWriter{to: tun.Stderr, into: &errBuf}
 	// The contract runChildEnv keeps for a process, kept here for the docker
 	// CLI: a Ctrl-C reaches the whole foreground group, the CLI included, which
 	// passes it to the container; plug survives it and waits, so the teardown
@@ -813,7 +860,9 @@ func runDockerRun(cfg config, cmdArgs []string, exposes []string, client bool) i
 				}
 			}
 		}()
-		err = cmd.Wait()
+		if err = cmd.Wait(); errors.Is(err, exec.ErrWaitDelay) {
+			err = nil
+		}
 	}
 	if err != nil {
 		if why := explainDockerRefusal(errBuf.String()); why != "" {
@@ -826,7 +875,7 @@ func runDockerRun(cfg config, cmdArgs []string, exposes []string, client bool) i
 // teeWriter passes the child's stderr through untouched and keeps a copy, so a
 // docker refusal can be explained without swallowing what docker said.
 type teeWriter struct {
-	to   *os.File
+	to   io.Writer
 	into *strings.Builder
 }
 

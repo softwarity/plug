@@ -203,9 +203,14 @@ import { RouterLink } from '@angular/router';
       session (Kubernetes, via a Services-and-their-endpoints role) - created on <code>-s</code>, removed when the session ends, and
       re-provisioned automatically after a reconnect, with no stack redeploy. plug verifies the whole
       loop at startup through the cluster's own DNS. A <strong>deployed</strong> service owning the
-      name is <strong>parked</strong> for the session (containers stopped / Swarm scaled to 0 / k8s
-      Service repointed) and <strong>restored on exit</strong> - your process substitutes for it,
-      and <strong>inherits its environment</strong>: the parked workload's variables, secrets
+      name is <strong>stopped</strong> for the session and a <strong>stand-in</strong> runs in its
+      place: the same Deployment, StatefulSet or Swarm service with plug's binary for a command, or a
+      container beside the stopped one on Compose. It relays the ports, serves the files and
+      volumes over SMB and writes your command's output to its own log; what to serve and with which
+      credential reaches it over the tunnel, not in the workload's spec. A receipt on the object
+      holds what was changed, and the workload is <strong>restored on exit</strong> field by field.
+      Your process substitutes for it,
+      and <strong>inherits its environment</strong>: that workload's variables, secrets
       included as the pod already had them, are handed to your command, <strong>the cluster's value
       winning</strong> over whatever the shell or a <code>.env</code> left inherited (so the process
       behaves as in the cluster), the container's own plumbing (<code>PATH</code>,

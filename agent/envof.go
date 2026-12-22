@@ -100,7 +100,9 @@ func envLines(raw []string) []string {
 func procEnviron(b []byte) []string {
 	var out []string
 	for _, kv := range strings.Split(string(b), "\x00") {
-		if kv != "" {
+		// What a stand-in's container carries for itself is not the workload's,
+		// and its token is nobody else's business.
+		if kv != "" && !strings.HasPrefix(kv, standinEnvPrefix) {
 			out = append(out, kv)
 		}
 	}
