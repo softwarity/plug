@@ -184,8 +184,8 @@ process ─ OS SMB client ─ R (one mount) ─ forward ─ tunnel ─ agent ─
   retargeted to its path under liveRoot (owner and mode as declared, mounted
   read-only by Swarm), and its data volumes, on the node of the service's
   last task. No reader service, no task of the workload needed: one with no
-  shell is served the same. A stand-in is dialled at its task's address
-  (`tasks.<alias>`): through the service's own, the share would see the
+  shell is served the same. The agent dials it at its task's address
+  (`tasks.<alias>`, a name the client never sees): through the service's own, the share would see the
   overlay's load balancer connect, which its filter refuses.
 - Nothing to serve (`none`, or an agent with no orchestrator access):
   nothing is mounted, and nothing is copied. There is no other path for a

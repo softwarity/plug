@@ -53,7 +53,7 @@ func TestSwarmStandinRoundTrip(t *testing.T) {
 	liveSessions(t, "shop_plug.1.task1:41017")
 	before := fe.rawSpec(web.ID)
 	said := verbReply(t, func() { swarmStandin("web", webPairs("41017"), sessA, tokA, nil, self) })
-	for _, want := range []string{"stand-in workload=service/shop_web port=14450", " share-host=tasks.", " host=10.0.1.9", " relay=80=shop_plug.1.task1:41017", " file=/run/secrets/tls", " volume=/data"} {
+	for _, want := range []string{"stand-in workload=service/shop_web port=14450", " share-host=plug-mnt-", " host=10.0.1.9", " relay=80=shop_plug.1.task1:41017", " file=/run/secrets/tls", " volume=/data"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("%q lacks %q", said, want)
 		}

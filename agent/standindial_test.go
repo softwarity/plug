@@ -2,15 +2,24 @@ package agent
 
 import "testing"
 
-// A stand-in on Swarm is asked for by its task, and is still a helper: the
-// port the client is told becomes the one it listens on.
-func TestMountDialPortOfASwarmTask(t *testing.T) {
-	for host, want := range map[string]string{
-		"plug-mnt-web-1": "1445", swarmTasksPfx + "plug-mnt-web-1": "1445",
-		"nas": "445", swarmTasksPfx + "nas": "445",
-	} {
-		if got := mountDialPort(host, "445"); got != want {
-			t.Errorf("%s: port %s, want %s", host, got, want)
-		}
+// A share on Swarm is dialled at its task's address, past the service's
+// virtual one, and the client never sees that name. Would have caught:
+// share-host=tasks.<name>, which Windows cannot put in a UNC path.
+func TestAShareOnSwarmIsDialledAtItsTask(t *testing.T) {
+	fe := newFakeEngine(t)
+	fe.setSwarm(true)
+	was := swarmTaskIP
+	t.Cleanup(func() { swarmTaskIP = was })
+	ip := "10.0.1.9"
+	swarmTaskIP = func(string) string { return ip }
+	if got := mountDialAddr("plug-mnt-web-1", "445"); got != "10.0.1.9:1445" {
+		t.Errorf("got %s, want the task's address on the listen port", got)
+	}
+	if got := mountDialAddr("nas", "445"); got != "nas:445" {
+		t.Errorf("no share of plug's: got %s, want it dialled as asked", got)
+	}
+	ip = ""
+	if got := mountDialAddr("plug-mnt-web-1", "445"); got != "plug-mnt-web-1:1445" {
+		t.Errorf("no task known: got %s, want the name", got)
 	}
 }

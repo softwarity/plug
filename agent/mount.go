@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -109,9 +110,9 @@ func mountHelperName(name, volume, agentPort string) string {
 // mountDialPort is the port the agent dials for a destination a client asked
 // for: a mount helper's announced port becomes the one it listens on, anything
 // else is left alone. A helper is known by its name, the prefix every one of
-// them carries, a Swarm stand-in's asked for by its task (swarmTasksPfx).
+// them carries.
 func mountDialPort(host, port string) string {
-	if port == mountHelperPort && strings.HasPrefix(strings.TrimPrefix(host, swarmTasksPfx), mountHelperPfx) {
+	if port == mountHelperPort && strings.HasPrefix(host, mountHelperPfx) {
 		return strconv.Itoa(smbListenPort)
 	}
 	return port
@@ -126,6 +127,12 @@ func mountDialPort(host, port string) string {
 // own. The Service stays: it is the name the cluster resolves, the one the
 // client is given, and what the Windows SMB client asks for on 445. A pod
 // that cannot be read is dialled by that name, as before.
+//
+// On Swarm it is reached at its TASK's address for the same reason: a stand-in
+// is the workload's own service, which has a virtual address, and through it
+// the share would see the network's load balancer connect. The client is told
+// the plain name all the same: Windows puts it in a UNC path, where
+// "tasks.<name>" is not found (System error 67).
 func mountDialAddr(host, port string) string {
 	if p := mountDialPort(host, port); p != port {
 		if k8sAvailable() {
@@ -134,9 +141,27 @@ func mountDialAddr(host, port string) string {
 			}
 			return net.JoinHostPort(host, port) // the Service maps 445 to the listen port
 		}
+		if swarmManager() {
+			if ip := swarmTaskIP(host); ip != "" {
+				return net.JoinHostPort(ip, p)
+			}
+		}
 		return net.JoinHostPort(host, p)
 	}
 	return net.JoinHostPort(host, port)
+}
+
+// swarmTaskIP is the address of a service's task, past the service's virtual
+// one, "" when Docker's resolver knows none under that name. A var so a test
+// can answer for that resolver.
+var swarmTaskIP = func(name string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupHost(ctx, swarmTasksPfx+name)
+	if err != nil || len(ips) == 0 {
+		return ""
+	}
+	return ips[0]
 }
 
 // k8sHelperPodIP is a helper pod's address, "" when it has none yet or

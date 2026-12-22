@@ -396,9 +396,7 @@ func swarmStandin(name string, pairs []portPair, session, token string, leaveOut
 	if note != "" {
 		plan.notes = append(plan.notes, note)
 	}
-	// The task's own address, not the service's: through the latter the share
-	// would see the network's load balancer connect, which its filter refuses.
-	answer("%s", standinReply("service/"+own.name, swarmTasksPfx+alias, ips, mountAllow(self.addrs()...), askedPorts(pairs), self.relayTarget(), pairs, plan))
+	answer("%s", standinReply("service/"+own.name, alias, ips, mountAllow(self.addrs()...), askedPorts(pairs), self.relayTarget(), pairs, plan))
 }
 
 func anyStringsOf(v any) []string {
