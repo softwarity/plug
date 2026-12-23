@@ -16,39 +16,37 @@ import { CodeComponent } from '../code/code.component';
       deployed, are untouched.
     </p>
 
-    <h3>What plug changes, and what a controller does about it</h3>
+    <h3>One rule: leave what plug writes alone</h3>
     <p>
       A controller's job is to keep the cluster equal to what a repository declares. For the length
       of a session, plug edits one object: the <strong>Deployment</strong> or
       <strong>StatefulSet</strong> behind the name, whose pods it replaces with a stand-in
-      (<a routerLink="/kubernetes" fragment="stand-in">what that is</a>). The Service is not
-      touched. In the workload, plug <strong>adds</strong> an init container, a volume and an
-      annotation, which a controller leaves alone since the repository does not declare them, and
-      sets the container's <code>command</code>. So everything comes down to one question:
-      <strong>does your chart declare <code>command</code>?</strong>
+      (<a routerLink="/kubernetes" fragment="stand-in">what that is</a>). The Service is not touched.
+    </p>
+    <p>
+      The API server records who wrote each field, and everything plug writes is under the name
+      <code>plug</code>. So there is one thing to tell the controller, whatever your chart declares:
+      <strong>ignore what <code>plug</code> writes</strong>. Set it once, and there is no list of
+      fields to keep up to date.
     </p>
     <table>
       <thead>
-        <tr><th scope="col">Your chart</th><th scope="col">What happens</th><th scope="col">What to set</th></tr>
+        <tr><th scope="col">Controller</th><th scope="col">What to set</th></tr>
       </thead>
       <tbody>
-        <tr>
-          <td>does not declare <code>command</code>: the image's own runs</td>
-          <td>The session holds through every sync, self-heal on. The application stays
-            <em>Synced</em>.</td>
-          <td><strong>nothing</strong></td>
-        </tr>
-        <tr>
-          <td>declares <code>command</code></td>
-          <td>The controller puts it back within seconds. plug says so, with the reason.</td>
-          <td>the rule below</td>
-        </tr>
+        <tr><td><a routerLink="/continuous-deployment" fragment="argo-cd">Argo CD</a></td>
+          <td>that very rule, once for every application</td></tr>
+        <tr><td><a routerLink="/continuous-deployment" fragment="flux">Flux</a></td>
+          <td>an annotation that pauses the workload</td></tr>
+        <tr><td><a routerLink="/continuous-deployment" fragment="fleet">Rancher Fleet</a></td>
+          <td>nothing unless the bundle corrects drift; it has no such rule, only a list of fields</td></tr>
+        <tr><td><a routerLink="/continuous-deployment" fragment="crossplane">Crossplane, operators</a></td>
+          <td>observe the object, or suspend the operator</td></tr>
       </tbody>
     </table>
     <p>
-      <code>args</code> are left as they are, so a chart that only declares <code>args</code> is in
-      the first line. A new image deployed during a session is taken in: the stand-in stays, and
-      the new version is what comes back at the end.
+      A new image deployed during a session is taken in: the stand-in stays, and the new version is
+      what comes back at the end.
     </p>
 
     <h3>How it shows up</h3>
@@ -92,34 +90,8 @@ manager "plug" writes</app-code>
 
     <h3 id="argo-cd">Argo CD</h3>
     <p>
-      Tell the Application to leave what plug writes alone. The API server records who wrote each
-      field, and plug writes under the name <code>plug</code>:
-    </p>
-    <app-code lang="yaml">spec:
-  ignoreDifferences:
-    - group: apps
-      kind: Deployment        # and a second entry for StatefulSet if you have some
-      managedFieldsManagers: [plug]
-  syncPolicy:
-    syncOptions:
-      - RespectIgnoreDifferences=true</app-code>
-    <p>
-      <strong>Both parts are needed.</strong> The first keeps self-heal from undoing the session;
-      without the second, any other sync of the application, a commit that has nothing to do with
-      this workload, writes the command back.
-    </p>
-    <p>
-      The rule costs nothing between sessions: when one ends, plug puts the fields back under
-      another name, so nothing is <code>plug</code>'s any more and the next change of
-      <code>command</code> in git is deployed as ever. That is why it names plug rather than the
-      field: a rule on <code>.spec.template.spec.containers[].command</code> would hold back your
-      own changes too.
-    </p>
-    <p>
-      This lives in the <code>Application</code> object (a CRD, usually in the <code>argocd</code>
-      namespace), <strong>not in the chart</strong>. On a cluster where plug is used routinely, the
-      first part can be set once for every application in the <code>argocd-cm</code> ConfigMap; the
-      sync option stays per Application:
+      Once for every application, in the <code>argocd-cm</code> ConfigMap
+      (<code>configs.cm</code> in the values of the argo-cd Helm chart):
     </p>
     <app-code lang="yaml">apiVersion: v1
 kind: ConfigMap
@@ -131,6 +103,32 @@ data:
     managedFieldsManagers: [plug]
   resource.customizations.ignoreDifferences.apps_StatefulSet: |
     managedFieldsManagers: [plug]</app-code>
+    <p>
+      And in each <code>Application</code>, or in the <code>ApplicationSet</code> that makes them:
+    </p>
+    <app-code lang="yaml">spec:
+  syncPolicy:
+    syncOptions:
+      - RespectIgnoreDifferences=true</app-code>
+    <p>
+      <strong>Both parts are needed.</strong> The first keeps self-heal from undoing the session;
+      without the second, any other sync of the application, a commit that has nothing to do with
+      this workload, undoes it. With both, the application stays <em>Synced</em> during a session.
+    </p>
+    <p>
+      The rule costs nothing between sessions: when one ends, plug puts the fields back under
+      another name, so nothing is <code>plug</code>'s any more and the next change in git is
+      deployed as ever.
+    </p>
+    <p>
+      To set it for one application only, the same rule goes in its <code>Application</code>, not in
+      the chart:
+    </p>
+    <app-code lang="yaml">spec:
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment        # and a second entry for StatefulSet if you have some
+      managedFieldsManagers: [plug]</app-code>
     <div class="callout">
       <strong>Coming from plug 2.x?</strong> The rule was on the <code>Service</code>
       (<code>/spec/selector</code>, <code>/spec/ports</code>), which plug no longer edits for a
@@ -138,18 +136,16 @@ data:
       else (a DaemonSet, a bare pod), which plug still serves by repointing their Service.
     </div>
     <p>
-      The Argo CD cases of this page, a chart without <code>command</code>, one with it and the
-      rule, one with it and no rule, are played against a real Argo CD with self-heal on every push
-      of plug.
+      Played against a real Argo CD with self-heal on every push of plug: the rule on a chart that
+      declares <code>command</code>, the rule on one that declares probes over HTTPS and by a
+      command, and no rule.
     </p>
 
-    <h3>Flux</h3>
+    <h3 id="flux">Flux</h3>
     <p>
-      Not played in plug's CI: what follows is Flux's documented behaviour applied to what plug
-      writes. Flux applies server-side, which leaves the fields it does not declare to whoever
-      wrote them, so a chart without <code>command</code> should need nothing. For one that
-      declares it, Flux takes the instruction <strong>on the resource itself</strong>, so here the
-      chart <em>is</em> the right place:
+      Not played in plug's CI: what follows is Flux's documented behaviour. Flux takes the
+      instruction <strong>on the resource itself</strong>, so here the chart <em>is</em> the right
+      place:
     </p>
     <app-code lang="yaml">metadata:
   annotations:
@@ -161,12 +157,13 @@ data:
       or carried by the <code>Kustomization</code> with <code>spec.patches</code>.
     </p>
 
-    <h3>Rancher Fleet</h3>
+    <h3 id="fleet">Rancher Fleet</h3>
     <p>
       Not played in plug's CI either. Fleet only puts a drifted object back when the bundle asks
-      for it (<code>correctDrift.enabled: true</code>); otherwise it shows the bundle as
-      <em>Modified</em> during the session. To keep it quiet, compare without the command, in
-      <code>fleet.yaml</code>:
+      for it (<code>correctDrift.enabled: true</code>): leave that off where plug is used, and the
+      session holds; the bundle shows as <em>Modified</em> meanwhile. Fleet cannot be told to
+      ignore a writer, only fields one by one, so a bundle that must correct drift lists those of
+      your chart that plug changes, in <code>fleet.yaml</code>:
     </p>
     <app-code lang="yaml">diff:
   comparePatches:
@@ -174,11 +171,19 @@ data:
       kind: Deployment
       name: orders
       namespace: my-namespace
-      operations:
+      operations:             # only those your chart declares
         - op: remove
-          path: /spec/template/spec/containers/0/command</app-code>
+          path: /spec/template/spec/containers/0/command
+        - op: remove
+          path: /spec/template/spec/containers/0/startupProbe
+        - op: remove
+          path: /spec/template/spec/containers/0/readinessProbe
+        - op: remove
+          path: /spec/template/spec/containers/0/livenessProbe
+        - op: remove
+          path: /spec/template/spec/containers/0/lifecycle</app-code>
 
-    <h3>Crossplane and bespoke operators</h3>
+    <h3 id="crossplane">Crossplane and bespoke operators</h3>
     <p>
       When a workload is managed as a Crossplane <code>Object</code>, switching that resource to
       <code>managementPolicies: ["Observe"]</code> stops it being re-applied. An operator written

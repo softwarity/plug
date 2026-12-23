@@ -462,6 +462,11 @@ func k8sStandinWhere(ns, name, session string, leaveOut map[string]bool) {
 		if note != "" {
 			plan.notes = append(plan.notes, note)
 		}
+		c := containerNamed(podTemplateSpec(obj), h.receipt.Container)
+		if slices.ContainsFunc(h.receipt.Changed, func(s standinChange) bool { return !s.holds(c) }) {
+			plan.notes = append(plan.notes, "what manages the "+h.ref.String()+" (Argo CD, Flux...) undid some of what plug wrote in it, "+
+				"which restarts its pods: tell it to leave what the field manager \""+fieldsOfSession+"\" writes")
+		}
 		answer("%s", standinReply(h.ref.object(), standinShareName(name, session), ips, mountAllow(k8sSelfIP()), nil, k8sSelfIP(), nil, plan))
 	}
 	answer("error: none: this session holds no stand-in for %q", name)

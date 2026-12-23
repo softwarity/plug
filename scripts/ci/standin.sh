@@ -19,8 +19,8 @@
 #   - the session ended, or killed with -9: the workload is back, its spec
 #     identical to the byte, and it consumes again.
 # On compose: a container as the member (--dockerrun). On kubernetes: the same
-# under Argo CD with self-heal, for a chart that declares no command, one that
-# does, and one whose Application ignores it.
+# under Argo CD with self-heal: told to ignore what plug writes, for a chart that
+# declares the command and one whose probes plug has to change, and not told.
 set -euo pipefail
 
 FAMILY=${1:?usage: standin.sh <compose|swarm|kubernetes> <image>}
@@ -252,9 +252,18 @@ kind_load() { # as in k8s-serve.sh: this machine's platform only
   kind load image-archive --name $NAME "$WORK/images.tar" >/dev/null 2>&1
   rm -f "$WORK/images.tar"
 }
-orders_yaml() { # orders_yaml <with|without>: the chart's command, or none
+# orders_yaml <with|without>: the chart declares the command and probes plug
+# answers as they are, or leaves the command to the image and declares what plug
+# has to change: probes over TLS and by a command, a hook, and the timings of an
+# application that is slow to start.
+orders_yaml() {
   local image=$BUSYBOX command="command: [\"sh\", \"-c\", '$WORKLOAD']"
-  [ "$1" = with ] || { image=orders:e2e command=""; }
+  local probes='readinessProbe: {httpGet: {path: /, port: web}, periodSeconds: 2}
+          livenessProbe: {httpGet: {path: /, port: web}, periodSeconds: 5}'
+  [ "$1" = with ] || { image=orders:e2e command="" probes='startupProbe: {httpGet: {path: /, port: 8443, scheme: HTTPS}, periodSeconds: 5, failureThreshold: 12}
+          readinessProbe: {httpGet: {path: /, port: 8443, scheme: HTTPS}, initialDelaySeconds: 5, periodSeconds: 10}
+          livenessProbe: {exec: {command: [wget, -qO-, "http://localhost:8080/"]}, periodSeconds: 5}
+          lifecycle: {postStart: {exec: {command: [touch, /tmp/started]}}}'; }
   cat <<YML
 apiVersion: v1
 kind: Secret
@@ -286,8 +295,7 @@ spec:
           $command
           ports: [{name: web, containerPort: 8080}]
           env: [{name: DATA_DIR, value: /data}, {name: CA, value: /etc/tls/ca.pem}, {name: GREETING, value: hi}]
-          readinessProbe: {httpGet: {path: /, port: web}, periodSeconds: 2}
-          livenessProbe: {httpGet: {path: /, port: web}, periodSeconds: 5}
+          $probes
           volumeMounts: [{name: data, mountPath: /data}, {name: tls, mountPath: /etc/tls}]
       volumes:
         - {name: data, persistentVolumeClaim: {claimName: orders-data}}
@@ -306,7 +314,8 @@ agent_yaml() {
 }
 kubernetes_up() {
   docker tag "$IMAGE" softwarity/plug:e2e
-  printf 'FROM %s\nCMD ["sh", "-c", %s]\n' "$BUSYBOX" "$(jq -Rn --arg c "$WORKLOAD" '$c')" | docker build -q -t orders:e2e - >/dev/null
+  printf 'FROM alpine:latest\nRUN apk add --no-cache busybox-extras openssl && openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=orders -keyout /key.pem -out /cert.pem\nCMD ["sh", "-c", %s]\n' \
+    "$(jq -Rn --arg c "openssl s_server -quiet -www -accept 8443 -key /key.pem -cert /cert.pem & $WORKLOAD" '$c')" | docker build -q -t orders:e2e - >/dev/null
   kind create cluster --name $NAME --wait 120s >/dev/null 2>&1 || die "kind did not come up"
   kind_load softwarity/plug:e2e orders:e2e $BUSYBOX
   agent_yaml | k apply -f - >/dev/null
@@ -339,8 +348,7 @@ clean() { [ -z "$(leftovers)" ]; }
 ticks() { grep -o 'audit: tick [0-9]*' "$WORK/session.out" | tail -1; }
 now_logged() { local t; t=$(ticks); sleep 2; log_has "$t"; }
 
-took() { # the delay the takeover cost, as plug said it
-  local d
+took() { # the delay the takeover cost, as plug said it, left in d
   d=$(sed -n 's/.*taking the place of orders: done (\([0-9.]*\)s).*/\1/p' "$WORK/session.out" | head -1)
   said 'took the place of orders' || die "plug did not say that it took the place of orders"
   d=${d:-under 1} # too short for plug to report on
@@ -477,6 +485,7 @@ argo_install() {
   kubectl -n argocd apply --server-side -f "$WORK/argo.yaml" >/dev/null
   # What syncs, and nothing else: no UI, no login, no notifications.
   kubectl -n argocd scale --replicas=0 deploy/argocd-server deploy/argocd-dex-server deploy/argocd-notifications-controller deploy/argocd-applicationset-controller >/dev/null
+  kubectl wait --for=condition=Established --timeout=60s crd/appprojects.argoproj.io crd/applications.argoproj.io >/dev/null
   # The server, off, is what creates the default project.
   kubectl apply -f - >/dev/null <<'YML'
 apiVersion: argoproj.io/v1alpha1
@@ -556,6 +565,24 @@ argo_case() { # argo_case <namespace> <path> <ignore> <node port>
 }
 
 if [ "$FAMILY" = kubernetes ]; then
+  say "a gRPC probe"
+  k apply -f - >/dev/null <<'YML'
+apiVersion: v1
+kind: Pod
+metadata: {name: grpc-probe}
+spec:
+  containers:
+    - name: standin
+      image: softwarity/plug:e2e
+      imagePullPolicy: Never
+      command: [plug-agent, stand-in]
+      env: [{name: PLUG_STANDIN_TOKEN, value: none}]
+      readinessProbe: {grpc: {port: 14450, service: orders}, periodSeconds: 1}
+YML
+  k wait --for=condition=Ready --timeout=30s pod/grpc-probe >/dev/null || die "the stand-in does not answer a gRPC probe"
+  ok "the stand-in answers the kubelet's gRPC probe"
+  k delete pod grpc-probe --now >/dev/null
+
   say "Argo CD $ARGO_VERSION"
   argo_install
   marker=0
@@ -565,22 +592,28 @@ if [ "$FAMILY" = kubernetes ]; then
   git_push
   ok "Argo CD and its repository run"
 
-  # A chart that leaves the command to the image: nothing to tell Argo CD.
-  argo_case argo-plain without no 32301
+  # The one rule, on a chart that declares what plug has to change in the
+  # probes: ignored too, whatever it is, and Argo CD sees no difference.
+  argo_case argo-probes without yes 32301
   session -s orders:8080:3000 app
-  in_place argo-plain
+  in_place argo-probes
+  # The deployed pod goes once the stand-in is ready: with the workload's own
+  # timings that alone was over ten seconds.
+  [ "${d%.*}" = "under 1" ] || [ "${d%.*}" -lt 10 ] || die "argo-probes: ${d}s to take the place"
   unrelated_sync
-  answers local && now_logged || die "argo-plain: the stand-in did not outlive a sync"
-  ok "argo-plain: the stand-in outlived it, with nothing to ignore"
-  stop_session; given_back argo-plain 90
+  answers local && now_logged || die "argo-probes: the stand-in did not outlive a sync"
+  ok "argo-probes: the stand-in outlived it"
+  until_ok 60 "argo-probes: Argo CD sees no difference during the session" argo_synced
+  stop_session; given_back argo-probes 90
 
-  # A chart that declares it, ignored as the documentation says.
+  # The same rule, on a chart that declares the command.
   argo_case argo-ignored with yes 32302
   session -s orders:8080:3000 app
   in_place argo-ignored
   unrelated_sync
   answers local && now_logged || die "argo-ignored: the stand-in did not outlive a sync"
   ok "argo-ignored: the stand-in outlived it"
+  until_ok 60 "argo-ignored: Argo CD sees no difference during the session" argo_synced
   stop_session
   # Argo CD's own note of what it last applied says what it saw, the stand-in's
   # command included, until its next sync: the workload is compared without.

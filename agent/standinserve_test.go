@@ -164,3 +164,38 @@ func TestStandinShareRestartsOnlyOnChange(t *testing.T) {
 		t.Errorf("started %d times, want 2", n)
 	}
 }
+
+// The probes a stand-in is given instead of the workload's own: the control
+// port answers them, and still takes a session's hello.
+func TestTheControlPortAnswersProbes(t *testing.T) {
+	s := &standin{token: "tok", out: [2]io.Writer{io.Discard, io.Discard}}
+	addr := listenLocal(t, s.control)
+	resp, err := http.Get("http://" + addr + "/health/ready")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Errorf("HTTP: %s", resp.Status)
+	}
+
+	// As the kubelet's gRPC probe asks, over HTTP/2 with no TLS.
+	var p http.Protocols
+	p.SetUnencryptedHTTP2(true)
+	tr := &http.Transport{Protocols: &p}
+	defer tr.CloseIdleConnections()
+	req, _ := http.NewRequest("POST", "http://"+addr+"/grpc.health.v1.Health/Check", bytes.NewReader(make([]byte, 5)))
+	req.Header.Set("Content-Type", "application/grpc")
+	resp, err = (&http.Client{Transport: tr, Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !bytes.Equal(b, []byte{0, 0, 0, 0, 2, 8, 1}) || resp.Trailer.Get("Grpc-Status") != "0" || resp.Header.Get("Content-Type") != "application/grpc" {
+		t.Errorf("gRPC: %v, %v, %v", b, resp.Header, resp.Trailer)
+	}
+	if _, reply := hello(t, addr, `{"token":"tok","relays":{}}`); reply != "ok" {
+		t.Errorf("hello: %q", reply)
+	}
+}

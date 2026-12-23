@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -17,12 +18,12 @@ import (
 // process), the Service in front of it is not touched, and a log collector
 // files the session's lines under the workload they stand for.
 //
-// The edit ADDS and does not remove, for the sake of whatever else owns the
-// object: a GitOps controller compares the fields its repository declares, and
-// leaves alone what was added beside them. Two things cannot be additions and
-// are recorded in the receipt: the command, when the workload declares one, and
-// the handler of a probe or hook the agent binary cannot answer in place
-// (standinHandler).
+// The edit ADDS fields and CHANGES some, and never removes one, for the sake of
+// whatever else owns the object: a GitOps controller is told to leave alone what
+// the field manager "plug" writes, and a field that is gone is written by
+// nobody. So a probe or hook the agent binary cannot answer as it is declared
+// keeps its kind and is led to where it is answered (standinProbe), and what
+// was changed is in the receipt.
 //
 // The receipt is written by the same patch as the edit, so neither exists
 // without the other, and it outlives the agent. Restoring undoes field by field
@@ -36,6 +37,7 @@ const (
 	standinCtlPort   = 14450
 	standinTokenEnv  = "PLUG_STANDIN_TOKEN"
 	standinVerb      = "stand-in"
+	standinOKVerb    = "stand-in-ok" // what a probe or hook that is a command runs instead
 	standinEnvPrefix = "PLUG_STANDIN_"
 )
 
@@ -47,17 +49,58 @@ type standinReceipt struct {
 	Container string   `json:"container"`
 	// Command is the command the workload declared, nil when it declared none.
 	Command []any `json:"command,omitempty"`
-	// Handlers are the original handlers replaced, by field (livenessProbe...).
-	Handlers map[string]map[string]any `json:"handlers,omitempty"`
-	// PostStart is a hook run in the workload's image, which has nothing to
-	// act on while the workload's process is not there.
-	PostStart map[string]any `json:"postStart,omitempty"`
+	// Changed is every other value changed in the container.
+	Changed []standinChange `json:"changed,omitempty"`
+	// Handlers and PostStart are what a 3.0.0 agent took out of the container:
+	// read, so a session it left is put back, and no longer written.
+	Handlers  map[string]map[string]any `json:"handlers,omitempty"`
+	PostStart map[string]any            `json:"postStart,omitempty"`
 }
 
-var (
-	probeFields  = []string{"startupProbe", "readinessProbe", "livenessProbe"}
-	handlerKinds = []string{"exec", "httpGet", "tcpSocket", "grpc"}
-)
+// standinChange is one value of the container: where, what it was (nil when it
+// was not there) and what plug made it.
+type standinChange struct {
+	Path []string `json:"path"`
+	Was  any      `json:"was,omitempty"`
+	Now  any      `json:"now"`
+}
+
+// at is the object that holds the changed value, nil when it is not there.
+func (s standinChange) at(c map[string]any) map[string]any {
+	for _, k := range s.Path[:len(s.Path)-1] {
+		c = asMap(c[k])
+	}
+	return c
+}
+
+func (s standinChange) key() string { return s.Path[len(s.Path)-1] }
+
+// holds reports whether the value is still the one plug wrote.
+func (s standinChange) holds(c map[string]any) bool {
+	in := s.at(c)
+	return in != nil && sameJSON(in[s.key()], s.Now)
+}
+
+func sameJSON(a, b any) bool {
+	x, errX := json.Marshal(a)
+	y, errY := json.Marshal(b)
+	return errX == nil && errY == nil && string(x) == string(y)
+}
+
+// change sets a value of the container and records it, unless it is that
+// already.
+func (r *standinReceipt) change(c map[string]any, now any, path ...string) {
+	s := standinChange{Path: path, Now: now}
+	if s.holds(c) {
+		return
+	}
+	in := s.at(c)
+	s.Was = in[s.key()]
+	in[s.key()] = now
+	r.Changed = append(r.Changed, s)
+}
+
+var probeFields = []string{"startupProbe", "readinessProbe", "livenessProbe"}
 
 // standinAnswers reports whether the stand-in answers a probe as it is
 // declared: a connection to a port it listens on, or plain HTTP, where the
@@ -71,10 +114,56 @@ func standinAnswers(probe map[string]any) bool {
 	return asMap(probe["tcpSocket"]) != nil
 }
 
-// standinHandler is what a probe the stand-in cannot answer is given instead:
-// a connection to its control port.
-func standinHandler() map[string]any {
-	return map[string]any{"port": int64(standinCtlPort)}
+// toStandin leads a handler to what answers it for the stand-in: its control
+// port, over plain HTTP or gRPC, or its binary where a command would run. One
+// that asks another host is not about this container and stays.
+func (r *standinReceipt) toStandin(c map[string]any, path ...string) {
+	h := standinChange{Path: append(slices.Clone(path), "")}.at(c)
+	set := func(now any, keys ...string) { r.change(c, now, append(slices.Clone(path), keys...)...) }
+	switch {
+	case asMap(h["exec"]) != nil:
+		set([]any{helperBinary, standinOKVerb}, "exec", "command")
+	case asMap(h["httpGet"]) != nil && asString(asMap(h["httpGet"])["host"]) == "":
+		set(int64(standinCtlPort), "httpGet", "port")
+		set("HTTP", "httpGet", "scheme")
+	case asMap(h["grpc"]) != nil:
+		set(int64(standinCtlPort), "grpc", "port")
+	}
+}
+
+// standinProbe makes a probe the stand-in's. The kubelet asks it every second
+// and from the start: the deployed pod goes once the stand-in is ready, and
+// the timings of the workload are those of an application that takes its time.
+// How long it may fail in all is kept, and a liveness probe's timings are,
+// which nothing waits for.
+func (r *standinReceipt) standinProbe(c map[string]any, f string) {
+	probe := asMap(c[f])
+	if probe == nil {
+		return
+	}
+	if !standinAnswers(probe) {
+		r.toStandin(c, f)
+	}
+	if f == "livenessProbe" {
+		return
+	}
+	or := func(key string, def int64) int64 {
+		if n, ok := asInt64(probe[key]); ok && n > 0 {
+			return n
+		}
+		return def
+	}
+	delay, period, failures := or("initialDelaySeconds", 0), or("periodSeconds", 10), or("failureThreshold", 3)
+	if delay > 1 {
+		// Not 0, which the API server keeps as no field at all.
+		r.change(c, int64(1), f, "initialDelaySeconds")
+	}
+	if period > 1 {
+		r.change(c, int64(1), f, "periodSeconds")
+	}
+	if n := delay + period*failures; n != failures {
+		r.change(c, n, f, "failureThreshold")
+	}
 }
 
 func isStandinHandler(probe map[string]any) bool {
@@ -182,28 +271,11 @@ func withStandin(obj map[string]any, p standinPlan) (map[string]any, error) {
 	// stay in place after it, and mean nothing to the stand-in.
 	c["command"] = []any{helperBinary, standinVerb, "--"}
 	for _, f := range probeFields {
-		probe := asMap(c[f])
-		if probe == nil || standinAnswers(probe) {
-			continue
-		}
-		if r.Handlers == nil {
-			r.Handlers = map[string]map[string]any{}
-		}
-		r.Handlers[f] = map[string]any{}
-		for _, k := range handlerKinds {
-			if probe[k] != nil {
-				r.Handlers[f][k] = probe[k]
-				delete(probe, k)
-			}
-		}
-		probe["tcpSocket"] = standinHandler()
+		r.standinProbe(c, f)
 	}
-	if lc := asMap(c["lifecycle"]); asMap(lc["postStart"]) != nil {
-		r.PostStart = asMap(lc["postStart"])
-		delete(lc, "postStart")
-		if len(lc) == 0 {
-			delete(c, "lifecycle")
-		}
+	// Run in the workload's image, it would act on a process that is not there.
+	if asMap(asMap(c["lifecycle"])["postStart"]) != nil {
+		r.toStandin(c, "lifecycle", "postStart")
 	}
 	env := asSlice(c["env"])
 	for _, kv := range append([]string{standinTokenEnv + "=" + p.token}, p.env...) {
@@ -236,6 +308,16 @@ func withoutStandin(obj map[string]any) (map[string]any, error) {
 	if c := containerNamed(spec, r.Container); c != nil {
 		if isStandinCommand(asSlice(c["command"])) {
 			setOrDrop(c, "command", r.Command)
+		}
+		for _, s := range r.Changed {
+			if !s.holds(c) {
+				continue // somebody put it back, or set another
+			}
+			if s.Was == nil {
+				delete(s.at(c), s.key())
+			} else {
+				s.at(c)[s.key()] = s.Was
+			}
 		}
 		for f, h := range r.Handlers {
 			probe := asMap(c[f])

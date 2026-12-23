@@ -166,10 +166,10 @@ import { CodeComponent } from '../code/code.component';
       not happen again.
     </p>
     <p>
-      <strong>Kubernetes with a GitOps controller</strong> (Argo CD, Flux): where the chart
-      declares the container's <code>command</code>, a controller that self-heals puts the workload
-      back under your session, which says so. That is the safe failure. One rule lets sessions
-      hold: <a routerLink="/continuous-deployment">CD &amp; GitOps</a>.
+      <strong>Kubernetes with a GitOps controller</strong> (Argo CD, Flux): a controller that
+      self-heals puts back, under your session, what your chart declares, and the session says so.
+      That is the safe failure. One rule, to leave what plug writes alone, lets sessions hold:
+      <a routerLink="/continuous-deployment">CD &amp; GitOps</a>.
     </p>
 
     <h3>My process's logs do not show up in the collector</h3>

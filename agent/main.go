@@ -110,6 +110,9 @@ func Main() {
 			// source filter turned away (mountserve.go, mountRefusedFile).
 			printRefusal()
 			return
+		case standinOKVerb:
+			// A probe's or a hook's command, in a stand-in: the binary ran.
+			return
 		case standinVerb:
 			// In place of a workload's process, in its own pod (standin.go).
 			standinMain()

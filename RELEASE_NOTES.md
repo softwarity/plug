@@ -2,6 +2,31 @@
 
 ## NEXT RELEASE
 
+### A deployed name is taken in a second or two, however slow its probes
+
+The stand-in is asked whether it is ready every second and from the start, for
+the length of the session, whatever delays the workload's own probes have for an
+application that takes its time to start. A workload with a probe that waits five
+seconds and asks every ten is taken in under two seconds instead of over ten,
+once plug's image is on the node.
+
+### Argo CD: one rule, whatever your charts declare
+
+Tell Argo CD to ignore what plug writes, once, in `argocd-cm`:
+
+```yaml
+resource.customizations.ignoreDifferences.apps_Deployment: |
+  managedFieldsManagers: [plug]
+resource.customizations.ignoreDifferences.apps_StatefulSet: |
+  managedFieldsManagers: [plug]
+```
+
+with `RespectIgnoreDifferences=true` in the applications' `syncOptions`. It covers
+all plug changes in a workload: its command, its probes over HTTPS, gRPC or by a
+command, their timings, its hooks. The application stays *Synced* during a
+session. Set it even if your charts declare no `command`. Flux, Fleet and
+Crossplane: [CD & GitOps](https://plug.softwarity.dev/continuous-deployment/).
+
 ---
 
 ## 3.0.0

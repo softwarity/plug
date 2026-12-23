@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -122,6 +124,10 @@ func (s *standin) control(c net.Conn) {
 	if err != nil {
 		return
 	}
+	if isHTTPRequest(line) {
+		answerProbe(c, io.MultiReader(bytes.NewReader(line), br))
+		return
+	}
 	var h standinHello
 	if err := json.Unmarshal(line, &h); err != nil {
 		fmt.Fprintln(c, "error: not a hello")
@@ -149,6 +155,64 @@ func (s *standin) control(c net.Conn) {
 		}
 	}
 }
+
+// isHTTPRequest tells a request line, HTTP/2's preface included, from a hello.
+func isHTTPRequest(line []byte) bool {
+	return bytes.Contains(line, []byte(" HTTP/1.")) && line[0] != '{' || bytes.HasPrefix(line, []byte("PRI * HTTP/2.0"))
+}
+
+// answerProbe answers the kubelet on a connection of which r is what was sent:
+// an HTTP probe with 200, a gRPC one, which is HTTP/2, with SERVING.
+func answerProbe(c net.Conn, r io.Reader) {
+	var p http.Protocols
+	p.SetHTTP1(true)
+	p.SetUnencryptedHTTP2(true)
+	srv := &http.Server{Protocols: &p, ReadTimeout: standinHelloWait, IdleTimeout: standinHelloWait,
+		ErrorLog: log.New(io.Discard, "", 0), Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.ProtoMajor < 2 {
+				w.Header().Set("Connection", "close")
+				return
+			}
+			w.Header().Set("Content-Type", "application/grpc")
+			w.Header().Set("Trailer", "Grpc-Status")
+			// A message not compressed, two bytes long: field 1, SERVING.
+			_, _ = w.Write([]byte{0, 0, 0, 0, 2, 0x08, 0x01})
+			w.Header().Set("Grpc-Status", "0")
+		})}
+	done := make(chan struct{})
+	_ = srv.Serve(&oneConn{c: &readConn{Conn: c, r: r, done: done}, done: done})
+}
+
+// readConn is a connection whose first bytes were read already.
+type readConn struct {
+	net.Conn
+	r    io.Reader
+	once sync.Once
+	done chan struct{}
+}
+
+func (c *readConn) Read(b []byte) (int, error) { return c.r.Read(b) }
+func (c *readConn) Close() error {
+	defer c.once.Do(func() { close(c.done) })
+	return c.Conn.Close()
+}
+
+// oneConn is a listener that accepts one connection, and ends with it.
+type oneConn struct {
+	c    net.Conn
+	done chan struct{}
+}
+
+func (l *oneConn) Accept() (net.Conn, error) {
+	if c := l.c; c != nil {
+		l.c = nil
+		return c, nil
+	}
+	<-l.done
+	return nil, net.ErrClosed
+}
+func (l *oneConn) Close() error   { return nil }
+func (l *oneConn) Addr() net.Addr { return &net.TCPAddr{} }
 
 func readLine(br *bufio.Reader, max int) ([]byte, error) {
 	var line []byte
