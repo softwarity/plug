@@ -136,9 +136,8 @@ data:
       else (a DaemonSet, a bare pod), which plug still serves by repointing their Service.
     </div>
     <p>
-      Played against a real Argo CD with self-heal on every push of plug: the rule on a chart that
-      declares <code>command</code>, the rule on one that declares probes over HTTPS and by a
-      command, and no rule.
+      Played against a real Argo CD with self-heal on every push of plug, with the rule and
+      without it.
     </p>
 
     <h3 id="flux">Flux</h3>
