@@ -211,5 +211,10 @@ if [ "$rc" != 0 ] && [ -z "${PLUG_E2E_BACKGROUND:-}" ] && [ -d "$bgdir" ]; then
     echo "--- the datapath daemon, last lines (which cluster each flow went via):"
     sudo tail -40 /var/run/plug/daemon.log 2>/dev/null | sed 's/^/    /'
   fi
+  # The names of the shares are resolved by the service on Windows alone.
+  if [ "$os" = win ]; then
+    echo "--- the plug service: its tunnels, and what it answered for the shares' names:"
+    grep -E "plug-mnt-|tunnel (up|down)|connect " /c/ProgramData/plug/service.log 2>/dev/null | tail -50 | sed 's/^/    /'
+  fi
 fi
 exit "$rc"
