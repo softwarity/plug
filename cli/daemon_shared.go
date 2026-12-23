@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"strings"
 	"sync"
@@ -161,6 +162,13 @@ func (d *dialSet) begin(key string, f func()) bool {
 	return true
 }
 
+// current is the clusters being dialled now.
+func (d *dialSet) current() map[string]bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return maps.Clone(d.in)
+}
+
 func (d *dialSet) running(key string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -203,6 +211,10 @@ func reconcileOnce(ct *tun.ClusterTransports, tunnels map[string]*tunnel.Transpo
 }
 
 func reconcile(ct *tun.ClusterTransports, tunnels map[string]*tunnel.Transport, wait bool) {
+	// Read before the results are: a dial that ends between the two has sent a
+	// result this tick does not see, and would be started a second time. One
+	// that is not in flight here has its result in the channel already.
+	inFlight := dials.current()
 	// Whatever finished since the last tick, applied here rather than in the
 	// goroutine that dialled: `tunnels`, `authRefused` and the marker calls all
 	// belong to this one.
@@ -264,6 +276,9 @@ func reconcile(ct *tun.ClusterTransports, tunnels map[string]*tunnel.Transport, 
 		// late. dialSet is what keeps three ticks a second from piling up
 		// forty-five copies of the same failing dial.
 		k := key
+		if inFlight[k] {
+			continue
+		}
 		dials.begin(k, func() {
 			tr, err := dialClusterTunnel(cfg)
 			dialOut <- dialOutcome{key: k, tr: tr, err: err}
