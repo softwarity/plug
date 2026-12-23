@@ -47,6 +47,7 @@ type dockerStandinSaved struct {
 
 type swarmStandinReceipt struct {
 	Owner   string             `json:"owner"`
+	Agent   string             `json:"agent"` // the agent that wrote it (selfInfo.owner), whose session it is to judge
 	Session string             `json:"session"`
 	Names   []string           `json:"names"`
 	Image   string             `json:"image"` // the stand-in's, to tell a release from it
@@ -339,7 +340,7 @@ func swarmStandin(name string, pairs []portPair, session, token string, leaveOut
 		if mine && asString(current["Image"]) == r.Image && slices.Contains(r.Names, name) && containsAll(listening, askedPorts(pairs)) {
 			// Still there: only who answers for it changes, which restarts nothing.
 			out := deepCopyJSON(spec).(map[string]any)
-			r.Owner = owner
+			r.Owner, r.Agent = owner, self.owner()
 			delete(asMap(out["Labels"]), standinSilentAnn)
 			return out, setSwarmReceipt(out, r)
 		}
@@ -375,7 +376,7 @@ func swarmStandin(name string, pairs []portPair, session, token string, leaveOut
 		if len(specs) > 0 && !own.global && own.replicas < 2 {
 			node = w.node
 		}
-		return withSwarmStandin(base, swarmStandinReceipt{Owner: owner, Session: session, Names: names}, container, swarmNetTargets(nets), alias, node)
+		return withSwarmStandin(base, swarmStandinReceipt{Owner: owner, Agent: self.owner(), Session: session, Names: names}, container, swarmNetTargets(nets), alias, node)
 	})
 	if refused != nil {
 		answer("%s", withErrorPrefix(refused.Error()))
@@ -582,7 +583,11 @@ func swarmUnserveStandin(name string) (bool, error) {
 }
 
 // swarmSweepStandins puts back the services whose session is gone for good.
-func swarmSweepStandins(now time.Time) {
+// One another live agent replaced is that agent's to judge (the sweep's rule
+// 3): every agent of a Swarm sees every service, and one on another network
+// reaches no session but its own. It took each for dead, and put the workload
+// back in the middle of it.
+func swarmSweepStandins(mine string, now time.Time) {
 	sweep(func() []sweepItem {
 		list, err := swarmStandins()
 		if err != nil {
@@ -590,7 +595,7 @@ func swarmSweepStandins(now time.Time) {
 		}
 		items := make([]sweepItem, 0, len(list))
 		for _, h := range list {
-			items = append(items, standinSweepItem("service "+h.name, h.receipt.Owner, h.silent, h.err, now,
+			it := standinSweepItem("service "+h.name, h.receipt.Owner, h.silent, h.err, now,
 				func(v string) {
 					_ = editService(h.id, func(spec map[string]any) (map[string]any, error) {
 						out := deepCopyJSON(spec).(map[string]any)
@@ -607,8 +612,10 @@ func swarmSweepStandins(now time.Time) {
 					})
 				},
 				func() error { _, err := swarmRestoreStandin(h.id); return err },
-				func() { swarmSweepStandins(time.Now()) },
-				"its receipt is the "+standinAnn+" label, and `docker service rollback` puts it back by hand"))
+				func() { swarmSweepStandins(mine, time.Now()) },
+				"its receipt is the "+standinAnn+" label, and `docker service rollback` puts it back by hand")
+			it.held = func() bool { return h.receipt.Agent != mine && ownerAlive(h.receipt.Agent, true) }
+			items = append(items, it)
 		}
 		return items
 	})

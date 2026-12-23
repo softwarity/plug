@@ -224,6 +224,11 @@ swarm_up() {
   docker cp "$WORK/stack.yml" $NAME:/stack.yml >/dev/null
   docker cp "$WORK/ca.pem" $NAME:/ca.pem >/dev/null
   dind docker stack deploy --detach=true --resolve-image never -c /stack.yml shop >/dev/null
+  # Another application's plug, on a network of its own: it sees every service
+  # of the Swarm, and reaches no session of this one.
+  dind docker network create -d overlay elsewhere >/dev/null
+  dind docker service create -d --name neighbour --network elsewhere --constraint node.role==manager \
+    --mount type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock --no-resolve-image softwarity/plug:e2e >/dev/null
   AGENT_HOST=$NAME AGENT_PORT=2222
   client_up $NAME
 }
@@ -400,6 +405,26 @@ until_ok 60 "and so does the log" now_logged
 stop_session
 ! said "No such file" || die "the volume did not outlive the agent"
 given_back "restart" 90
+
+if [ "$FAMILY" = swarm ]; then
+  say "another application's plug sweeps while the session lives"
+  session -s orders:8080:3000 app
+  in_place "neighbour"
+  # Its spec and its task: the index of the service moves on its own.
+  held() { wl_spec; swarm_task orders; }
+  h0=$(held)
+  # It looks at everything when it starts, and again past the grace it leaves a
+  # session that does not answer.
+  dind docker service update --force --detach=false neighbour >/dev/null 2>&1
+  for _ in $(seq 1 45); do
+    answers local || die "neighbour: orders no longer answers from here"
+    sleep 1
+  done
+  [ "$(held)" = "$h0" ] || die "neighbour: the workload was touched during the session"
+  ok "neighbour: the session's stand-in was left alone"
+  stop_session
+  given_back "neighbour" 90
+fi
 
 say "the session killed with -9"
 session -s orders:8080:3000 app

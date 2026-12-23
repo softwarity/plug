@@ -108,11 +108,21 @@ func TestSwarmStandinHeldAndSwept(t *testing.T) {
 	fe.mu.Unlock()
 	live["shop_plug.1.task1:41017"] = false
 	now := time.Now()
-	swarmSweepStandins(now)
+	// Another application's agent, which reaches no session of this one.
+	for _, at := range []time.Time{now, now.Add(standinSilentGrace + time.Second)} {
+		swarmSweepStandins("other_plug", at)
+	}
+	if r, held, _ := swarmReceiptOf(fe.rawSpec(web.ID)); !held || r.Agent != self.owner() {
+		t.Fatalf("another agent put it back: held %v, by %q", held, r.Agent)
+	}
+	if asString(asMap(fe.rawSpec(web.ID)["Labels"])[standinSilentAnn]) != "" {
+		t.Error("another agent started the clock")
+	}
+	swarmSweepStandins(self.owner(), now)
 	if _, held, _ := swarmReceiptOf(fe.rawSpec(web.ID)); !held {
 		t.Fatal("put back at the first silence")
 	}
-	swarmSweepStandins(now.Add(standinSilentGrace + time.Second))
+	swarmSweepStandins(self.owner(), now.Add(standinSilentGrace+time.Second))
 	anyMap(anyMap(before["TaskTemplate"])["ContainerSpec"])["Image"] = "example/web:2"
 	if after := fe.rawSpec(web.ID); !reflect.DeepEqual(after, before) {
 		t.Errorf("not as it was:\n%v\n%v", after, before)

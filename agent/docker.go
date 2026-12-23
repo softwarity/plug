@@ -614,7 +614,7 @@ func dockerGC() {
 	sweep(dockerSignpostContainers(mine, swarm))
 	// Swarm-service signposts (only reachable on a manager).
 	if swarm {
-		swarmSweepStandins(time.Now())
+		swarmSweepStandins(mine, time.Now())
 		sweep(dockerSignpostServices(mine))
 	}
 }
