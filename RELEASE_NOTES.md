@@ -2,6 +2,10 @@
 
 ## NEXT RELEASE
 
+---
+
+## 3.0.0
+
 ### The deployed workload is stopped while you serve its name
 
 `plug -s orders:8080:3000 npm start`, and `orders` is deployed: for the
