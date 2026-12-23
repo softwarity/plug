@@ -2,6 +2,10 @@
 
 ## NEXT RELEASE
 
+---
+
+## 3.1.0
+
 ### A deployed name is taken in a second or two, however slow its probes
 
 The stand-in is asked whether it is ready every second and from the start, for
