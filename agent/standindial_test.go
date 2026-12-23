@@ -23,3 +23,16 @@ func TestAShareOnSwarmIsDialledAtItsTask(t *testing.T) {
 		t.Errorf("no task known: got %s, want the name", got)
 	}
 }
+
+// The name the client is given exists as long as a task of the share does,
+// whatever Docker published of the service.
+func TestAShareOnSwarmResolvesByItsTask(t *testing.T) {
+	fe := newFakeEngine(t)
+	fe.setSwarm(true)
+	was := swarmTaskIP
+	t.Cleanup(func() { swarmTaskIP = was })
+	swarmTaskIP = func(string) string { return "10.0.1.9" }
+	if said := verbReply(t, func() { doResolve([]string{"resolve", "plug-mnt-web-1"}) }); said != "found" {
+		t.Errorf("a share whose task answers: %q", said)
+	}
+}

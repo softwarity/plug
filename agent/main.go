@@ -549,6 +549,16 @@ func doResolve(cmd []string) {
 	witness := make(chan bool, 1)
 	go func() { witness <- clusterResolverHealthy() }()
 
+	// A share is dialled at its task on Swarm (mountDialAddr), and is looked for
+	// there as well. A stand-in's is a name added to a service that has others,
+	// and not every engine publishes one added so when the tasks are replaced
+	// while the service is up: 29.4 leaves it out most of the time with two
+	// replicas, 29.10 does not, and both publish the tasks' own. Windows, which
+	// mounts a share by its name, was told that there is none.
+	if strings.HasPrefix(cmd[1], mountHelperPfx) && swarmManager() && swarmTaskIP(cmd[1]) != "" {
+		answer("found")
+	}
+
 	addrs, lerr := lookupHedged(net.DefaultResolver.LookupHost, cmd[1], resolveLookupBudget, resolveHedgeEvery)
 	for _, a := range addrs {
 		// 198.18.0.0/15 is the range plug itself mints fakes from — an

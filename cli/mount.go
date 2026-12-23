@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -465,34 +464,6 @@ func mountHelperReady(tr sessionTransport, addr string, budget time.Duration, st
 			return fmt.Errorf("the mount helper at %s did not answer within %s: %v", addr, budget, err)
 		}
 		time.Sleep(500 * time.Millisecond)
-	}
-}
-
-// awaitName waits until lookup answers name, asked again every `every` within
-// budget. forget is called before each new question, so that an absent name's
-// answer is not simply repeated. It returns how long that took, 0 when the
-// first answer was the good one.
-func awaitName(lookup func(context.Context, string) ([]string, error), forget func(), name string, budget, every time.Duration) (time.Duration, error) {
-	start := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), budget)
-	defer cancel()
-	for first := true; ; first = false {
-		addrs, err := lookup(ctx, name)
-		if err == nil && len(addrs) > 0 {
-			if first {
-				return 0, nil
-			}
-			return time.Since(start), nil
-		}
-		if err == nil {
-			err = errors.New("no address")
-		}
-		select {
-		case <-ctx.Done():
-			return 0, err
-		case <-time.After(every):
-		}
-		forget()
 	}
 }
 

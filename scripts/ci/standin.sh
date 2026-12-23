@@ -407,6 +407,26 @@ stop_session
 given_back "restart" 90
 
 if [ "$FAMILY" = swarm ]; then
+  # Not every engine publishes the name a stand-in's share adds to a service
+  # (29.4 leaves it out, 29.10 does not): the agent knows it by its tasks.
+  # Windows, which mounts the share by its name, asks the agent for it.
+  say "two replicas, one slower to stop"
+  dind docker service update --detach=false --replicas 2 --env-add 'SLOT={{.Task.Slot}}' \
+    --args "sh -c '$(sed 's/trap "exit 0" TERM/trap "[ \$SLOT = 1 ] || sleep 2; exit 0" TERM/' <<<"$WORKLOAD")'" shop_orders >/dev/null 2>&1
+  until_ok 60 "replicas: orders runs" answers deployed
+  before=$(wl_spec)
+  session -s orders:8080:3000 app
+  until_ok 120 "replicas: the command runs" running
+  until_ok 20 "replicas: orders answers from here" answers local
+  share=$(dind docker service inspect -f '{{json .Spec.TaskTemplate.Networks}}' shop_orders | grep -o 'plug-mnt-[a-z0-9-]*' | head -1)
+  [ "$(dind docker exec -e SSH_ORIGINAL_COMMAND="resolve $share" "$(swarm_task plug)" plug-agent)" = found ] || die "replicas: the agent does not know the share's name, $share"
+  ok "replicas: the share's name is known"
+  stop_session
+  given_back "replicas" 90
+  dind docker service scale --detach=false shop_orders=1 >/dev/null 2>&1
+  until_ok 60 "replicas: back to one" answers deployed
+  before=$(wl_spec)
+
   say "another application's plug sweeps while the session lives"
   session -s orders:8080:3000 app
   in_place "neighbour"

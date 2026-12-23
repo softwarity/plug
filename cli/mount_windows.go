@@ -3,11 +3,9 @@ package main
 import (
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"strings"
-	"time"
 
 	"github.com/softwarity/plug/cli/internal/tun"
 	"golang.org/x/sys/windows"
@@ -39,22 +37,7 @@ func mountUsesForward() bool { return false }
 // made, not before.
 func autoMountPath(dir, clusterPath string) string { return "" }
 
-// shareNameWait bounds the wait for a share's name (awaitName): several times
-// what plug's resolver and the system's remember an absent name for.
-const shareNameWait = 20 * time.Second
-
 func mountSMBShare(t mountTarget, path string) (string, error) {
-	// The share answers already (mountHelperReady), but that was asked through
-	// the tunnel: here its NAME has to resolve on this machine, and the SMB
-	// client asks once. An answer that comes back negative is remembered, by
-	// plug's resolver and by the system's, and ends as "System error 67".
-	waited, err := awaitName(net.DefaultResolver.LookupHost, tun.FlushSystemDNS, t.host, shareNameWait, 500*time.Millisecond)
-	if err != nil {
-		return "", fmt.Errorf("the name %s did not resolve on this machine in %s: %w", t.host, shareNameWait, err)
-	}
-	if waited > 0 {
-		info("mount: the name %s took %s to resolve here", t.host, waited.Round(100*time.Millisecond))
-	}
 	unc := `\\` + t.host + `\` + t.share
 	switch {
 	case path == "":
