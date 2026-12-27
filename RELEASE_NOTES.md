@@ -2,6 +2,11 @@
 
 ## NEXT RELEASE
 
+### Up to date with the latest security fixes
+
+The launcher and the agent are built with Go 1.27 and the latest releases of
+their libraries, security fixes included. Nothing to change on your side.
+
 ---
 
 ## 3.1.0

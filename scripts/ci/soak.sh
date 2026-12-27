@@ -123,7 +123,7 @@ docker network create "$net" >/dev/null 2>&1
 docker run -d --name plug-soak-agent --network "$net" \
   -v /var/run/docker.sock:/var/run/docker.sock "$SOAK_IMAGE" >/dev/null || { say "the agent would not start"; exit 1; }
 docker run -d --name plug-soak-httpbin --network "$net" --network-alias httpbin \
-  mccutchen/go-httpbin:v2.15.0 >/dev/null || { say "httpbin would not start"; exit 1; }
+  mccutchen/go-httpbin:2.26.0 >/dev/null || { say "httpbin would not start"; exit 1; }
 up=""
 n=0; while [ "$n" -lt 30 ]; do
   docker logs plug-soak-agent 2>&1 | grep -q "ready (v" && { up=1; break; }

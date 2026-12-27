@@ -9,13 +9,13 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@grpc/grpc-js": "1.14.4",
+    "@grpc/grpc-js": "1.14.7",
     "@grpc/proto-loader": "0.8.1",
-    "amqplib": "0.10.9",
-    "mongodb": "6.13.0",
-    "mqtt": "5.15.1",
-    "pg": "8.14.1",
-    "redis": "4.7.1",
-    "ws": "8.18.0"
+    "amqplib": "2.4.5",
+    "mongodb": "8.0.0",
+    "mqtt": "5.18.1",
+    "pg": "8.23.1",
+    "redis": "6.4.0",
+    "ws": "8.23.4"
   }
 }

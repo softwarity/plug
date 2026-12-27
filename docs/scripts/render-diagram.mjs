@@ -7,8 +7,8 @@
 // container:
 //
 //   cd docs
-//   docker run --rm -v "$PWD:/work" -w /work mcr.microsoft.com/playwright:v1.61.1-noble \
-//     sh -c "npm i --no-save playwright@1.61.1 >/dev/null 2>&1 && node scripts/render-diagram.mjs"
+//   docker run --rm -v "$PWD:/work" -w /work mcr.microsoft.com/playwright:v1.66.1-noble \
+//     sh -c "npm i --no-save playwright@1.66.1 >/dev/null 2>&1 && node scripts/render-diagram.mjs"
 //   docker run --rm -v "$PWD:/work" -w /work linuxserver/ffmpeg \
 //     -framerate 15 -i /work/.frames/f%03d.png -c:v libx264 -pix_fmt yuv420p -crf 20 \
 //     -movflags +faststart /work/media/about-diagram.mp4

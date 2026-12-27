@@ -41,14 +41,14 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0 # need the tags so gen-version.mjs can resolve the latest release
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
           # Without this the 410 packages below are fetched from the registry on
           # every deploy: 6m34s measured, against a 7-second Angular build. The
           # lockfile is not at the repo root, so the path has to be named.
@@ -130,7 +130,7 @@ jobs:
         working-directory: docs
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
-          npm i --no-save --prefer-offline --no-audit --no-fund playwright@1.61.1
+          npm i --no-save --prefer-offline --no-audit --no-fund playwright@1.66.1
           npx playwright install --with-deps chromium
           node scripts/render-diagram.mjs
           mkdir -p .media

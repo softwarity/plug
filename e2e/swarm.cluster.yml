@@ -195,11 +195,11 @@ services:
 
   # ---- protocol matrix services (same set as compose.yml) ----
   httpbin:
-    image: mccutchen/go-httpbin:v2.15.0
+    image: mccutchen/go-httpbin:2.26.0
     networks: [internal]
 
   postgres:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     environment: { POSTGRES_USER: plug, POSTGRES_PASSWORD: plug, POSTGRES_DB: plug }
     networks: [internal]
     healthcheck:
@@ -285,7 +285,7 @@ services:
   # over http, so what a leg writes through the mount is read back through the
   # cluster. One replica: a local volume lives on one node.
   vol-linux:
-    image: busybox:1.37
+    image: busybox:1.38
     environment:
       VOL_DIR: /data
     command: ["sh", "-c", "mkdir -p /data && printf seed-from-vol-linux > /data/seed.txt && exec httpd -f -p 8120 -h /data"]
@@ -293,7 +293,7 @@ services:
     networks: [internal]
     deploy: { replicas: 1 }
   vol-mac:
-    image: busybox:1.37
+    image: busybox:1.38
     environment:
       VOL_DIR: /data
     command: ["sh", "-c", "mkdir -p /data && printf seed-from-vol-mac > /data/seed.txt && exec httpd -f -p 8121 -h /data"]
@@ -301,7 +301,7 @@ services:
     networks: [internal]
     deploy: { replicas: 1 }
   vol-win:
-    image: busybox:1.37
+    image: busybox:1.38
     environment:
       VOL_DIR: /data
     command: ["sh", "-c", "mkdir -p /data && printf seed-from-vol-win > /data/seed.txt && exec httpd -f -p 8122 -h /data"]
@@ -312,7 +312,7 @@ services:
   # Takeover targets — 2 replicas each: the restore must come back to the
   # ORIGINAL count, and 2 proves restore-to-N (the bench only proved it live).
   tko-linux:
-    image: busybox:1.37
+    image: busybox:1.38
     environment:
       E2E_DEPLOYED: from-the-cluster
       SHARED_KEY: cluster-value
@@ -326,7 +326,7 @@ services:
     networks: [internal]
     deploy: { replicas: 2 }
   tko-mac:
-    image: busybox:1.37
+    image: busybox:1.38
     environment:
       E2E_DEPLOYED: from-the-cluster
       SHARED_KEY: cluster-value
@@ -340,7 +340,7 @@ services:
     networks: [internal]
     deploy: { replicas: 2 }
   tko-win:
-    image: busybox:1.37
+    image: busybox:1.38
     environment:
       E2E_DEPLOYED: from-the-cluster
       SHARED_KEY: cluster-value

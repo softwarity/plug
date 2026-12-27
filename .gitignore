@@ -6,6 +6,9 @@ bin/
 # does it once), but any of these can still appear from a bench run.
 e2e/clients/go/eclient
 e2e/clients/go/eclient.exe
+# `go build` with no -o names the binary after the module, not the directory.
+e2e/clients/go/e2e-client
+e2e/services/grpc/grpc-health-server
 e2e/clients/java/target/
 e2e/clients/node/node_modules/
 e2e/clients/node/package-lock.json

@@ -46,7 +46,7 @@ spec:
     spec:
       containers:
         - name: httpbin
-          image: mccutchen/go-httpbin:v2.15.0
+          image: mccutchen/go-httpbin:2.26.0
           ports: [{ containerPort: 8080 }]
           readinessProbe: { tcpSocket: { port: 8080 }, periodSeconds: 2 }
 ---
@@ -70,7 +70,7 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: postgres:18-alpine
+          image: postgres:19-alpine
           env:
             - { name: POSTGRES_USER, value: plug }
             - { name: POSTGRES_PASSWORD, value: plug }
@@ -534,7 +534,7 @@ spec:
     spec:
       containers:
         - name: files
-          image: busybox:1.37
+          image: busybox:1.38
           command: ["sh", "-c", "mkdir -p /www && printf live-files > /www/index.html && exec httpd -f -p 8124 -h /www"]
           env:
             - { name: LIVE_DIR, value: /run/live }
@@ -587,7 +587,7 @@ spec:
           volumeMounts:
             - { name: data, mountPath: /data }
         - name: owners
-          image: busybox:1.37
+          image: busybox:1.38
           command: ["sh", "-c", "mkdir -p /www; (while :; do ls -ln /data > /www/owners.txt.new && mv /www/owners.txt.new /www/owners.txt; sleep 1; done) & exec httpd -f -p 8123 -h /www"]
           ports: [{ containerPort: 8123 }]
           volumeMounts:
@@ -622,7 +622,7 @@ spec:
         # FROM_SECRET arrives empty - which is the spec fallback proving itself,
         # not the exec. An evening went to that.
         - name: echo
-          image: busybox:1.37
+          image: busybox:1.38
           command: ["sh", "-c", "mkdir -p /www && printf deployed-tko-linux > /www/index.html && exec httpd -f -p 8085 -h /www"]
           env:
             - { name: E2E_DEPLOYED, value: from-the-cluster }
@@ -663,7 +663,7 @@ spec:
         # FROM_SECRET arrives empty - which is the spec fallback proving itself,
         # not the exec. An evening went to that.
         - name: echo
-          image: busybox:1.37
+          image: busybox:1.38
           command: ["sh", "-c", "mkdir -p /www && printf deployed-tko-mac > /www/index.html && exec httpd -f -p 8086 -h /www"]
           env:
             - { name: E2E_DEPLOYED, value: from-the-cluster }
@@ -704,7 +704,7 @@ spec:
         # FROM_SECRET arrives empty - which is the spec fallback proving itself,
         # not the exec. An evening went to that.
         - name: echo
-          image: busybox:1.37
+          image: busybox:1.38
           command: ["sh", "-c", "mkdir -p /www && printf deployed-tko-win > /www/index.html && exec httpd -f -p 8087 -h /www"]
           env:
             - { name: E2E_DEPLOYED, value: from-the-cluster }
@@ -747,7 +747,7 @@ spec:
     spec:
       containers:
         - name: vol
-          image: busybox:1.37
+          image: busybox:1.38
           env: [{ name: VOL_DIR, value: /data }]
           command: ["sh", "-c", "mkdir -p /data && printf seed-from-vol-linux > /data/seed.txt && exec httpd -f -p 8120 -h /data"]
           ports: [{ containerPort: 8120 }]
@@ -785,7 +785,7 @@ spec:
     spec:
       containers:
         - name: vol
-          image: busybox:1.37
+          image: busybox:1.38
           env: [{ name: VOL_DIR, value: /data }]
           command: ["sh", "-c", "mkdir -p /data && printf seed-from-vol-mac > /data/seed.txt && exec httpd -f -p 8121 -h /data"]
           ports: [{ containerPort: 8121 }]
@@ -823,7 +823,7 @@ spec:
     spec:
       containers:
         - name: vol
-          image: busybox:1.37
+          image: busybox:1.38
           env: [{ name: VOL_DIR, value: /data }]
           command: ["sh", "-c", "mkdir -p /data && printf seed-from-vol-win > /data/seed.txt && exec httpd -f -p 8122 -h /data"]
           ports: [{ containerPort: 8122 }]

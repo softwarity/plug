@@ -23,8 +23,8 @@
 set -euo pipefail
 
 IMAGE=${1:?usage: okd.sh <image>}
-# Pinned: `latest` there moves with every upstream build. The one Meerkat runs.
-MICROSHIFT_IMAGE=${MICROSHIFT_IMAGE:-ghcr.io/microshift-io/microshift:4.21.0_g29f429c21_4.21.0_okd_scos.ec.15}
+# Pinned: `latest` there moves with every upstream build.
+MICROSHIFT_IMAGE=${MICROSHIFT_IMAGE:-ghcr.io/microshift-io/microshift:5.0.0_202610291612.p0_g0f0de241c_5.0.0_okd_scos.7}
 NODE=${NODE:-plug-okd}
 NS=plug-okd
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -123,7 +123,7 @@ spec:
     spec:
       containers:
       - name: httpbin
-        image: docker.io/mccutchen/go-httpbin:v2.15.0
+        image: docker.io/mccutchen/go-httpbin:2.26.0
         ports: [{containerPort: 8080}]
         readinessProbe: {tcpSocket: {port: 8080}, periodSeconds: 2}
         securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}, runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
@@ -164,8 +164,8 @@ mkdir -p /tmp/okd-www && echo served-from-the-runner > /tmp/okd-www/index.html
 serve_pid=$!
 served() { grep -q "path verified" /tmp/okd-serve.out; }
 until_ok 90 "the session serves okd-echo" served
-oc -n $NS run probe --restart=Never --image=docker.io/curlimages/curl:8.11.1 \
-  --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"probe","image":"docker.io/curlimages/curl:8.11.1","args":["-s","--max-time","20","http://okd-echo:8080/"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' >/dev/null
+oc -n $NS run probe --restart=Never --image=docker.io/curlimages/curl:8.24.0 \
+  --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"probe","image":"docker.io/curlimages/curl:8.24.0","args":["-s","--max-time","20","http://okd-echo:8080/"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' >/dev/null
 probe_done() { [ "$(oc -n $NS get pod probe -o jsonpath='{.status.phase}')" = Succeeded ]; }
 until_ok 180 "the probe pod finished" probe_done
 expect "a pod reaching okd-echo" served-from-the-runner "$(oc -n $NS logs probe | tr -d '\r' | tail -1)"

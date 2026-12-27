@@ -18,11 +18,11 @@ services:
 
   # ---- cluster services (started selectively per protocol) ----
   httpbin:
-    image: mccutchen/go-httpbin:v2.15.0 # multi-arch drop-in httpbin (listens :8080)
+    image: mccutchen/go-httpbin:2.26.0 # multi-arch drop-in httpbin (listens :8080)
     networks: [internal]
 
   postgres:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     environment: { POSTGRES_USER: plug, POSTGRES_PASSWORD: plug, POSTGRES_DB: plug }
     networks: [internal]
     healthcheck:

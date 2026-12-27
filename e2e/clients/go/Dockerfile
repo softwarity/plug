@@ -4,14 +4,14 @@
 ARG AGENT_IMAGE=softwarity/plug:e2e
 FROM ${AGENT_IMAGE} AS agentimg
 
-FROM golang:1.26-bookworm AS build
+FROM golang:1.27-trixie AS build
 WORKDIR /src
 COPY clients/go/go.mod clients/go/go.sum ./
 RUN go mod download
 COPY clients/go/*.go ./
 RUN CGO_ENABLED=0 go build -o /eclient .
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 ARG TARGETARCH
 # openssh-client: plug's launcher shells out to ssh for its version check.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssh-client iptables \

@@ -4,14 +4,14 @@
 ARG AGENT_IMAGE=softwarity/plug:e2e
 FROM ${AGENT_IMAGE} AS agentimg
 
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.10-eclipse-temurin-25 AS build
 WORKDIR /src
 COPY clients/java/pom.xml ./
 RUN mvn -q -e -B dependency:go-offline || true
 COPY clients/java/src ./src
 RUN mvn -q -e -B package
 
-FROM eclipse-temurin:21-jre-noble
+FROM eclipse-temurin:25-jre-resolute
 ARG TARGETARCH
 # openssh-client: plug's launcher shells out to ssh for its version check.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssh-client \

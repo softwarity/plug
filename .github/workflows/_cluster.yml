@@ -76,7 +76,7 @@ jobs:
     if: inputs.image == ''
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Build it from this checkout
         run: docker build -f agent/Dockerfile -t softwarity/plug:e2e .
       - name: Save it for the serve job
@@ -102,7 +102,7 @@ jobs:
     # minutes; forty is already far past the point of being useful to anyone.
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       # Authenticated, because anonymous Docker Hub pulls from a GitHub runner
       # share one heavily rate-limited quota with every other project on that IP.
       # A compose cluster died on `rabbitmq Error unauthorized: authentication
@@ -217,7 +217,7 @@ jobs:
       # own token.
       - name: Log in to GHCR
         if: inputs.image != ''
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -256,7 +256,7 @@ jobs:
           done
           [ -n "$ok" ] || { echo "::error::$IMAGE never pulled inside 15 minutes: did the image build fail, or is the registry throttling?"; exit 1; }
           docker tag "$IMAGE" softwarity/plug:e2e
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         if: inputs.image == ''
         with:
           name: agent-image-${{ inputs.family }}
@@ -275,7 +275,7 @@ jobs:
       # off it, and the multicluster cell strips the prefix to get the corr id
       # the `ident` service answers.
       - name: Join the tailnet
-        uses: tailscale/github-action@780049a30b6ff5c378a9e7b389d15ece7a204888 # v4.1.3
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
           oauth-client-id: ${{ secrets.TAILSCALE_CLIENT_ID }}
           oauth-secret: ${{ secrets.TAILSCALE_CLIENT_SECRET }}

@@ -63,7 +63,7 @@ do_keymount() {
     -v "$km_dir/authorized_keys:/var/lib/plug/authorized_keys:ro" \
     "$AGENT_IMAGE" >/dev/null 2>&1
   docker run -d --name plug-keymount-httpbin --network "$km_net" --network-alias httpbin \
-    mccutchen/go-httpbin:v2.15.0 >/dev/null 2>&1
+    mccutchen/go-httpbin:2.26.0 >/dev/null 2>&1
   km_up="" km_n=0
   while [ "$km_n" -lt 30 ]; do
     if docker logs plug-keymount-agent 2>&1 | grep -q "ready (v"; then km_up=1; break; fi
@@ -84,7 +84,7 @@ do_keymount() {
   km_code="$(HOME="$km_dir/home" PLUG_DOCKER_IMAGE="$AGENT_IMAGE" \
     perl -e 'alarm 180; exec @ARGV or exit 127' \
     "$PLUG" -p keyed -c --dockerrun \
-    docker run --rm --network "$km_net" curlimages/curl:8.11.1 \
+    docker run --rm --network "$km_net" curlimages/curl:8.24.0 \
       -sS --max-time 20 -o /dev/null -w '%{http_code}' http://httpbin:8080/get \
     2>"$km_dir/err" | tr -d '\r' | tail -1)"
   if [ "$km_code" != "200" ]; then
@@ -100,7 +100,7 @@ do_keymount() {
   HOME="$km_dir/home" PLUG_DOCKER_IMAGE="$AGENT_IMAGE" \
     perl -e 'alarm 180; exec @ARGV or exit 127' \
     "$PLUG" -p bare -c --dockerrun \
-    docker run --rm --network "$km_net" curlimages/curl:8.11.1 -sS --max-time 20 -o /dev/null http://httpbin:8080/get \
+    docker run --rm --network "$km_net" curlimages/curl:8.24.0 -sS --max-time 20 -o /dev/null http://httpbin:8080/get \
     >/dev/null 2>"$km_dir/bare.err"
   if grep -q "refused every key" "$km_dir/bare.err"; then
     echo "control OK - the same profile without its key line is refused, so the 200 above came from the mount"

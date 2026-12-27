@@ -32,7 +32,7 @@ ARG FLAVOUR=
 # The Go build cache is a cache mount, so the second image of a release (the
 # hosted flavour, same sources, another version string) compiles nothing again
 # and only links. It lands in no layer; a fresh builder starts it empty.
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 ARG VERSION
 ARG GIT_REV
 ARG FLAVOUR

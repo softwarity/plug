@@ -16,12 +16,12 @@
 # Not here: softwarity/plug's own images (this commit's, pulled by the
 # workflow; the previous release, resolved at run time).
 hashicorp/http-echo:1.0.0
-busybox:1.37
-mccutchen/go-httpbin:v2.15.0
-postgres:18-alpine
+busybox:1.38
+mccutchen/go-httpbin:2.26.0
+postgres:19-alpine
 redis:8-alpine
 mongo:7
 rabbitmq:4
 eclipse-mosquitto:2
-golang:1.26-bookworm build
-alpine:3.24 build
+golang:1.27-trixie build
+alpine:3.25 build

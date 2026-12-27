@@ -41,7 +41,7 @@ do_dockerrun() {
   local dr_code dr_err=/tmp/dockerrun.err
   dr_code="$(PLUG_DOCKER_IMAGE="$AGENT_IMAGE" perl -e 'alarm 180; exec @ARGV or exit 127' \
     "$PLUG" --host "$ip" --port "$port" -c --dockerrun \
-    docker run --rm curlimages/curl:8.11.1 \
+    docker run --rm curlimages/curl:8.24.0 \
       -sS --max-time 20 -o /dev/null -w '%{http_code}' http://httpbin:8080/get \
     2>"$dr_err" | tr -d '\r' | tail -1)"
 
@@ -53,7 +53,7 @@ do_dockerrun() {
     local vtag="container-by-$leg-$$" vout
     vout="$(PLUG_DOCKER_IMAGE="$AGENT_IMAGE" perl -e 'alarm 180; exec @ARGV or exit 127' \
       "$PLUG" --host "$ip" --port "$port" -c --env-of vol-linux --dockerrun \
-      docker run --rm busybox:1.37 sh -c "cat /data/seed.txt && echo && printf '%s' '$vtag' > /data/from-container.txt && echo WROTE" \
+      docker run --rm busybox:1.38 sh -c "cat /data/seed.txt && echo && printf '%s' '$vtag' > /data/from-container.txt && echo WROTE" \
       2>>"$dr_err" | tr -d '\r')"
     local vgot=""
     vol_served() { plug curl -s --max-time 10 http://vol-linux:8120/from-container.txt 2>/dev/null | tr -d '\r'; }
@@ -65,7 +65,7 @@ do_dockerrun() {
       local fout
       fout="$(PLUG_DOCKER_IMAGE="$AGENT_IMAGE" perl -e 'alarm 180; exec @ARGV or exit 127' \
         "$PLUG" --host "$ip" --port "$port" -c --env-of "$tko_name" --dockerrun \
-        docker run --rm busybox:1.37 sh -c 'cat "$CERT_FILE"; (echo x > "$CERT_FILE") 2>/dev/null && echo WRITABLE || echo READONLY' \
+        docker run --rm busybox:1.38 sh -c 'cat "$CERT_FILE"; (echo x > "$CERT_FILE") 2>/dev/null && echo WRITABLE || echo READONLY' \
         2>>"$dr_err" | tr -d '\r' | tr '\n' ' ')"
       case "$fout" in
         from-a-file*READONLY*)
@@ -118,7 +118,7 @@ do_dockerrun() {
 dockerrun_killed() {
   local kname="dr-kill-$leg-$$" kerr=/tmp/dockerrun-kill.err sc=""
   PLUG_DOCKER_IMAGE="$AGENT_IMAGE" "$PLUG" --host "$ip" --port "$port" -s "$kname:8080:8080" --dockerrun \
-    docker run --rm --name "$kname" -p 127.0.0.1:18089:8080 busybox:1.37 httpd -f -p 8080 -h /etc >/dev/null 2>"$kerr" &
+    docker run --rm --name "$kname" -p 127.0.0.1:18089:8080 busybox:1.38 httpd -f -p 8080 -h /etc >/dev/null 2>"$kerr" &
   kill_served() { plug curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://$kname:8080/hostname" 2>/dev/null | tr -d '\r'; }
   kill_gone() { if [ "$(kill_served)" = 200 ]; then echo served; else echo gone; fi; }
   kill_sidecar_up() { if [ "$(docker inspect -f '{{.State.Running}}' "$sc" 2>/dev/null)" = true ]; then echo true; else echo false; fi; }

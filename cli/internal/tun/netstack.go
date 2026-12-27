@@ -160,20 +160,19 @@ func buildStack(tab *faketab, df dialFunc, upstream *upstreamDNS, check nameChec
 // fake destination back to the cluster name, dials the tunnel, and relays.
 func handleTCP(r *tcp.ForwarderRequest, tab *faketab, df dialFunc, log logfn) {
 	id := r.ID()
-	fake := addrToU32(id.LocalAddress) // LocalAddress/Port = the original destination
+	fake := addrToU32(id.Local.Addr()) // Local = the original destination
 	name, ok := tab.lookup(fake)
 	if !ok {
 		r.Complete(true) // RST — we never minted this fake
 		return
 	}
-	// Pick the cluster this flow belongs to. RemotePort is the app's source port
-	// and LocalAddress:LocalPort what it dialled, the socket the multicluster
-	// router looks up (flow→PID→ancestry→cluster). We refuse an unattributable
+	// Pick the cluster this flow belongs to. Remote's port is the app's source
+	// port and Local what it dialled, the socket the multicluster router looks up (flow→PID→ancestry→cluster). We refuse an unattributable
 	// flow rather than mis-route it. Single-cluster (constDial) always
 	// attributes, so this path is unchanged there.
 	var dst [4]byte
 	binary.BigEndian.PutUint32(dst[:], fake)
-	dialer, cluster, ok := df(flow{srcPort: id.RemotePort, dst: netip.AddrPortFrom(netip.AddrFrom4(dst), id.LocalPort)}, name)
+	dialer, cluster, ok := df(flow{srcPort: id.Remote.Port(), dst: netip.AddrPortFrom(netip.AddrFrom4(dst), id.Local.Port())}, name)
 	if !ok {
 		if refusedLimiter.allow(name) {
 			log.f("tun: → %s: refused (unattributable flow; repeats hidden)", name)
@@ -185,7 +184,7 @@ func handleTCP(r *tcp.ForwarderRequest, tab *faketab, df dialFunc, log logfn) {
 	if cluster != "" {
 		via = " via " + cluster
 	}
-	target := net.JoinHostPort(name, strconv.Itoa(int(id.LocalPort)))
+	target := net.JoinHostPort(name, strconv.Itoa(int(id.Local.Port())))
 
 	// Dial the cluster BEFORE accepting the client's connection, off the forwarder
 	// goroutine. A failed dial then RSTs at once (Complete(true)) instead of
@@ -213,7 +212,7 @@ func handleTCP(r *tcp.ForwarderRequest, tab *faketab, df dialFunc, log logfn) {
 		// Per cluster as well as per name: a name two clusters hold is two
 		// routes, and a flow that went to the other one must show in the log.
 		if connLimiter.allow(target + via) {
-			log.f("tun: %s:%d → %s%s (by name; more flows to it stay quiet)", ipStr(fake), id.LocalPort, target, via)
+			log.f("tun: %s:%d → %s%s (by name; more flows to it stay quiet)", ipStr(fake), id.Local.Port(), target, via)
 		}
 		relay(gonet.NewTCPConn(&wq, ep), up)
 	}()
@@ -233,9 +232,9 @@ func handleDNS(r *udp.ForwarderRequest, tab *faketab, upstream *upstreamDNS, che
 		return
 	}
 	id := r.ID()
-	if fake := addrToU32(id.LocalAddress); fake != tab.dnsIP() || id.LocalPort != 53 {
+	if fake := addrToU32(id.Local.Addr()); fake != tab.dnsIP() || id.Local.Port() != 53 {
 		if name, ok := tab.lookup(fake); ok && udpDropLimiter.allow(name) {
-			log.f("tun: udp %s:%d dropped — plug tunnels TCP only (repeats hidden 30s)", name, id.LocalPort)
+			log.f("tun: udp %s:%d dropped — plug tunnels TCP only (repeats hidden 30s)", name, id.Local.Port())
 		}
 		ep.Close()
 		return
@@ -307,7 +306,7 @@ func relay(a, b net.Conn) {
 
 // addrToU32 packs a gVisor IPv4 address into the fake-table key space.
 func addrToU32(a tcpip.Address) uint32 {
-	if a.Len() != 4 {
+	if !a.Is4() {
 		return 0
 	}
 	b := a.As4()

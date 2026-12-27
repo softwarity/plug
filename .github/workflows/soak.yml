@@ -48,7 +48,7 @@ jobs:
     # the numbers it prints at the end.
     timeout-minutes: 300
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: The verdicts, before the hours
         shell: bash
         # Proven on synthetic series first: a soak whose rule is wrong costs a

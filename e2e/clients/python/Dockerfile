@@ -4,7 +4,7 @@
 ARG AGENT_IMAGE=softwarity/plug:e2e
 FROM ${AGENT_IMAGE} AS agentimg
 
-FROM python:3.12-slim-bookworm
+FROM python:3.15-slim-trixie
 ARG TARGETARCH
 # openssh-client: plug's launcher shells out to ssh for its version check.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssh-client \

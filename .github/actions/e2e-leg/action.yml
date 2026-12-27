@@ -41,12 +41,12 @@ runs:
       continue-on-error: true
       with:
         distribution: temurin
-        java-version: '21'
+        java-version: '25'
     - uses: actions/setup-java@v6
       if: steps.java.outcome == 'failure'
       with:
         distribution: temurin
-        java-version: '21'
+        java-version: '25'
     # Building the four language clients used to be the single biggest slice of
     # a leg: 493s of a 769s setup on Windows, paid again by each of the three
     # Windows legs for bytes that were identical. build-clients does it once
@@ -55,7 +55,7 @@ runs:
     # Go is not set up here: nothing on a leg compiles when the bundle is
     # present. The fallback in e2e-matrix.sh uses whichever Go the runner image
     # ships, which is the right cost for a case that should not happen.
-    - uses: actions/download-artifact@v7
+    - uses: actions/download-artifact@v8
       with:
         name: e2e-clients
         path: e2e-clients
@@ -76,7 +76,7 @@ runs:
     # The last published launchers, for the compat cell. Before the tailnet on
     # purpose: on macOS the step right after joining has no public DNS for a
     # moment (see below), and an artifact download is what died there first.
-    - uses: actions/download-artifact@v7
+    - uses: actions/download-artifact@v8
       if: inputs.launchers == 'true'
       with:
         name: latest-launchers
@@ -100,7 +100,7 @@ runs:
     # which dragged in actions/checkout@v4.2.2 (Node 20) and `brew install
     # coreutils` (untrusted tap): both CI warnings came from this one step.
     - name: Join the tailnet
-      uses: tailscale/github-action@780049a30b6ff5c378a9e7b389d15ece7a204888 # v4.1.3
+      uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
       with:
         oauth-client-id: ${{ inputs.tailscale-client-id }}
         oauth-secret: ${{ inputs.tailscale-client-secret }}
