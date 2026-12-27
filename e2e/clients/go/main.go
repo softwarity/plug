@@ -25,8 +25,8 @@ import (
 	_ "github.com/lib/pq"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/redis/go-redis/v9"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health/grpc_health_v1"
@@ -168,7 +168,7 @@ func doRedis(target string) {
 
 func doMongo(target string) {
 	uri := "mongodb://" + target + "/?directConnection=true&serverSelectionTimeoutMS=5000"
-	cli, err := mongo.Connect(context.Background(), options.Client().ApplyURI(uri))
+	cli, err := mongo.Connect(options.Client().ApplyURI(uri))
 	if err != nil {
 		die("mongo connect: %v", err)
 	}
