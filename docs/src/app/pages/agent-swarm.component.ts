@@ -56,6 +56,7 @@ docker stack deploy -c plug-stack.yml plug</app-code>
     </p>
 
     <h3>Image &amp; tags</h3>
+    <div class="table-scroll" role="region" aria-label="Image tags" tabindex="0">
     <table>
       <thead>
         <tr><th scope="col">Tag</th><th scope="col">Meaning</th></tr>
@@ -65,6 +66,7 @@ docker stack deploy -c plug-stack.yml plug</app-code>
         <tr><td><code>x.y.z</code> / <code>x.y</code> / <code>x</code></td><td>Released versions (created by the Release workflow, matching the GitHub Release of the CLI)</td></tr>
       </tbody>
     </table>
+    </div>
     <p>
       Multi-arch manifest - <code>linux/amd64</code> and <code>linux/arm64</code>, each built on
       native runners (no QEMU). Hosted on

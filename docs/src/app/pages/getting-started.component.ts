@@ -66,8 +66,9 @@ function guessOs(): Os {
       The socket line is <strong>required</strong> on Docker, Compose and Swarm: it is how the agent
       creates your <a routerLink="/swarm"><code>-s</code> name</a>, and an agent without it
       <strong>refuses to start</strong> rather than fail on your first <code>-s</code>. It is root on
-      the host, so mount it only on a cluster you trust. Kubernetes needs no socket - a Services-only
-      RBAC role instead, and the same rule applies. See
+      the host, so mount it only on a cluster you trust. Kubernetes needs no socket - a
+      Role in its own namespace instead, which reaches its Services, its workloads and their pods
+      (<a routerLink="/security">what it grants</a>), and the same rule applies. See
       <a routerLink="/install">Install</a> for every platform: Compose, Swarm, Kubernetes,
       OpenShift, or one agent for several stacks.
     </p>
@@ -288,6 +289,7 @@ plug -s web:80:PORT -s web-tls:443:PORT node server.js --listen=&#123;PORT&#125;
          margin is kept by hand. */
       .for-os {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 10px;
         margin: 0 0 16px;

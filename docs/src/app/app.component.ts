@@ -1,6 +1,6 @@
-import { Component, CUSTOM_ELEMENTS_SCHEMA, ElementRef, inject, PLATFORM_ID, viewChild } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, DOCUMENT, ElementRef, inject, PLATFORM_ID, signal, viewChild } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
-import { NavigationEnd, Router, RouterOutlet, RouterLink, RouterLinkActive } from '@angular/router';
+import { NavigationEnd, Router, RouterOutlet, RouterLink, RouterLinkActive, Scroll } from '@angular/router';
 import { filter } from 'rxjs/operators';
 import { MatIconModule, MatIconRegistry } from '@angular/material/icon';
 import { PageMeta } from './page-meta';
@@ -27,30 +27,65 @@ interface DocLink {
 export class AppComponent {
   private readonly content = viewChild<ElementRef<HTMLElement>>('content');
 
+  // The page being read, without its query or its anchor: '/', '/install'.
+  // The header is lighter on a phone away from the home page, and the skip
+  // link names the page it stays on.
+  protected readonly path = signal('/');
+  // The documentation menu of a narrow screen, folded until it is asked for.
+  // Beside the content, on a wide screen, the menu is always there and this
+  // is not read.
+  protected readonly navOpen = signal(false);
+
   constructor() {
     const iconRegistry = inject(MatIconRegistry);
     const router = inject(Router);
+    const doc = inject(DOCUMENT);
     // Use Material Symbols (loaded in index.html) as the default glyph set for every <mat-icon>.
     iconRegistry.setDefaultFontSetClass('material-symbols-outlined');
     inject(PageMeta).start();
-    // Focus and scrolling belong to a reader's browser, not to the build that
-    // renders the pages ahead of time.
+    // At build time too: the header and the skip link are rendered for the
+    // page they are on. A page that was asked for folds the menu it was
+    // picked from.
+    router.events.pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd)).subscribe((e) => {
+      this.path.set(e.urlAfterRedirects.split(/[?#]/)[0]);
+      this.navOpen.set(false);
+    });
+    // Focus belongs to a reader's browser, not to the build that renders the
+    // pages ahead of time.
     if (!isPlatformBrowser(inject(PLATFORM_ID))) return;
 
-    // Move focus into the page after every navigation, and scroll it to the top.
+    // Move focus to where the reader has just been taken.
     //
     // A single-page router swaps the content and leaves focus exactly where it
-    // was: on the sidebar link that was just clicked. A keyboard user then tabs
-    // through the entire sidebar again to reach the page they asked for, and a
+    // was: on the link that was just followed. A keyboard user then tabs
+    // through the entire menu again to reach the page they asked for, and a
     // screen reader says nothing about having arrived anywhere. The route titles
     // handle the announcement; this handles where you are.
-    router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe(() => {
-      const el = this.content()?.nativeElement;
-      if (!el) return;
-      el.focus({ preventScroll: true });
-      el.scrollTo?.({ top: 0 });
-      window.scrollTo({ top: 0 });
+    //
+    // The router scrolls (app.config.ts) and says so with a Scroll event, which
+    // is the moment to follow it: to the heading an anchor names, so that the
+    // next Tab starts from the section and not from the top of the page, and
+    // otherwise to the content when the page changed. A heading takes focus
+    // from here only, never from Tab, hence the tabindex of -1. Focus never
+    // scrolls by itself: where the page stands is the router's decision, the
+    // position restored by the Back button included.
+    let shown: string | undefined;
+    router.events.pipe(filter((e): e is Scroll => e instanceof Scroll)).subscribe((e) => {
+      const page = this.path();
+      const heading = !e.position && e.anchor ? doc.getElementById(e.anchor) : null;
+      const target = heading ?? (page !== shown ? this.content()?.nativeElement : null);
+      shown = page;
+      if (!target) return;
+      if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+      target.focus({ preventScroll: true });
     });
+  }
+
+  // The skip link is a real link to the content of this page, which is what a
+  // browser without scripts follows. With them, the address keeps no anchor.
+  protected skipToContent(e: Event): void {
+    e.preventDefault();
+    this.content()?.nativeElement.focus();
   }
 
   protected readonly links: DocLink[] = [

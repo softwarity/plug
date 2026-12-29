@@ -118,6 +118,36 @@ import { FileComponent } from '../file/file.component';
 # edit the networks: section, then:
 docker stack deploy -c plug-stack.yml plug</app-code>
 
+    <h3 id="agent-settings">Agent settings</h3>
+    <p>
+      The agent needs no configuration. These variables, set in its environment, change what it
+      does by default:
+    </p>
+    <ul>
+      <li>
+        <code>PLUG_ADMISSION=invite</code> - admit only the keys a member accepted, the first key
+        to connect being the first member. Unset, the agent admits whoever reaches its port: see
+        <a routerLink="/security">Security model</a>.
+      </li>
+      <li>
+        <code>PLUG_MOUNT_IMAGE</code> - the image a live mount takes plug's binary from: the
+        helper that serves a volume on Compose and Swarm, the workload's clone and a volume's
+        helper on Kubernetes. Defaults to the agent's own image. Set it on a cluster that pulls
+        from a mirror, or for an agent built from source, whose image no registry has.
+      </li>
+      <li>
+        <code>PLUG_MOUNT_ALLOW</code> - who may connect to the SMB share of a live mount, beside
+        the agent's own addresses, which it works out by itself: addresses or subnets, separated
+        by spaces. For a network between the agent and the helper that rewrites the source
+        address; a mount refused for that reason names the address it saw.
+        <code>PLUG_MOUNT_ALLOW=any</code> sets no filter at all.
+      </li>
+      <li>
+        <code>PLUG_POD_IP</code> - Kubernetes: the address a served name is pointed at, this pod's.
+        The manifest sets it from the downward API; the agent works it out when it is not set.
+      </li>
+    </ul>
+
     <h3 id="cli">The CLI, on each machine</h3>
     <p>
       From the cluster, in one line: the agent serves the binary for your system. The install

@@ -31,6 +31,7 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
     </p>
 
     <h3>Commands</h3>
+    <div class="table-scroll" role="region" aria-label="Commands" tabindex="0">
     <table>
       <thead>
       <tr>
@@ -156,8 +157,10 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
       </tr>
       </tbody>
     </table>
+    </div>
 
     <h3>Options</h3>
+    <div class="table-scroll" role="region" aria-label="Options" tabindex="0">
     <table>
       <thead>
       <tr>
@@ -323,6 +326,7 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
       </tr>
       </tbody>
     </table>
+    </div>
 
     <h3>Rarely needed</h3>
     <ul>
@@ -330,6 +334,9 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
       <li><code>plug install-service</code> / <code>plug remove-service</code> - Windows only: create/remove the datapath service (one elevated run; the <a routerLink="/getting-started">installer</a> already does it).</li>
       <li><code>plug init</code> - run the profile wizard explicitly (it runs by itself when no profile exists).</li>
       <li><code>PLUG_DOCKER_IMAGE</code> - the image <code>--dockerrun</code> takes its Linux plug binary from. Defaults to the published <code>softwarity/plug</code> matching your CLI; set it when running a plug built from source, whose version was never published.</li>
+      <li><code>PLUG_STRICT_HOSTKEY=1</code> - refuse an agent whose host key changed, where plug otherwise pins the new one and says so. For an agent whose key is stable: see <a routerLink="/security">Security model</a>.</li>
+      <li><code>PLUG_KEEPALIVE_SECS</code> - how often plug checks that the tunnel still answers, in seconds (15 by default). Two checks missed in a row and it reconnects. Lower it on a link that drops an idle connection sooner than that.</li>
+      <li><code>PLUG_DNS_TRACE=1</code> - log every DNS answer plug gives, one line each: the name, the type, the result. For a name the system says it cannot resolve, it tells whether plug was asked at all and what it answered. Read it where the datapath logs: the session's own output on Linux, <code>/var/run/plug/daemon.log</code> on macOS, <code>%ProgramData%\\plug\\service.log</code> on Windows. The datapath reads the variable when it starts, so run <code>plug down</code> first on macOS, and on Windows set it for the machine and restart the service.</li>
     </ul>
   `,
 })

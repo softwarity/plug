@@ -1,3 +1,23 @@
+// The first stop of the keyboard: above the page until it has focus, then in
+// its top-left corner, drawn like the header's buttons.
+.skip-link {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 10;
+  padding: 8px 16px;
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--accent-blue);
+  border-radius: 6px;
+  color: var(--text-primary);
+  font-size: 14px;
+  transform: translateY(-200%);
+
+  &:focus {
+    transform: none;
+  }
+}
+
 .main-content {
   min-height: 100vh;
   padding: 24px;
@@ -160,6 +180,13 @@
   top: 24px;
 }
 
+// The switch of the documentation menu. A narrow screen shows it (the media
+// query at the end of this file); beside the content the menu is always open
+// and the switch is not there.
+.nav-toggle {
+  display: none;
+}
+
 .side-nav {
   display: flex;
   flex-direction: column;
@@ -239,13 +266,14 @@
   color: var(--text-muted);
   font-size: 14px;
 
+  // Underlined: it has the colour of the text beside it.
   a {
     color: var(--text-muted);
+    text-decoration: underline;
     transition: color 0.2s;
 
     &:hover {
       color: var(--accent-blue);
-      text-decoration: none;
     }
   }
 }
@@ -256,19 +284,72 @@
   aspect-ratio: 563 / 558;
 }
 
+// One column. The content has to start near the top of a phone, so what stood
+// above it folds: the menu behind its switch, and, away from the home page, the
+// badges and the pitch, which the home page keeps.
 @media (max-width: 900px) {
   .doc-layout {
     grid-template-columns: 1fr;
+    gap: 16px;
   }
 
   .sidebar {
     position: static;
   }
 
+  .nav-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 12px;
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+
+    mat-icon {
+      font-size: 18px;
+      width: 18px;
+      height: 18px;
+      color: var(--accent-purple);
+    }
+  }
+
   .side-nav {
+    display: none;
     flex-direction: row;
     flex-wrap: wrap;
     gap: 6px;
+    margin-top: 8px;
+
+    &.open {
+      display: flex;
+    }
+  }
+
+  .card-header.inner {
+    .card-header-badges,
+    .description {
+      display: none;
+    }
+  }
+}
+
+// The switch needs a script to open the menu. The pages read without one, so
+// there the menu stays unfolded, as the plain list of links it is.
+@media (max-width: 900px) and (scripting: none) {
+  .nav-toggle {
+    display: none;
+  }
+
+  .side-nav {
+    display: flex;
+    margin-top: 0;
   }
 }
 

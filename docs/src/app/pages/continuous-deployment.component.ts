@@ -29,6 +29,7 @@ import { CodeComponent } from '../code/code.component';
       <strong>ignore what <code>plug</code> writes</strong>. Set it once, and there is no list of
       fields to keep up to date.
     </p>
+    <div class="table-scroll" role="region" aria-label="What to set, by controller" tabindex="0">
     <table>
       <thead>
         <tr><th scope="col">Controller</th><th scope="col">What to set</th></tr>
@@ -44,6 +45,7 @@ import { CodeComponent } from '../code/code.component';
           <td>observe the object, or suspend the operator</td></tr>
       </tbody>
     </table>
+    </div>
     <p>
       A new image deployed during a session is taken in: the stand-in stays, and the new version is
       what comes back at the end.
@@ -66,6 +68,7 @@ manager "plug" writes</app-code>
       Look at the annotations and labels on the workload
       (<code>kubectl describe deploy &lt;name&gt;</code>, or <code>d</code> on it in k9s):
     </p>
+    <div class="table-scroll" role="region" aria-label="What to look for, by controller" tabindex="0">
     <table>
       <thead>
         <tr><th scope="col">Controller</th><th scope="col">What to look for</th></tr>
@@ -80,6 +83,7 @@ manager "plug" writes</app-code>
           <code>ownerReferences</code> entry with <code>controller: true</code></td></tr>
       </tbody>
     </table>
+    </div>
     <div class="callout">
       <strong>Two false leads.</strong> <code>app.kubernetes.io/managed-by: Helm</code> on its own
       means nothing here - Helm acts on an upgrade and does not reconcile, so a chart-deployed

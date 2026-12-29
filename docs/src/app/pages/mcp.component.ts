@@ -74,7 +74,8 @@ import { CodeComponent } from '../code/code.component';
     </p>
 
     <h3>The tools</h3>
-    <table class="matrix">
+    <div class="table-scroll" role="region" aria-label="The tools" tabindex="0">
+    <table>
       <thead><tr><th scope="col">tool</th><th scope="col">what it answers</th></tr></thead>
       <tbody>
         <tr><td><code>list_profiles</code></td><td>the clusters this machine knows: name, agent address, update policy, whether a personal key is enrolled</td></tr>
@@ -84,6 +85,7 @@ import { CodeComponent } from '../code/code.component';
         <tr><td><code>agent_info</code></td><td>the agent's report: version, backend, image, and on Kubernetes the RBAC grants it probed (<code>endpoints</code>, <code>exec</code>)</td></tr>
       </tbody>
     </table>
+    </div>
 
     <p>
       Every tool is a verb the CLI already speaks or the doctor it already runs; nothing is new

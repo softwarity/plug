@@ -9,9 +9,13 @@ import { routes } from './app.routes';
 // Routed on the path (/kubernetes), so each page has an address of its own that
 // is rendered at build time; addresses from the hash era (/#/kubernetes) are
 // moved onto it before the app starts (main.ts).
+//
+// Scrolling is the router's: the top of a new page, the heading an anchor
+// names, and the place the reader had reached when they come back to a page
+// with the Back button.
 export const appConfig: ApplicationConfig = {
   providers: [
     provideZonelessChangeDetection(),
-    provideRouter(routes, withInMemoryScrolling({ anchorScrolling: 'enabled' })),
+    provideRouter(routes, withInMemoryScrolling({ anchorScrolling: 'enabled', scrollPositionRestoration: 'enabled' })),
   ],
 };

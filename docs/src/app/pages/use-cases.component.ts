@@ -15,16 +15,13 @@ import { CtaComponent } from '../cta/cta.component';
       .toc li {
         break-inside: avoid;
       }
+      /* What every diagram shares is the global .diagram rule (styles.scss). */
       .diagram {
         margin: 18px 0 6px;
-        overflow-x: auto;
       }
       .diagram img {
-        display: block;
-        width: 100%;
         min-width: 620px;
         max-width: 900px;
-        height: auto;
         margin: 0 auto;
       }
       .without {

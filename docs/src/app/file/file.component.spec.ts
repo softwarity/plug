@@ -249,11 +249,38 @@ describe('FileComponent', () => {
       expect(clipboardWrite).toHaveBeenCalledWith(SIX_LINES.trimEnd());
       expect(copy.classList.contains('done')).toBe(true);
       expect(copy.getAttribute('aria-label')).toBe('Copied');
+      // Said, not only shown: the status region is what a screen reader reads.
+      expect(text(fixture, '[role="status"]')).toBe('Copied');
 
       await vi.advanceTimersByTimeAsync(1500);
       fixture.detectChanges();
       expect(copy.classList.contains('done')).toBe(false);
       expect(copy.getAttribute('aria-label')).toBe('Copy');
+      expect(text(fixture, '[role="status"]')).toBe('');
+      vi.useRealTimers();
+    });
+
+    it('says a refused copy instead of passing it in silence', async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal('fetch', respond(SIX_LINES));
+      clipboardWrite.mockRejectedValue(new Error('denied'));
+      const fixture = mount({ initial: 'opened' });
+      await vi.advanceTimersByTimeAsync(0);
+      fixture.detectChanges();
+
+      const copy = $(fixture, '.act') as HTMLButtonElement;
+      copy.click();
+      await vi.advanceTimersByTimeAsync(0);
+      fixture.detectChanges();
+
+      expect(copy.classList.contains('failed')).toBe(true);
+      expect(copy.classList.contains('done')).toBe(false);
+      expect(text(fixture, '[role="status"]')).toBe('Copy failed');
+
+      await vi.advanceTimersByTimeAsync(1500);
+      fixture.detectChanges();
+      expect(copy.classList.contains('failed')).toBe(false);
+      expect(text(fixture, '[role="status"]')).toBe('');
       vi.useRealTimers();
     });
 

@@ -256,11 +256,15 @@ plug pubkey -p my-app</app-code>
 
     <h4>The agent's host key</h4>
     <p>
-      plug pins the agent's host key on first use (<code>~/.plug/known_hosts</code>). The agent makes
-      a new one on every start, so a changed key is the normal case after a restart: plug pins the
-      new one and prints a one-line notice, worth a glance when you did not restart the agent.
-      <code>PLUG_STRICT_HOSTKEY=1</code> turns the notice into a refusal, for an agent whose key you
-      keep stable.
+      plug pins the agent's host key on first use (<code>~/.plug/known_hosts</code>), and every
+      command that talks to the agent checks it, a session as well as <code>members</code>,
+      <code>update</code> or <code>doctor</code>. An agent that admits by approval keeps its key with
+      its members, so it answers with the same one after a restart or a redeploy. An open agent
+      makes a new key when its container is recreated, so a changed key is the normal case there:
+      plug pins the new one and prints a one-line notice, worth a glance when you did not redeploy
+      the agent. <code>PLUG_STRICT_HOSTKEY=1</code> turns the notice into a refusal, for an agent
+      whose key is stable. An agent reached on localhost, through
+      <code>kubectl port-forward</code> for instance, is not pinned: its address names no cluster.
     </p>
 
     <h4>The download user (<code>get</code>)</h4>
@@ -275,7 +279,7 @@ ssh -p 2222 get@&lt;host&gt; cat /etc/shadow                  # ignored</app-cod
 
     <h4>Verifying the image</h4>
     <p>
-      Every published image is signed with <a href="https://docs.sigstore.dev/">cosign</a>, with no
+      Every release image is signed with <a href="https://docs.sigstore.dev/">cosign</a>, with no
       key to fetch: the signature carries the identity of the workflow that pushed the image,
       <code>ci.yml</code> of <code>softwarity/plug</code> on <code>main</code>, and that is what you
       check.
@@ -283,9 +287,10 @@ ssh -p 2222 get@&lt;host&gt; cat /etc/shadow                  # ignored</app-cod
     <app-code lang="bash">cosign verify \\
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \\
   --certificate-identity-regexp '^https://github\\.com/softwarity/plug/\\.github/workflows/ci\\.yml&#64;refs/heads/main$' \\
-  docker.io/softwarity/plug:latest</app-code>
+  docker.io/softwarity/plug:&lt;version&gt;</app-code>
     <p>
-      The same command verifies every tag, <code>-hosted</code> included. What is signed is the
+      The same command verifies every release, its <code>-hosted</code> image included; an image
+      built from a branch is a development build and carries no signature. What is signed is the
       digest of the manifest list and of each per-architecture image, so a node verifies what it
       actually runs. The CLI binaries inside are signed too, with plug's release key: a launcher
       checks that signature before it runs a core it downloaded from the agent, an update before

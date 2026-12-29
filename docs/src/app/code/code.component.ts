@@ -28,10 +28,11 @@ import { Prism } from '../prism';
         type="button"
         class="copy"
         [class.done]="copied()"
+        [class.failed]="failed()"
         (click)="copy()"
         [attr.aria-label]="copied() ? 'Copied' : 'Copy to clipboard'"
         title="Copy"
-      ><mat-icon>{{ copied() ? 'check' : 'content_copy' }}</mat-icon></button></div>`,
+      ><mat-icon>{{ copied() ? 'check' : failed() ? 'error_outline' : 'content_copy' }}</mat-icon></button><span class="sr-only" role="status">{{ copied() ? 'Copied' : failed() ? 'Copy failed' : '' }}</span></div>`,
   styles: [
     `
       :host {
@@ -72,6 +73,11 @@ import { Prism } from '../prism';
         color: var(--accent-green);
         border-color: var(--accent-green);
       }
+      .copy.failed {
+        opacity: 1;
+        color: var(--accent-red);
+        border-color: var(--accent-red);
+      }
       .copy mat-icon {
         font-size: 18px;
         width: 18px;
@@ -84,6 +90,7 @@ export class CodeComponent implements AfterViewInit {
   readonly lang = input('ts');
 
   readonly copied = signal(false);
+  readonly failed = signal(false);
 
   private readonly codeEl = viewChild.required<ElementRef<HTMLElement>>('codeEl');
 
@@ -91,16 +98,19 @@ export class CodeComponent implements AfterViewInit {
     Prism.highlightElement(this.codeEl().nativeElement);
   }
 
+  // The result is shown on the button for a moment, and said: the icon alone
+  // tells a screen reader nothing, so the same word goes to the role="status"
+  // region beside the button (WCAG 4.1.3). A refusal is a result too, a denied
+  // permission or no clipboard at all: it used to pass in silence.
   copy(): void {
     const text = this.codeEl().nativeElement.textContent ?? '';
-    void navigator.clipboard
-      ?.writeText(text)
-      .then(() => {
-        this.copied.set(true);
-        setTimeout(() => this.copied.set(false), 1500);
-      })
-      .catch(() => {
-        /* clipboard blocked (e.g. denied permission) - no-op */
-      });
+    const show = (result: typeof this.copied) => {
+      result.set(true);
+      setTimeout(() => result.set(false), 1500);
+    };
+    void (navigator.clipboard?.writeText(text) ?? Promise.reject(new Error('no clipboard'))).then(
+      () => show(this.copied),
+      () => show(this.failed),
+    );
   }
 }

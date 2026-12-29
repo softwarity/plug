@@ -35,7 +35,7 @@ interface Hole {
       .dot { width: 15px; height: 15px; border-radius: 50%; display: inline-grid; place-items: center;
              font-size: 10px; font-weight: 700; color: var(--text-on-accent); }
       .d-ok { background: var(--cov-ok); } .d-warn { background: var(--cov-warn); }
-      .d-no { background: var(--cov-no); } .d-na { background: var(--cov-na); color: var(--text-primary); }
+      .d-no { background: var(--cov-no); } .d-na { background: var(--cov-na); }
 
       .holes { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; margin: 12px 0 8px; }
       .hole { border-radius: 10px; position: relative; overflow: hidden; }
@@ -48,7 +48,9 @@ interface Hole {
                  margin: 0 0 10px; display: flex; align-items: center; gap: 12px; font-weight: 600; }
       .s-title::after { content: ''; flex: 1; height: 1px; background: var(--border-color); }
 
-      .scroll { overflow-x: auto; border: 1px solid var(--border-color); border-radius: 10px; }
+      /* The scroller is the global .table-scroll (styles.scss); the section's
+         title already keeps its distance, so its margin goes. */
+      .table-scroll { margin: 0; border: 1px solid var(--border-color); border-radius: 10px; }
       table.cov { border-collapse: collapse; width: 100%; min-width: 640px; margin: 0; font-size: 0.88rem; }
       table.cov th, table.cov td { padding: 9px 13px; border-bottom: 1px solid var(--border-color); text-align: left; vertical-align: middle; }
       table.cov tbody tr:last-child td, table.cov tbody tr:last-child th { border-bottom: none; }
@@ -75,12 +77,13 @@ interface Hole {
 
       /* The glyph in a status cell is a picture of the state, not the state: a
          screen reader used to read this grid as "!", "-", "✕". The real word
-         rides along in here, out of sight and out of the layout. */
-      .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-                 overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+         rides along in a .sr-only span (styles.scss), out of sight and out of
+         the layout. */
       .st-ok .cell { background: var(--accent-green-bg); color: var(--cov-ok); }
       .st-warn .cell { background: var(--accent-yellow-bg); color: var(--cov-warn); }
-      .st-no .cell { background: var(--accent-red-bg); color: var(--cov-no); }
+      /* The red, lightened a little: on its own wash the plain accent is 4.41:1,
+         a hair under the 4.5:1 a glyph of this size needs. */
+      .st-no .cell { background: var(--accent-red-bg); color: color-mix(in srgb, var(--cov-no) 90%, white); }
       .st-na .cell { background: var(--text-muted-bg); color: var(--cov-na); }
 
       :host { --cov-ok: var(--accent-green); --cov-warn: var(--accent-yellow); --cov-no: var(--accent-red); --cov-na: var(--text-muted); }
@@ -104,7 +107,7 @@ interface Hole {
     @for (sec of sections; track sec.title) {
       <section class="cov">
         <h3 class="s-title">{{ sec.title }}</h3>
-        <div class="scroll">
+        <div class="table-scroll" role="region" [attr.aria-label]="sec.title" tabindex="0">
           <table class="cov">
             <thead>
               @if (sec.flat) {
@@ -226,7 +229,7 @@ export class CoverageComponent {
         { feat: 'Split-horizon (short→cluster, FQDN→direct)', os: ['ok', 'ok', 'ok'], note: 'decided by the shape of the name - no config' },
         { feat: 'Reverse: serve a local port to the cluster (<code>-s</code>)', os: ['ok', 'ok', 'ok'], note: 'SSH remote-forward - a cluster workload fetches the runner in CI, path self-verified at startup; re-arm after reconnect <b>in CI</b> (the resilience cell restarts the agent mid-session)' },
         { feat: 'Reverse: external caller → published gateway → runner (HTTP)', os: ['ok', 'ok', 'ok'], note: 'a POST to a PUBLISHED cluster gateway calls a <code>-s</code> name that lands on the runner\'s local sink; the correlation id AND the full request path round-trip back (root and a deep path) - the API-gateway use case, proven from outside the cluster' },
-        { feat: '<code>-s</code> name provisioned dynamically (no redeploy)', os: ['ok', 'ok', 'ok'], note: 'CI serves a name declared nowhere, from a linux/mac/win client, on all three backends: docker-sock signpost container (Compose), Swarm-service signpost on a <b>non-attachable overlay</b> (Swarm), Service through the Services-only RBAC (k8s) - created &amp; torn down per session, swept on agent restart' },
+        { feat: '<code>-s</code> name provisioned dynamically (no redeploy)', os: ['ok', 'ok', 'ok'], note: 'CI serves a name declared nowhere, from a linux/mac/win client, on all three backends: docker-sock signpost container (Compose), Swarm-service signpost on a <b>non-attachable overlay</b> (Swarm), Service through the namespaced Role of the agent (k8s) - created &amp; torn down per session, swept on agent restart' },
         { feat: 'Takeover of a deployed name (default)', os: ['ok', 'ok', 'ok'], note: 'a deployed workload owning a <code>-s</code> name is stopped for the session, a stand-in in its place, and restored on exit - <b>all three backends in CI</b>, from the three OSes. On each, a job inside the cluster also proves that nothing consumes the workload\'s queue meanwhile, and that its spec is <b>identical</b> afterwards: session ended, or killed with <code>-9</code>. Another session\'s name stays refused; an agent restarted under the session is <b>in CI</b> (resilience cell)' },
         { feat: 'The command\'s output is the workload\'s log', os: ['ok', 'ok', 'ok'], note: 'stdout and stderr, first line and last, read back <b>from the container\'s own log</b> on Compose, Swarm and Kubernetes, <code>--dockerrun</code> and an agent restart included; <code>--no-logs</code> keeps it out. The cluster side is what CI plays (from a Linux client); the client side is the same code on the three OSes' },
         { feat: 'Under Argo CD, self-heal on', os: ['ok', 'ok', 'ok'], note: 'a real Argo CD in CI: with the one rule, <code>managedFieldsManagers: [plug]</code>, the session holds, the application stays <i>Synced</i>, and its next change is still deployed. Without the rule the session says what to set. Flux and Fleet are documented, not played' },

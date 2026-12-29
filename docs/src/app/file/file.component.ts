@@ -75,11 +75,14 @@ export type FileState = 'collapsed' | 'opened' | 'expanded';
           type="button"
           class="act"
           [class.done]="copied()"
+          [class.failed]="failed()"
           [disabled]="status() !== 'ok'"
           (click)="copy()"
           [attr.aria-label]="copied() ? 'Copied' : 'Copy'"
           title="Copy"
-        ><mat-icon>{{ copied() ? 'check' : 'content_copy' }}</mat-icon></button>
+        ><mat-icon>{{ copied() ? 'check' : failed() ? 'error_outline' : 'content_copy' }}</mat-icon></button>
+        <!-- The result of a copy, said to a screen reader: the icon alone tells it nothing. -->
+        <span class="sr-only" role="status">{{ copied() ? 'Copied' : failed() ? 'Copy failed' : '' }}</span>
         <button
           type="button"
           class="act"
@@ -195,6 +198,11 @@ export type FileState = 'collapsed' | 'opened' | 'expanded';
         color: var(--accent-green);
         border-color: var(--accent-green);
       }
+      .act.failed {
+        opacity: 1;
+        color: var(--accent-red);
+        border-color: var(--accent-red);
+      }
       .act:disabled {
         opacity: 0.35;
         cursor: not-allowed;
@@ -281,6 +289,7 @@ export class FileComponent implements OnInit {
   protected readonly status = signal<'loading' | 'ok' | 'error'>('loading');
   protected readonly error = signal('');
   protected readonly copied = signal(false);
+  protected readonly failed = signal(false);
 
   protected readonly current = computed<FileState>(
     () => this.override() ?? this.initial() ?? this.states()[0] ?? 'collapsed',
@@ -374,15 +383,17 @@ export class FileComponent implements OnInit {
 
   protected copy(): void {
     if (this.status() !== 'ok') return; // the buttons are disabled; belt and braces
-    void navigator.clipboard
-      ?.writeText(this.text())
-      .then(() => {
-        this.copied.set(true);
-        setTimeout(() => this.copied.set(false), 1500);
-      })
-      .catch(() => {
-        /* clipboard blocked - no-op */
-      });
+    // Shown on the button for a moment, and said in the role="status" region
+    // beside it. A refusal is a result too (a denied permission, no clipboard
+    // at all): it used to pass in silence.
+    const show = (result: typeof this.copied) => {
+      result.set(true);
+      setTimeout(() => result.set(false), 1500);
+    };
+    void (navigator.clipboard?.writeText(this.text()) ?? Promise.reject(new Error('no clipboard'))).then(
+      () => show(this.copied),
+      () => show(this.failed),
+    );
   }
 
   // The MIME type of the download, from the highlighting language: the two

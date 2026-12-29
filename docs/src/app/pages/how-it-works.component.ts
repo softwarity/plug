@@ -1,26 +1,24 @@
 import { Component } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { CodeComponent } from '../code/code.component';
+import { PausableComponent } from '../pausable/pausable.component';
 
 @Component({
   selector: 'app-how-it-works',
-  imports: [CodeComponent, RouterLink],
+  imports: [CodeComponent, PausableComponent, RouterLink],
   styles: [
     `
+      /* What every diagram shares is the global .diagram rule (styles.scss). */
       .diagram {
         margin: 20px 0 8px;
         padding: 8px 4px;
-        overflow-x: auto;
       }
       .diagram img {
-        display: block;
-        width: 100%;
         min-width: 620px;
         max-width: 900px;
-        height: auto;
         margin: 0 auto;
       }
-      .diagram + .cap {
+      app-pausable + .cap {
         color: var(--text-secondary);
         font-size: 0.92rem;
       }
@@ -41,14 +39,17 @@ import { CodeComponent } from '../code/code.component';
       the animation is SMIL, which has no CSS off switch, so <picture> is what
       honours prefers-reduced-motion. The still frame is rendered by the deploy
       pipeline and exists on Pages only; where it is missing the source is
-      dropped and the <img> shows the animated file (see stillMissing).
+      dropped and the <img> shows the animated file. <app-pausable> does that,
+      and adds the pause button, which shows the still frame on request.
     -->
+    <app-pausable>
     <div class="diagram">
       <picture>
         <source media="(prefers-reduced-motion: reduce)" srcset="media/about-diagram-hero.png" />
-        <img src="assets/about-diagram.svg" width="900" height="511" (error)="stillMissing($event)" alt="plug in two animated rounds: the browser's GET data is served by the deployed service1, then plug parks it and the same request is served by your machine, which also queries postgres by name." />
+        <img src="assets/about-diagram.svg" width="900" height="511" alt="plug in two animated rounds: the browser's GET data is served by the deployed service1, then plug parks it and the same request is served by your machine, which also queries postgres by name." />
       </picture>
     </div>
+    </app-pausable>
 
     <h3>One connection, both directions</h3>
     <p>
@@ -85,12 +86,14 @@ import { CodeComponent } from '../code/code.component';
       logs, all the way to where it lands. <code>--no-logs</code> keeps it on your machine.
     </p>
     <!-- Same reason for an <img> and a <picture> as the first diagram above. -->
+    <app-pausable>
     <div class="diagram">
       <picture>
         <source media="(prefers-reduced-motion: reduce)" srcset="assets/env-diagram-still.png" />
         <img src="assets/env-diagram.svg" width="900" height="511" loading="lazy" alt="A service's configuration in two animated rounds: the deployed api runs with the values, secrets and config files the cluster gives it; then plug parks api, the agent reads that configuration and hands it through the SSH tunnel, and your local api starts with the same values, secrets and files." />
       </picture>
     </div>
+    </app-pausable>
     <p class="cap">
       What the cluster gave the service, its values, its secrets, its config files, is read by the
       agent and handed to your process when it starts. You copy nothing by hand, and your process
@@ -108,7 +111,7 @@ import { CodeComponent } from '../code/code.component';
       does. The service mounts its certificate at <code>/etc/tls</code>, so your dev server is
       started with the pod's paths and finds the certificate plug brought over:
     </p>
-    <pre><code>plug -s ui:443:PORT ng serve --port=&#123;PORT&#125; --ssl-cert=/etc/tls/tls.crt --ssl-key=/etc/tls/tls.key</code></pre>
+    <pre tabindex="0"><code>plug -s ui:443:PORT ng serve --port=&#123;PORT&#125; --ssl-cert=/etc/tls/tls.crt --ssl-key=/etc/tls/tls.key</code></pre>
     <p>
       Each of the three can be declined or borrowed from another service: see
       <code>--no-env</code>, <code>--env-of</code> and <code>--no-mount</code> in the
@@ -136,7 +139,7 @@ import { CodeComponent } from '../code/code.component';
       So a file the cluster provides, a certificate, a key, a configuration file, is written on
       your command line <strong>with the pod's path</strong>, as the service's spec would write it:
     </p>
-    <pre><code>plug -s my-service:5000:5000 my-service --cert=/etc/cert/tls.crt --key=/etc/cert/tls.key</code></pre>
+    <pre tabindex="0"><code>plug -s my-service:5000:5000 my-service --cert=/etc/cert/tls.crt --key=/etc/cert/tls.key</code></pre>
     <p>
       plug sees the two paths, finds them under the service's mounts, and your process opens the
       files the service has, served live. The session says how many arguments it replaced.
@@ -194,6 +197,7 @@ import { CodeComponent } from '../code/code.component';
       fixed in its code unchanged, use <code>--dockerrun</code>: in the container, the service's
       files are at the pod's paths.
     </p>
+    <div class="table-scroll" role="region" aria-label="What plug does with each kind of file" tabindex="0">
     <table>
       <thead>
       <tr>
@@ -252,6 +256,7 @@ import { CodeComponent } from '../code/code.component';
       </tr>
       </tbody>
     </table>
+    </div>
     <p>
       A project is Quarkus or Micronaut when its <code>pom.xml</code> or
       <code>build.gradle</code> names it, and Spring Boot otherwise.
@@ -268,12 +273,14 @@ import { CodeComponent } from '../code/code.component';
     </p>
 
     <h3>Its volumes, live</h3>
+    <app-pausable>
     <div class="diagram">
       <picture>
         <source media="(prefers-reduced-motion: reduce)" srcset="assets/mount-diagram-still.png" />
         <img src="assets/mount-diagram.svg" width="900" height="511" loading="lazy" alt="A workload's volume in two animated rounds: the deployed api mounts its PVC or volume and reads and writes it; then plug parks api, a plug helper mounts the same claim, and your local api writes a file that travels through the SSH tunnel and the agent to the helper, which writes it on the real volume." />
       </picture>
     </div>
+    </app-pausable>
     <p class="cap">
       The claim on the storage, a PVC or a volume, stays where it is. While your session lives,
       the container that stands in for the workload mounts it, and what your process reads and
@@ -352,16 +359,4 @@ import { CodeComponent } from '../code/code.component';
     </p>
   `,
 })
-export class HowItWorksComponent {
-  // The still frame of the About diagram is rendered by the deploy pipeline and
-  // exists on Pages only. A <picture> that picked a missing <source> shows a
-  // broken image and does not fall back on its own: drop the source and reload
-  // the <img>, which then resolves to the animated SVG. Runs at most once.
-  protected stillMissing(e: Event): void {
-    const img = e.target as HTMLImageElement;
-    const source = img.parentElement?.querySelector('source');
-    if (!source) return;
-    source.remove();
-    img.src = 'assets/about-diagram.svg';
-  }
-}
+export class HowItWorksComponent {}

@@ -1,12 +1,15 @@
-@use '@angular/material' as mat;
 @use 'styles/prism-catppuccin-mocha';
 
-// Material 3 Theme - violet palette to match Softwarity look.
 // The site is dark and only dark: the palette below is hard-coded, so the
-// scheme is declared once here (form controls, scrollbars and the Material
-// system tokens follow it) instead of a light default flipped by a body class.
+// scheme is declared once here (form controls and scrollbars follow it)
+// instead of a light default flipped by a body class.
+//
+// No Material theme: the only Material piece on the site is <mat-icon>, which
+// reads none of the 73 system tokens a theme emits, and nothing else read
+// them either. A page that brings in a Material component brings the theme
+// back with it: @use '@angular/material' as mat, then
+// @include mat.theme((color: mat.$violet-palette)) in this rule.
 html {
-  @include mat.theme((color: mat.$violet-palette));
   color-scheme: dark;
 }
 
@@ -70,9 +73,10 @@ html {
   }
 }
 
-// Material Symbols glyph class (the Google css2 stylesheet ships only the @font-face, not this
-// helper). mat-icon gets this class via MatIconRegistry.setDefaultFontSetClass(...). Sizing is left
-// to mat-icon / the per-context overrides.
+// Material Symbols glyph class. mat-icon gets it via MatIconRegistry.setDefaultFontSetClass(...).
+// The Google css2 stylesheet ships a helper of the same name with the @font-face; this one also
+// pins the variable font's axes, so a glyph is drawn the same at every size. Sizing is left to
+// mat-icon / the per-context overrides.
 .material-symbols-outlined {
   font-family: 'Material Symbols Outlined';
   font-weight: normal;
@@ -115,6 +119,31 @@ a {
   }
 }
 
+// A link in the text of a page is underlined. Its colour alone is 1.64:1
+// against the text around it, and a link that wraps `code` has the very colour
+// of code: a reader who does not tell the two colours apart had no way to find
+// it (WCAG 1.4.1). A link that is a whole control, a card or a button, says so
+// by its shape and resets this in its own component.
+main a {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+// What a screen reader is told and the screen does not show: the word behind a
+// glyph, the meaning of a colour, the result of a copy.
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 // Inline `code` (not inside a <pre>) - keep the original GitHub-dark style
 :not(pre) > code:not([class*='language-']) {
   font-family: var(--font-mono);
@@ -123,6 +152,16 @@ a {
   border-radius: 4px;
   font-size: 0.9em;
   color: var(--accent-blue);
+  // A flag or a path longer than a phone is wide breaks where it has to,
+  // instead of widening the page (WCAG 1.4.10). In a table cell it stays
+  // whole (see `td code` below) and the table scrolls.
+  overflow-wrap: anywhere;
+}
+
+// A command line set as plain preformatted text scrolls inside its own block,
+// as the highlighted ones do.
+pre {
+  overflow-x: auto;
 }
 
 h2 {
@@ -238,5 +277,39 @@ table {
 
   tbody tr:hover {
     background-color: var(--accent-blue-faint);
+  }
+}
+
+// A table wider than its column scrolls inside it, instead of widening the
+// page (WCAG 1.4.10). Every table sits in one of these:
+//
+//   <div class="table-scroll" role="region" aria-label="..." tabindex="0">
+//
+// The wrapper scrolls, not the table: a table set to display:block is no
+// longer a table for assistive technology. tabindex makes the region a stop
+// of the keyboard, whose arrows then scroll it, and the role and the name say
+// what has focus. It is the containing block of what is positioned inside (a
+// .sr-only label in a cell), which would otherwise escape the scroller and
+// widen the page by its own offset. The margin is the table's, moved here.
+.table-scroll {
+  position: relative;
+  overflow-x: auto;
+  margin: 16px 0;
+
+  > table {
+    margin: 0;
+  }
+}
+
+// A diagram keeps the width it stays legible at and scrolls inside its column
+// on a narrower screen. A page adds its own margins and widths.
+.diagram {
+  overflow-x: auto;
+
+  img,
+  svg {
+    display: block;
+    width: 100%;
+    height: auto;
   }
 }

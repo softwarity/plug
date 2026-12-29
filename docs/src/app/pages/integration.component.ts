@@ -152,6 +152,10 @@ ctl.CloseKey(fingerprint, "your key was removed from this gateway")`;
         Service and never uses it.
       </li>
       <li>
+        <code>MountImage</code>, when the cluster pulls from a mirror: the image a live mount takes
+        plug's binary from. It defaults to the image plug published for this release.
+      </li>
+      <li>
         <code>NoSelfUpdate</code>: the update verb rewrites the image of the deployment the agent
         runs in, which is the gateway's. Updating the gateway is the gateway's business.
       </li>

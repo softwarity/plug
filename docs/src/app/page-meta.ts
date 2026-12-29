@@ -8,7 +8,7 @@ import { filter } from 'rxjs/operators';
 export const siteOrigin = 'https://plug.softwarity.dev';
 
 /**
- * Writes each page's own description and canonical address into the document,
+ * Writes each page's own title, description and canonical address into the document,
  * on every navigation. It runs when the pages are rendered at build time too,
  * so the HTML a crawler or a link preview reads carries them, not only the
  * page a browser has finished drawing.
@@ -33,7 +33,10 @@ export class PageMeta {
         this.meta.updateTag({ property: 'og:description', content: description });
         this.meta.updateTag({ name: 'twitter:description', content: description });
       }
-      const title = this.doc.title;
+      // The route's own title, not document.title: the router writes the
+      // document's title after this event, so here it still holds the previous
+      // page's, which in a page rendered at build time is the home page's.
+      const title = route.title ?? this.doc.title;
       if (title) {
         this.meta.updateTag({ property: 'og:title', content: title });
         this.meta.updateTag({ name: 'twitter:title', content: title });

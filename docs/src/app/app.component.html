@@ -7,10 +7,15 @@
   description rides in the header, which is where it reads from - one paragraph
   about the project, repeated on every page, next to the title.
 -->
+<!--
+  The first stop of the keyboard, out of sight until it has focus: it passes
+  the header and the documentation menu, some thirty stops, in one.
+-->
+<a class="skip-link" [attr.href]="path() + '#content'" (click)="skipToContent($event)">Skip to content</a>
 <div class="main-content">
   <div class="card-container">
-    <!-- Header -->
-    <header class="card-header">
+    <!-- Header. "inner" on every page but the home page: see the phone layout. -->
+    <header class="card-header" [class.inner]="path() !== '/'">
       <div class="card-header-top">
         <div class="header-left">
           <a href="https://www.softwarity.io/" target="_blank" rel="noopener" class="logo-link">
@@ -84,7 +89,23 @@
     <!-- Layout: sidebar nav + content -->
     <div class="doc-layout">
       <aside class="sidebar">
-        <nav class="side-nav" aria-label="Documentation">
+        <!--
+          Shown on a narrow screen only, where the menu is folded behind it:
+          twenty links stacked above the content pushed every page two screens
+          down. A plain disclosure: the menu follows the button in the page, so
+          nothing has to be done about focus.
+        -->
+        <button
+          type="button"
+          class="nav-toggle"
+          aria-controls="doc-nav"
+          [attr.aria-expanded]="navOpen()"
+          (click)="navOpen.set(!navOpen())"
+        >
+          <span>Documentation</span>
+          <mat-icon>{{ navOpen() ? 'expand_less' : 'expand_more' }}</mat-icon>
+        </button>
+        <nav id="doc-nav" class="side-nav" [class.open]="navOpen()" aria-label="Documentation">
           @for (link of links; track link.path) {
             <a
               [routerLink]="link.path"
@@ -120,9 +141,10 @@
         tabindex="-1" so the component below can put focus HERE after a
         navigation. Without it, clicking a link in the sidebar left focus on that
         link: a keyboard or screen-reader user then tabbed through the whole
-        sidebar again to reach the page they had just asked for.
+        sidebar again to reach the page they had just asked for. The id is the
+        skip link's target.
       -->
-      <main class="content" #content tabindex="-1">
+      <main class="content" id="content" #content tabindex="-1">
         <router-outlet />
       </main>
     </div>

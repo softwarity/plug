@@ -42,7 +42,8 @@ import { FileComponent } from '../file/file.component';
       terminal, with the one-line <code>kubectl patch</code> that grants that rule alone. If you deploy
       the agent through your own chart, mirror these rules there.
     </p>
-    <table class="rules">
+    <div class="table-scroll" role="region" aria-label="What the Role grants, rule by rule" tabindex="0">
+    <table>
       <thead><tr><th scope="col">Rule</th><th scope="col">Why</th><th scope="col">Since</th><th scope="col">Without it, <code>doctor</code> says</th></tr></thead>
       <tbody>
         <tr><td><code>services</code> get, list, create, delete, update, patch</td><td><code>-s</code> creates the Service carrying the name and deletes it after; one whose workload is neither a Deployment nor a StatefulSet is repointed, and restored.</td><td>always</td><td>the agent refuses to start</td></tr>
@@ -54,6 +55,7 @@ import { FileComponent } from '../file/file.component';
         <tr><td><code>pods</code> create, delete · <code>persistentvolumeclaims</code> get</td><td>the plug pod (below): a clone of the workload serves its volumes and its Secret, ConfigMap and token files over SMB for the session, and reads a workload whose image has no shell; a claim is read to refuse a ReadWriteOncePod one with the reason.</td><td>2.20.0</td><td>"mount grant"</td></tr>
       </tbody>
     </table>
+    </div>
 
     <h3 id="stand-in">The stand-in: what takes a deployed workload's place</h3>
     <p>

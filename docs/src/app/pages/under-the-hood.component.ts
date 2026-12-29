@@ -6,23 +6,15 @@ import { RouterLink } from '@angular/router';
   imports: [RouterLink],
   styles: [
     `
+      /* What every diagram shares is the global .diagram rule (styles.scss). */
       .diagram {
         margin: 20px 0 8px;
         padding: 8px 4px;
-        overflow-x: auto;
       }
-      .diagram svg,
-      .diagram img {
-        display: block;
-        width: 100%;
+      .diagram svg {
         min-width: 620px;
         max-width: 900px;
-        height: auto;
         margin: 0 auto;
-      }
-      .diagram + .cap {
-        color: var(--text-secondary);
-        font-size: 0.92rem;
       }
       .diagram text.mono {
         font-family: var(--font-mono);
@@ -200,7 +192,7 @@ import { RouterLink } from '@angular/router';
       datapath lives in a shared daemon). The cluster <em>name</em> that points at it is
       <strong>provisioned by the agent on the fly</strong>: a signpost container carrying the DNS
       alias (Docker, via the socket) or a Service whose endpoints name the agent pod holding the
-      session (Kubernetes, via a Services-and-their-endpoints role) - created on <code>-s</code>, removed when the session ends, and
+      session (Kubernetes, via the Services and endpoints rules of the agent's Role) - created on <code>-s</code>, removed when the session ends, and
       re-provisioned automatically after a reconnect, with no stack redeploy. plug verifies the whole
       loop at startup through the cluster's own DNS. A <strong>deployed</strong> service owning the
       name is <strong>stopped</strong> for the session and a <strong>stand-in</strong> runs in its
@@ -267,6 +259,7 @@ import { RouterLink } from '@angular/router';
 
     <h3>Built with open source</h3>
     <p>plug stands on the shoulders of these projects - thank you:</p>
+    <div class="table-scroll" role="region" aria-label="Open source dependencies" tabindex="0">
     <table>
       <thead>
         <tr><th scope="col">Dependency</th><th scope="col">Role</th><th scope="col">License</th></tr>
@@ -279,6 +272,7 @@ import { RouterLink } from '@angular/router';
         <tr><td><a href="https://github.com/GoogleContainerTools/distroless" target="_blank" rel="noopener">distroless</a></td><td>Base of the agent image: no shell, no libc, no package manager - one static Go binary, the binaries it serves, and the root certificates</td><td>Apache-2.0</td></tr>
       </tbody>
     </table>
+    </div>
   `,
 })
 export class UnderTheHoodComponent {}
