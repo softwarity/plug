@@ -140,13 +140,22 @@ signature that does not verify is refused, and there is nothing that tolerates
 it. Those CLIs print the reinstall command and their users run it. That is the accepted cost, and it is why the failure message is worth keeping
 accurate.
 
-This works because `install` carries no signature check, deliberately. Installing
-is an act aimed at a host the user typed, over an SSH host key they accepted,
-while they are watching. Fetching the core is the opposite: automatic, invisible,
-at every launch, from an address read out of a profile file that any code running
-as the user can rewrite. The signature exists for the second one. Bolting it onto
-the first would only remove the escape hatch that makes replacing the key
-survivable.
+This works because an install checks the new binary against the key that binary
+carries, not against the one a plug already installed carries. The installer asks
+the plug it has just written to verify its own bytes (`plug verify-release`)
+before it grants it any privilege: after a key change that plug holds the new
+key and was signed with it, so a reinstall goes through.
+
+Be exact about what that check is worth. It stops the honest failures: an image
+built without the release key, bytes damaged on the way, a file in the image that
+is not the one the release signed. It cannot stop an agent that lies on purpose,
+since that agent serves both the binary and the installer that checks it, and
+that is accepted: installing is an act aimed at a host the user typed, while they
+are watching. Fetching the core is the opposite: automatic, invisible, at every
+launch, from an address read out of a profile file that any code running as the
+user can rewrite, and it is checked against the key of the launcher already on
+the machine. That is the check a key change breaks, and the reinstall is what
+repairs it.
 
 ### No grace period
 

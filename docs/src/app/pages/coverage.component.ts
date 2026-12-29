@@ -172,7 +172,7 @@ interface Hole {
   `,
 })
 export class CoverageComponent {
-  protected readonly snapshot = '2026-08-06';
+  protected readonly snapshot = '2026-12-29';
   protected readonly os = ['Linux', 'macOS', 'Windows'];
 
   protected glyph(s: St): string {
@@ -210,7 +210,7 @@ export class CoverageComponent {
         { feat: 'Child runs as you (privilege drop)', os: ['ok', 'ok', 'na'], note: "caps don't cross exec · Credential drop · service is SYSTEM" },
         { feat: 'Pre-create profile at install', os: ['ok', 'ok', 'ok'], note: 'reads host/port off the live ssh' },
         { feat: 'amd64 <em>and</em> arm64', os: ['ok', 'ok', 'ok'], note: 'six binaries; Windows arm64 native, no WSL2, and its WinTUN driver is exercised on a windows-11-arm CI runner' },
-        { feat: 'Uninstall', os: ['ok', 'ok', 'ok'], note: 'unix + Windows (remove-service, wipe) covered' },
+        { feat: 'Uninstall', os: ['warn', 'warn', 'warn'], note: 'removes the binaries, the cached cores and, when asked, the profiles; no CI cell runs it yet' },
       ],
     },
     {
@@ -251,7 +251,7 @@ export class CoverageComponent {
         { feat: 'Simultaneous different clusters', os: ['ok', 'ok', 'ok'], note: 'proven simultaneously in CI on all three - mount-ns · daemon · SYSTEM service' },
         { feat: 'PID-at-connect attribution', os: ['na', 'ok', 'ok'], note: '<code>multiDial</code> shared - proven in CI on macOS and Windows (2 live clusters, same name, right backend)' },
         { feat: 'ppidOf', os: ['ok', 'ok', 'ok'], note: '/proc · ps · ToolHelp (unit-tested)', sub: true },
-        { feat: 'pidForLocalPort', os: ['ok', 'ok', 'ok'], note: '/proc/net · lsof · GetExtendedTcpTable (unit-tested)', sub: true },
+        { feat: 'pidForLocalPort', os: ['ok', 'ok', 'ok'], note: '/proc/net · netstat · GetExtendedTcpTable (unit-tested)', sub: true },
         { feat: 'procStart (recycle guard)', os: ['ok', 'ok', 'ok'], note: 'ps lstart · /proc stat · GetProcessTimes - rejects a reused PID', sub: true },
         { feat: 'N-tunnel global daemon', os: ['na', 'ok', 'ok'], note: 'one tunnel per cluster in the daemon/service - proven simultaneously in CI (2 live clusters)' },
       ],

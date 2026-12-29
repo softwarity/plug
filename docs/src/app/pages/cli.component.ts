@@ -85,6 +85,29 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
         <td><a routerLink="/getting-started">Getting started</a></td>
       </tr>
       <tr>
+        <td><code>plug config [-p profile] [update=none|notify|auto]</code></td>
+        <td>
+          show that cluster's update policy, or set it: <code>none</code> never looks,
+          <code>notify</code> (the default) tells you and offers to apply, <code>auto</code>
+          applies it. Kept in the profile; a cluster served by a gateway decides for itself
+        </td>
+        <td><a routerLink="/profiles">Profiles</a></td>
+      </tr>
+      <tr>
+        <td><code>plug keygen [-p profile] [--renew]</code></td>
+        <td>
+          give the profile a key pair of its own, kept in <code>~/.plug/keys/</code>, and print the
+          public half to enrol with whoever operates the cluster. An existing key is kept:
+          <code>--renew</code> replaces it
+        </td>
+        <td><a routerLink="/security">Security model</a></td>
+      </tr>
+      <tr>
+        <td><code>plug pubkey [-p profile]</code></td>
+        <td>print the profile's public key and nothing else, ready to paste where it is enrolled</td>
+        <td><a routerLink="/security">Security model</a></td>
+      </tr>
+      <tr>
         <td><code>plug -p &lt;profile&gt; requests</code></td>
         <td>
           on a cluster that admits by approval: the keys waiting to be let in, numbered; the ones
@@ -131,13 +154,25 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
         <td><a routerLink="/profiles">Versions</a></td>
       </tr>
       <tr>
+        <td><code>plug prune</code></td>
+        <td>
+          delete the cached cores no cluster runs any more: each profile's agent is asked which
+          version it runs, and those stay
+        </td>
+        <td><a routerLink="/profiles">Versions</a></td>
+      </tr>
+      <tr>
         <td><code>plug about</code></td>
         <td>what plug is, in a few lines</td>
         <td><a routerLink="/">About</a></td>
       </tr>
       <tr>
-        <td><code>plug uninstall</code></td>
-        <td>remove plug from this machine (binary, cache, profiles - it lists, you confirm)</td>
+        <td><code>plug uninstall [--purge|--keep-config]</code></td>
+        <td>
+          remove plug from this machine: its binaries and the cached cores. Your profiles stay
+          unless you say yes when asked; <code>--purge</code> removes them without asking,
+          <code>--keep-config</code> keeps them without asking
+        </td>
         <td></td>
       </tr>
       <tr>
