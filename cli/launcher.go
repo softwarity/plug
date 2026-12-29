@@ -6,7 +6,6 @@ import (
 	"os/signal"
 	"runtime"
 	"strings"
-	"syscall"
 
 	"github.com/softwarity/plug/cli/internal/tun"
 )
@@ -358,7 +357,7 @@ func execCore(core *os.File, argv, env []string, remote string) {
 			// passing the signal on. Microseconds wide, and reachable by anything
 			// that signals plug the moment it starts, which is what a shell doing
 			// job control does.
-			if s == syscall.SIGTERM && child.Process != nil {
+			if tun.Relayed(s) && child.Process != nil {
 				child.Process.Signal(s)
 			}
 		}

@@ -32,9 +32,12 @@ func WireOutput(child *exec.Cmd) {
 // SIGHUP was left to its default, which ends the process on the spot: closing
 // a terminal tab skipped the whole teardown, and what the session held stayed
 // held (a mount whose server is gone, the record of a served name, the
-// resolver on macOS until the daemon noticed). Like SIGINT it reaches the whole
-// foreground group, the command included, so it is not passed on: plug waits
-// for the command to end, as it does on Ctrl-C, then closes the session.
+// resolver on macOS until the daemon noticed). It is passed on to the command,
+// as SIGTERM is (relayed), and the session is closed once the command has
+// ended: a SIGHUP sent to plug alone used to end plug, and must still end the
+// session. A terminal that closes signals the whole foreground group, so the
+// command may hear it twice, which costs nothing: unlike a second Ctrl-C, a
+// second hangup asks for nothing more than the first.
 //
 // Not under nohup. A process started with SIGHUP ignored is asking to outlive
 // its terminal, and catching the signal here would also hand the command the
@@ -46,6 +49,13 @@ func SessionSignals() []os.Signal {
 	}
 	return s
 }
+
+// relayed says s is a signal plug passes on to the command it runs: a request
+// to stop, or a hangup. Never SIGINT, which the terminal already gave it.
+func relayed(s os.Signal) bool { return s == syscall.SIGTERM || s == syscall.SIGHUP }
+
+// Relayed is relayed, for the loops the CLI keeps outside this package.
+func Relayed(s os.Signal) bool { return relayed(s) }
 
 // CommandEnviron is the environment the person's command is given: env (nil
 // for this process's own) without PLUG_CORE, the switch that makes this binary
@@ -95,8 +105,8 @@ func waitChild(child *exec.Cmd) (int, error) {
 		for s := range sigs {
 			// Ctrl-C (SIGINT) is group-delivered: the child already has it;
 			// re-sending doubled it and dev servers force-quit on the second
-			// without restoring the tty. Only a targeted SIGTERM is relayed.
-			if s == syscall.SIGTERM {
+			// without restoring the tty. A SIGTERM or a hangup is relayed.
+			if relayed(s) {
 				_ = child.Process.Signal(s)
 			}
 		}

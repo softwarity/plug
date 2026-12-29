@@ -49,6 +49,10 @@ func usageFor(section string) string {
                                          plug update latest    the latest stream
                                          plug update feat-09   that branch's tag
                                        The agent checks the tag exists first.
+  plug config [-p profile] [update=none|notify|auto]
+                                       show, or set, whether plug looks for a
+                                       newer agent on that cluster: never, tell
+                                       you (the default), or apply it
 `
 	case "versions":
 		return `  plug versions                        launcher, cached cores, and the agent

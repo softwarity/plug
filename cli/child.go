@@ -154,8 +154,8 @@ func runChildEnv(cmdArgs []string, env []string) int {
 			// No nil guard needed here, unlike its twin in execCore: this
 			// goroutine starts after child.Start() has returned, so the process
 			// exists before anything can signal it.
-			if s == syscall.SIGTERM {
-				info("asked to stop (SIGTERM): passing it to %s, then closing the session", filepath.Base(cmdArgs[0]))
+			if tun.Relayed(s) {
+				info("asked to stop (%v): passing it to %s, then closing the session", s, filepath.Base(cmdArgs[0]))
 				child.Process.Signal(s)
 			}
 		}

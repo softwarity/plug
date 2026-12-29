@@ -857,7 +857,7 @@ func runDockerRun(cfg config, cmdArgs []string, exposes []string, client bool) i
 	if err = cmd.Start(); err == nil {
 		go func() {
 			for s := range sigs {
-				if s == syscall.SIGTERM {
+				if tun.Relayed(s) {
 					_ = cmd.Process.Signal(s)
 				}
 			}

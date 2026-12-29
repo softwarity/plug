@@ -33,19 +33,23 @@ Usage:
   plug ls                              list profiles
   plug test [profile]                  check an agent is reachable
   plug doctor [-p profile] [--fix]     health-check everything plug touches
-  plug mounts                          list the volumes live sessions have mounted here
-  plug mcp                     an MCP server over stdio, for an AI coding agent: the
-                               cluster's names, doctor, a workload's environment, as tools
                                        (binaries, resolver, service, clusters),
                                        apply the safe repairs with --fix, and
                                        offer to report problems as an issue
+  plug mounts                          list the volumes live sessions have mounted here
+  plug mcp                             an MCP server over stdio, for an AI coding
+                                       agent: the cluster's names, doctor, a
+                                       workload's environment, as tools
 ` + usageFor("update") + usageFor("keys") + `  plug rn <old> <new>                  rename a profile (alias: mv)
   plug rm <profile>                    remove a profile
   plug version [-p profile]            this launcher's version - or, with a
                                        profile, that cluster agent's version
 ` + usageFor("versions") + `  plug prune                           delete the cached cores no cluster runs
                                        any more (asks each profile's agent)
-  plug uninstall                       remove plug from this machine
+  plug uninstall [--purge|--keep-config]
+                                       remove plug from this machine. Your profiles
+                                       stay unless you say yes when asked, or
+                                       --purge; --keep-config keeps them unasked
   plug about                           what plug is, in a few lines
 
 Options:

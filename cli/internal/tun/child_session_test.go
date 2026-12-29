@@ -74,3 +74,16 @@ func TestTheCommandIsNeverToldItIsACore(t *testing.T) {
 		}
 	}
 }
+
+// A hangup sent to plug alone must still end the session: it used to end plug
+// on the spot, so somebody stopping it that way expects it to stop. It is
+// passed on to the command like a SIGTERM, and Ctrl-C is not, since the
+// terminal already gave it to the command. Would have caught: SIGHUP caught
+// and kept, with the command left running and plug waiting on it for ever.
+func TestAHangupIsPassedOnLikeARequestToStop(t *testing.T) {
+	for sig, want := range map[os.Signal]bool{syscall.SIGTERM: true, syscall.SIGHUP: true, os.Interrupt: false} {
+		if got := Relayed(sig); got != want {
+			t.Errorf("Relayed(%v) = %v, want %v", sig, got, want)
+		}
+	}
+}
