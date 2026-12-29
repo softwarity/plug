@@ -171,6 +171,10 @@ func Start(ctx context.Context, cfg Config) error {
 		cfg.Logf = func(format string, a ...any) {
 			fmt.Fprintf(os.Stderr, "plug-agent: "+format+"\n", a...)
 		}
+	} else {
+		// The sweep reports there too, for as long as this agent serves.
+		gcLog.Store(&cfg.Logf)
+		defer gcLog.Store(nil)
 	}
 
 	// Same order as the entrypoint it replaces, and for the same reasons.

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// selectorPatch feeds an RFC 7386 merge patch, where object keys MERGE — so
+// selectorPatch feeds an RFC 7386 merge patch, where object keys MERGE - so
 // replacing a selector requires explicitly nulling every current key the target
 // doesn't carry. A half-merged selector ({app: plug, tier: front}) matches no
 // pod at all: these cases are the takeover's correctness core.
@@ -30,7 +30,7 @@ func TestSelectorPatch(t *testing.T) {
 			want:    map[string]any{"app": "webapp", "tier": "front"},
 		},
 		{
-			name:    "same keys — plain replace, nothing nulled",
+			name:    "same keys - plain replace, nothing nulled",
 			target:  map[string]string{"app": "plug"},
 			current: map[string]string{"app": "webapp"},
 			want:    map[string]any{"app": "plug"},
@@ -43,7 +43,7 @@ func TestSelectorPatch(t *testing.T) {
 	}
 }
 
-// The k8s parking receipt must round-trip selector AND ports byte-for-byte —
+// The k8s parking receipt must round-trip selector AND ports byte-for-byte -
 // ports travel as raw JSON so the restore re-patches exactly what was there.
 func TestK8sReceiptRoundTrip(t *testing.T) {
 	in := k8sReceipt{
@@ -87,7 +87,7 @@ func TestK8sUnroutable(t *testing.T) {
 		got := k8sUnroutable("frontend", c.typ, c.clusterIP)
 		switch {
 		case c.want == "" && got != "":
-			t.Errorf("%s: refused a routable Service — %q", c.name, got)
+			t.Errorf("%s: refused a routable Service - %q", c.name, got)
 		case c.want != "" && !strings.Contains(got, c.want):
 			t.Errorf("%s: refusal must name %q, got %q", c.name, c.want, got)
 		case c.want != "" && !strings.Contains(got, "frontend"):

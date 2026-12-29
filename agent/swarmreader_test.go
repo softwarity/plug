@@ -1,10 +1,6 @@
 package agent
 
 import (
-	"archive/tar"
-	"bytes"
-	"encoding/json"
-	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -33,49 +29,6 @@ func ordersService(fe *fakeEngine, replicas int, spec map[string]any) *fakeServi
 		cs[k] = v
 	}
 	return s
-}
-
-// scheduleReaders makes the fake's "scheduler" start every reader service it
-// is asked to create: a running container on the node, and a task in state
-// with why as Swarm's error. It returns the specs the readers were created
-// with, filled as they come.
-func scheduleReaders(fe *fakeEngine, state, why string) *[]map[string]any {
-	var specs []map[string]any
-	fe.mu.Lock()
-	defer fe.mu.Unlock()
-	fe.onServiceCreate = func(s *fakeService) {
-		if specLabels(s.Spec)[readerLabel] != "1" {
-			return
-		}
-		specs = append(specs, roundTrip(s.Spec))
-		cid := ""
-		if state == "running" {
-			c := &fakeContainer{ID: fe.hexID(), Name: specName(s.Spec) + ".1.task", Running: true,
-				Labels: map[string]string{}, Networks: map[string]*fakeEndpoint{}}
-			fe.containers[c.ID] = c
-			cid = c.ID
-		}
-		fe.tasks = append(fe.tasks, map[string]any{
-			"ID": fe.serviceID(), "ServiceID": s.ID, "NodeID": "node-a", "DesiredState": "running",
-			"Status": map[string]any{"State": state, "Err": why, "ContainerStatus": map[string]any{"ContainerID": cid}},
-		})
-	}
-	return &specs
-}
-
-func swarmTarFiles(t *testing.T, tb []byte) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	tr := tar.NewReader(bytes.NewReader(tb))
-	for {
-		h, err := tr.Next()
-		if err != nil {
-			break
-		}
-		b, _ := io.ReadAll(tr)
-		out[h.Name] = string(b)
-	}
-	return out
 }
 
 // The environment of a Swarm service is the spec's variables over the image's
@@ -194,11 +147,4 @@ func (fe *fakeEngine) locked(f func()) {
 	fe.mu.Lock()
 	defer fe.mu.Unlock()
 	f()
-}
-
-func roundTripSlice(v any) []map[string]any {
-	b, _ := json.Marshal(v)
-	var out []map[string]any
-	_ = json.Unmarshal(b, &out)
-	return out
 }

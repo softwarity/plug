@@ -528,5 +528,12 @@ func (s *sshServer) restoreAfterClose() {
 	if s.sweep == nil {
 		return
 	}
-	go runQuietly("the sweep after a closed session", s.logf, s.sweep)
+	// Counted with the connections Serve waits for, so a server that has
+	// returned has nothing of its own still running: this pass used to outlive
+	// it, reading the orchestrator on behalf of a server that was gone.
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		runQuietly("the sweep after a closed session", s.logf, s.sweep)
+	}()
 }

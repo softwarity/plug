@@ -21,7 +21,7 @@ func TestParseImageRef(t *testing.T) {
 		// An explicit Hub host resolves to the API endpoint, not the web one.
 		{"docker.io/softwarity/plug:2", "registry-1.docker.io", "softwarity/plug", "2"},
 		{"index.docker.io/softwarity/plug:2", "registry-1.docker.io", "softwarity/plug", "2"},
-		// A first component with a dot or a colon is a registry host — this is
+		// A first component with a dot or a colon is a registry host - this is
 		// what tells a private registry apart from a Hub namespace.
 		{"ghcr.io/softwarity/plug:2.4.0", "ghcr.io", "softwarity/plug", "2.4.0"},
 		{"registry.example.com/team/plug:1.0.0", "registry.example.com", "team/plug", "1.0.0"},
@@ -31,7 +31,7 @@ func TestParseImageRef(t *testing.T) {
 	} {
 		host, repo, tag := parseImageRef(c.ref)
 		if host != c.host || repo != c.repo || tag != c.tag {
-			t.Errorf("parseImageRef(%q) = %q, %q, %q — want %q, %q, %q",
+			t.Errorf("parseImageRef(%q) = %q, %q, %q - want %q, %q, %q",
 				c.ref, host, repo, tag, c.host, c.repo, c.tag)
 		}
 	}
@@ -68,7 +68,7 @@ func TestIsReleaseTag(t *testing.T) {
 	}
 }
 
-// Only a full x.y.z is worth retargeting TO — aiming at "2" would swap a pin
+// Only a full x.y.z is worth retargeting TO - aiming at "2" would swap a pin
 // for a pin that lies about what runs.
 func TestParseExactRelease(t *testing.T) {
 	v, ok := parseExactRelease("2.4.0")
@@ -83,12 +83,12 @@ func TestParseExactRelease(t *testing.T) {
 }
 
 func TestReleaseNewerThan(t *testing.T) {
-	// Numeric per part — a string compare would rank 2.10.0 below 2.9.0.
+	// Numeric per part - a string compare would rank 2.10.0 below 2.9.0.
 	if !releaseNewerThan("2.10.0", "2.9.0") {
 		t.Error("2.10.0 must be newer than 2.9.0")
 	}
 	if !releaseNewerThan("3.0.0", "2.4.0") {
-		t.Error("a new major must count as newer — the update crosses majors by design")
+		t.Error("a new major must count as newer - the update crosses majors by design")
 	}
 	// The running version carries +<rev> build metadata.
 	if !releaseNewerThan("2.4.0", "2.3.0+bb03611") {
@@ -102,7 +102,7 @@ func TestReleaseNewerThan(t *testing.T) {
 	if releaseNewerThan("2.3.0", "2.4.0") {
 		t.Error("an older release must never be retargeted to")
 	}
-	// A dev agent takes any release — it is not on a release line at all.
+	// A dev agent takes any release - it is not on a release line at all.
 	if !releaseNewerThan("2.4.0", "dev+1ca6a07") {
 		t.Error("a dev agent must accept a release")
 	}
@@ -126,11 +126,11 @@ func TestRetargetPlan(t *testing.T) {
 		t.Fatalf("an up-to-date pin must report current, got %q / %q", plan, target)
 	}
 
-	// A moving tag belongs to its publisher — never retargeted, just re-pulled.
+	// A moving tag belongs to its publisher - never retargeted, just re-pulled.
 	for _, img := range []string{"softwarity/plug:latest", "softwarity/plug:main", "softwarity/plug:my-branch"} {
 		target, plan, _ = retargetPlan(img, "2.3.0", "2.4.0", nil)
 		if plan != planResolve || target != img {
-			t.Errorf("%s: plan = %q, target = %q — a moving tag must be left alone", img, plan, target)
+			t.Errorf("%s: plan = %q, target = %q - a moving tag must be left alone", img, plan, target)
 		}
 	}
 
@@ -144,7 +144,7 @@ func TestRetargetPlan(t *testing.T) {
 		t.Errorf("the note must carry the registry's reason, got %q", note)
 	}
 
-	// A digest pin is dropped on the way — it would otherwise override the tag.
+	// A digest pin is dropped on the way - it would otherwise override the tag.
 	target, plan, _ = retargetPlan("softwarity/plug:2.3.0@sha256:deadbeef", "2.3.0", "2.4.0", nil)
 	if target != "softwarity/plug:2.4.0" || plan != planRetarget {
 		t.Fatalf("target = %q, plan = %q", target, plan)
@@ -152,7 +152,7 @@ func TestRetargetPlan(t *testing.T) {
 }
 
 // A scope legitimately contains commas (repository:x/y:pull,push), so the
-// challenge cannot be split naively — a wrong split loses the scope and the
+// challenge cannot be split naively - a wrong split loses the scope and the
 // token comes back unusable.
 func TestSplitChallenge(t *testing.T) {
 	got := splitChallenge(`realm="https://auth.docker.io/token",service="registry.docker.io",scope="repository:softwarity/plug:pull,push"`)

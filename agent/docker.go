@@ -25,23 +25,23 @@ import (
 
 // dockerPlainSelfUpdate (Compose / plain `docker run`): pull the deployed tag
 // and compare image ids. A container cannot recreate ITSELF, so when something
-// newer landed the answer carries the one command the caller runs — with the
+// newer landed the answer carries the one command the caller runs - with the
 // image already local, that recreate is instant.
 func dockerPlainSelfUpdate(self selfInfo, decide func(string) (string, string, string)) {
 	ver := localVersion()
 	img := self.image
 	if strings.HasPrefix(img, "sha256:") {
-		answer("error: the agent was started from an image ID, not a tag — recreate it from a tag (softwarity/plug:latest) so updates can pull")
+		answer("error: the agent was started from an image ID, not a tag - recreate it from a tag (softwarity/plug:latest) so updates can pull")
 	}
 	target, plan, note := decide(img)
 	if plan == planCurrent {
 		answer("current %s", note)
 	}
-	// Pull the image the deployment should end up on — the new tag when the pin
+	// Pull the image the deployment should end up on - the new tag when the pin
 	// moves, the same one when it is a moving tag. Either way it is local by the
 	// time the operator runs the recreate, so that step is instant.
 	if err := dockerPull(target); err != nil {
-		answer("current v%s — could not pull %s (%v)", ver, target, err)
+		answer("current v%s - could not pull %s (%v)", ver, target, err)
 	}
 	// A retarget always warrants the recreate: the container runs an image the
 	// deployment no longer names. Only a moving tag can legitimately turn out
@@ -51,13 +51,13 @@ func dockerPlainSelfUpdate(self selfInfo, decide func(string) (string, string, s
 			Id string `json:"Id"`
 		}
 		if _, err := dockerAPI("GET", "/images/"+target+"/json", nil, &pulled); err != nil {
-			answer("current v%s — could not inspect %s after the pull (%v)", ver, target, err)
+			answer("current v%s - could not inspect %s after the pull (%v)", ver, target, err)
 		}
 		if pulled.Id == self.imageID {
-			answer("current v%s — image %s unchanged", ver, target)
+			answer("current v%s - image %s unchanged", ver, target)
 		}
 	}
-	// A container cannot recreate itself. Hand back the exact command — and
+	// A container cannot recreate itself. Hand back the exact command - and
 	// when the tag moved, the compose file has to be edited first, or the next
 	// `up` would put the old pin straight back.
 	how := "recreate the agent container with " + target
@@ -69,11 +69,11 @@ func dockerPlainSelfUpdate(self selfInfo, decide func(string) (string, string, s
 	} else if plan == planRetarget {
 		how = "recreate the agent container from " + target
 	}
-	answer("pulled %s — %s; the agent cannot recreate its own container: %s", target, note, how)
+	answer("pulled %s - %s; the agent cannot recreate its own container: %s", target, note, how)
 }
 
 // dockerPull pulls ref (name[:tag]) through the daemon, draining the progress
-// stream — the API answers 200 and reports failures IN the stream. Its own
+// stream - the API answers 200 and reports failures IN the stream. Its own
 // client: the pull outlives the 20s the control-plane calls are bounded to.
 func dockerPull(ref string) error {
 	name, tag := ref, "latest"
@@ -160,6 +160,9 @@ func dockerExec(id string, cmd []string) ([]byte, error) {
 	return out, nil
 }
 
+// maxDockerFrame bounds one frame of the engine's multiplexed stream.
+const maxDockerFrame = 16 << 20
+
 // demuxDocker splits Docker's multiplexed attach stream: each frame is
 // [stream, 0,0,0, size(4, big-endian)] then size bytes, stream 1 is stdout
 // and 2 is stderr (kept to 4 KiB, it only feeds a message).
@@ -175,6 +178,12 @@ func demuxDocker(r io.Reader) (stdout, stderr []byte, err error) {
 		n := binary.BigEndian.Uint32(h[4:])
 		if n == 0 {
 			continue
+		}
+		// The size is read off the stream and was allocated as read: four
+		// bytes that say four gigabytes took them before a single one arrived.
+		// The engine cuts its frames well under this.
+		if n > maxDockerFrame {
+			return stdout, stderr, fmt.Errorf("docker stream: a frame of %d bytes, the most read is %d", n, maxDockerFrame)
 		}
 		buf := make([]byte, n)
 		if _, err := io.ReadFull(r, buf); err != nil {
@@ -269,7 +278,7 @@ func memoize[T any](f func() (T, error)) func() (T, error) {
 }
 
 // dockerSelfInspect is that lookup. The hostname is the short container id by
-// default and resolves directly — the proven path. Only if that GET fails (a
+// default and resolves directly - the proven path. Only if that GET fails (a
 // stack that overrode the hostname) do we fall back to the authoritative id
 // parsed from mountinfo.
 func dockerSelfInspect() (selfInfo, error) {
@@ -325,7 +334,7 @@ func dockerSelfInspect() (selfInfo, error) {
 }
 
 // containerHasAlias reports whether the container answers to name on one of our
-// networks — read from inspect, where the aliases (and DNSNames) are populated,
+// networks - read from inspect, where the aliases (and DNSNames) are populated,
 // unlike the container list.
 func containerHasAlias(id, name string, mine map[string]bool) bool {
 	var insp struct {
@@ -373,7 +382,7 @@ func dockerServe(name string, pairs []portPair) {
 	containerServe(name, pairs, self)
 }
 
-// containerServe runs the signpost as a standalone container — needs a network
+// containerServe runs the signpost as a standalone container - needs a network
 // it can actually join (a bridge, or an attachable overlay).
 func containerServe(name string, pairs []portPair, self selfInfo) {
 	nets := self.attachableNets()
@@ -381,11 +390,11 @@ func containerServe(name string, pairs []portPair, self selfInfo) {
 		// Nothing a standalone container can join (only bridge/host, or a
 		// non-attachable overlay off a Swarm manager), so the signpost has
 		// nowhere to carry the alias.
-		answer("error: the agent is on no network a signpost can join — put it on the " +
+		answer("error: the agent is on no network a signpost can join - put it on the " +
 			"application network (an attachable overlay, or the Compose network your services share)")
 	}
-	// A signpost already carrying this name may belong to a LIVE session — its
-	// relay port still answers on this agent — and then the name is taken; a
+	// A signpost already carrying this name may belong to a LIVE session - its
+	// relay port still answers on this agent - and then the name is taken; a
 	// dead port is a crashed session's leftover, swept below.
 	var insp struct {
 		Config struct {
@@ -395,13 +404,13 @@ func containerServe(name string, pairs []portPair, self selfInfo) {
 	}
 	if code, err := dockerAPI("GET", "/containers/"+signpostName(name)+"/json", nil, &insp); err == nil && code == 200 {
 		// Whose signpost is this? A container name is HOST-wide, so two agents
-		// on one host — two Compose stacks, each with its own plug — collide on
+		// on one host - two Compose stacks, each with its own plug - collide on
 		// `plug-sp-<name>`. The liveness probe below cannot tell them apart: it
 		// dials 127.0.0.1 in OUR netns, where the other agent's port never
 		// answers, so its LIVE signpost reads as a leftover and gets swept. The
 		// gc has always checked this label; the serve path never did.
 		if o := insp.Config.Labels[signpostOwnerLabel]; o != "" && o != self.owner() && ownerAlive(o, false) {
-			answer("error: %q is served here by another plug agent (%s), which is still running — "+
+			answer("error: %q is served here by another plug agent (%s), which is still running - "+
 				"two agents on one host cannot both own a name. Use a different name, or stop that agent.", name, o)
 		}
 		// Ask the session's own address, not 127.0.0.1: past that owner check the
@@ -413,7 +422,7 @@ func containerServe(name string, pairs []portPair, self selfInfo) {
 		}
 	}
 	// A leftover signpost (a crashed session's, or a re-run) may carry a parking
-	// receipt: restore it FIRST, then re-detect. One restore path — the takeover
+	// receipt: restore it FIRST, then re-detect. One restore path - the takeover
 	// below re-parks with a fresh receipt; no label merging across sessions.
 	if err := restoreContainerParked(name); err != nil {
 		answer("error: restoring what the previous %s session parked: %v", name, err)
@@ -449,7 +458,7 @@ func containerServe(name string, pairs []portPair, self selfInfo) {
 			parkedContainersLabel: strings.Join(receipt, ","),
 		},
 		// Restart it if it ever dies: the Swarm signpost has RestartPolicy any
-		// and a k8s pod is restarted by its Deployment — a standalone container
+		// and a k8s pod is restarted by its Deployment - a standalone container
 		// had nothing, so one crash took the cluster name down for the rest of
 		// the session. `unless-stopped` so the session teardown's stop is final.
 		"HostConfig": map[string]any{
@@ -475,8 +484,19 @@ func containerServe(name string, pairs []portPair, self selfInfo) {
 	// resolver (bench-proven on Swarm's embedded DNS).
 	for i, o := range owners {
 		if _, err := dockerAPI("POST", "/containers/"+o.id+"/stop?t=10", nil, nil); err != nil {
+			var stillStopped []string
 			for _, r := range owners[:i] { // roll the partial park back
-				_, _ = dockerAPI("POST", "/containers/"+r.id+"/start", nil, nil)
+				if _, rerr := dockerAPI("POST", "/containers/"+r.id+"/start", nil, nil); rerr != nil {
+					stillStopped = append(stillStopped, r.name)
+				}
+			}
+			if len(stillStopped) > 0 {
+				// The signpost stays: its label is the only record of what was
+				// stopped, and the sweep restores from it. Removed, a container
+				// this takeover stopped and could not start again stayed down
+				// with nothing anywhere saying a session had stopped it.
+				answer("error: parking %q (stopping %s): %v. %s could not be started again: "+
+					"the agent's next sweep starts what is still stopped", name, o.name, err, strings.Join(stillStopped, ", "))
 			}
 			_, _ = dockerAPI("DELETE", "/containers/"+id+"?force=1", nil, nil)
 			answer("error: parking %q (stopping %s): %v", name, o.name, err)
@@ -527,10 +547,10 @@ func createAttachedContainer(name string, body map[string]any, more []string, en
 }
 
 func dockerUnserve(name string) {
-	// Drop whichever shape exists — restoring anything its receipt parked FIRST
+	// Drop whichever shape exists - restoring anything its receipt parked FIRST
 	// (scale-back / restart, then delete: the name resolves throughout). The
 	// container shape is always meaningful; the service shape only on a Swarm
-	// manager (off one, /services/* answers 503 — not a real failure). A real
+	// manager (off one, /services/* answers 503 - not a real failure). A real
 	// failure on either shape is surfaced (a swallowed error would leak the
 	// signpost or leave the parked service down).
 	if err := restoreContainerParked(name); err != nil {
@@ -606,7 +626,7 @@ func swarmObjectsLabelled(kind, label string) ([]swarmObjectRec, error) {
 func dockerGC() {
 	self, err := dockerSelf()
 	if err != nil {
-		gcNote("cannot identify this agent (%v) — leftovers from crashed sessions were NOT swept", err)
+		gcNote("cannot identify this agent (%v) - leftovers from crashed sessions were NOT swept", err)
 		return
 	}
 	mine := self.owner()

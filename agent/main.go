@@ -1,10 +1,10 @@
 // plug-agent is the agent-side helper for the reverse direction (-s): it
 // provisions the CLUSTER NAME a session serves, dynamically, with whatever the
-// deployment gives it — and nothing more:
+// deployment gives it - and nothing more:
 //
 //   - Docker/Swarm, docker.sock mounted (opt-in in the stack file): create a
 //     tiny SIGNPOST container carrying the DNS alias, relaying the port to the
-//     agent. Names appear and disappear with the session — no stack redeploy.
+//     agent. Names appear and disappear with the session - no stack redeploy.
 //   - Kubernetes (RBAC granted by deploy/plug-k8s.yaml): create a
 //     Service selecting the agent pod. Same lifecycle.
 //   - Neither: answer an error naming the access it is missing. There is no
@@ -12,7 +12,7 @@
 //     coordination -s exists to remove.
 //
 // It is the ForceCommand of the `plug` SSH user, so it is ALSO the user's whole
-// exec surface: the verbs below or nothing (no shell — a lockdown compared to
+// exec surface: the verbs below or nothing (no shell - a lockdown compared to
 // the /bin/sh that user had before).
 //
 // Verbs (via SSH_ORIGINAL_COMMAND):
@@ -25,7 +25,7 @@
 //	                           half the requests still reach the workload)
 //	                           A REAL workload owning the name is
 //	                           parked for the session (containers stopped, Swarm
-//	                           service scaled to 0, k8s Service repointed) — the
+//	                           service scaled to 0, k8s Service repointed) - the
 //	                           parking receipt rides the signpost's labels (or a
 //	                           k8s annotation), and unserve-name/gc restore it.
 //	unserve-name <name>        drop it, restoring anything parked
@@ -266,7 +266,7 @@ func runVerb(cmd []string) (reply string, code int) {
 }
 
 // A DNS label the way BOTH backends accept it: RFC 1035 (leading letter) so a
-// k8s Service object is valid too — docker would take a leading digit, k8s
+// k8s Service object is valid too - docker would take a leading digit, k8s
 // won't, and -s must behave the same whichever backend answers.
 var nameRe = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
@@ -341,7 +341,7 @@ func routeVerb(cmd []string) {
 }
 
 func doServeName(cmd []string) {
-	// One verb per NAME, all its ports at once — a service exposing
+	// One verb per NAME, all its ports at once - a service exposing
 	// HTTP+SMTP+POP3 on one name is one signpost listening on all three.
 	// Each pair is <cluster-port>:<agent-port>; the agent port is the
 	// sshd-allocated port that session's forward listens on. Allocated, not
@@ -402,7 +402,7 @@ func doUnserveName(cmd []string) {
 
 func doInfo(cmd []string) {
 	// One parsable line for `plug doctor`: the agent's version and which
-	// dynamic -s backend THIS deployment actually has — the answer to "will
+	// dynamic -s backend THIS deployment actually has - the answer to "will
 	// -s be dynamic here, and is the image current?" asked from the outside.
 	ver := localVersion()
 	backend := "none"
@@ -422,7 +422,7 @@ func doInfo(cmd []string) {
 		}
 	}
 	// The image the deployment carries, so the CLI can ask THAT registry
-	// itself (plug update's client-side lookup) — best-effort: an agent
+	// itself (plug update's client-side lookup) - best-effort: an agent
 	// that cannot tell simply omits the field and the CLI falls back to
 	// asking this agent to do the lookup.
 	img := selfImage()
@@ -470,8 +470,8 @@ func doCheckUpdate(cmd []string) {
 	//
 	// The CLI's background check normally resolves this from the workstation,
 	// against the registry the image lives in. That has no fallback by
-	// design — "a timeout there is not a slower path, it is no check at all,
-	// silently" — so a machine whose network cannot reach the registry is
+	// design - "a timeout there is not a slower path, it is no check at all,
+	// silently" - so a machine whose network cannot reach the registry is
 	// never told anything. Measured on GitHub's macOS runners; it is also
 	// the shape of a corporate network, a proxy, or a VPN that splits
 	// routes, which is exactly where plug earns its keep.
@@ -483,7 +483,7 @@ func doCheckUpdate(cmd []string) {
 	//   error: …          could not tell (the CLI stays quiet, as before)
 	//
 	// An agent that predates this answers `unknown command`, which the CLI
-	// already treats as "no answer" — so old clusters keep today's silence
+	// already treats as "no answer" - so old clusters keep today's silence
 	// rather than breaking.
 	img := selfImage()
 	if img == "" {
@@ -527,7 +527,7 @@ func doResolve(cmd []string) {
 	// IP for a bare name, so an absent name gets an honest NXDOMAIN instead
 	// of a fake that can only refuse the connect (the Docker-Desktop
 	// DNS-leak fix). Resolution runs here, through the cluster's own
-	// resolver — the only place that truth lives. Both outcomes answer on
+	// resolver - the only place that truth lives. Both outcomes answer on
 	// stdout ("found"/"nxdomain"): an error would be indistinguishable from
 	// a pre-2.2 agent's "unknown command", which means "mint as before".
 	if !resolveArgOK(cmd) {
@@ -537,12 +537,12 @@ func doResolve(cmd []string) {
 	//
 	// It used to run only once the lookup had timed out, so an absent name on
 	// a cluster whose resolver is a network hop away paid 800ms and THEN the
-	// witness — two waits in series, of which only the second decides. That
+	// witness - two waits in series, of which only the second decides. That
 	// is the same cascade this file already fixed once, one level down.
 	//
 	// It matters per family, and the measurement says so: four failures of
 	// the honest-NXDOMAIN cell in ten runs, ALL of them on Kubernetes. The
-	// witness there is kubernetes.default, answered by CoreDNS — a pod, a
+	// witness there is kubernetes.default, answered by CoreDNS - a pod, a
 	// network hop; on Docker and Swarm it is this agent's own container name,
 	// answered by the daemon from memory in single-digit milliseconds. The
 	// budgets were sized for the second and the first inherited them.
@@ -564,7 +564,7 @@ func doResolve(cmd []string) {
 
 	addrs, lerr := lookupHedged(net.DefaultResolver.LookupHost, cmd[1], resolveLookupBudget, resolveHedgeEvery)
 	for _, a := range addrs {
-		// 198.18.0.0/15 is the range plug itself mints fakes from — an
+		// 198.18.0.0/15 is the range plug itself mints fakes from - an
 		// answer there can only be an ECHO of a plug resolver upstream
 		// (cluster on a plugged workstation: embedded DNS → VM → host DNS
 		// → plug), never a real cluster service. Filtering it here is what
@@ -574,7 +574,7 @@ func doResolve(cmd []string) {
 		}
 		answer("found")
 	}
-	// Nothing came back — which is two different things. "This name does not
+	// Nothing came back - which is two different things. "This name does not
 	// exist" is an answer; "I could not ask" is not, and answering nxdomain
 	// to the second tells the CLI to serve a confident NXDOMAIN for a name
 	// that may be perfectly alive, cached for 30s, machine-wide on macOS.
@@ -582,7 +582,7 @@ func doResolve(cmd []string) {
 	// The error type alone cannot separate them: in an isolated cluster
 	// network an ABSENT name times out exactly like a dead resolver, because
 	// the embedded DNS forwards it upstream and the upstream is unreachable.
-	// A NXDOMAIN that arrives, though, is the resolver speaking — trust it.
+	// A NXDOMAIN that arrives, though, is the resolver speaking - trust it.
 	var dnsErr *net.DNSError
 	if errors.As(lerr, &dnsErr) && dnsErr.IsNotFound {
 		answer("nxdomain")
@@ -654,13 +654,13 @@ func doSelfUpdate(cmd []string) {
 	// is already inert here, but "already inert" is not a decision anyone
 	// made and a label is one line away from being copied.
 	if os.Getenv(noSelfUpdateEnv) == "1" {
-		answer("error: this agent does not update itself — it is embedded in another program, " +
+		answer("error: this agent does not update itself - it is embedded in another program, " +
 			"which owns its own deployment and its own release cycle")
 	}
-	// An optional target names WHERE to go — a stream (latest, a branch) or
+	// An optional target names WHERE to go - a stream (latest, a branch) or
 	// the word `tag` for the newest release. Without it, follow the tag the
 	// deployment already carries.
-	// `plug update` — move THIS agent to the newest release, each backend its
+	// `plug update` - move THIS agent to the newest release, each backend its
 	// own way. A deployment pinned to a release tag has that tag REWRITTEN
 	// (2.3.0 → 2.4.0): plug is infrastructure, not an application dependency
 	// to hold back, and re-resolving a pin can only ever return the same
@@ -670,7 +670,7 @@ func doSelfUpdate(cmd []string) {
 	// One line out; the FIRST WORD is the verdict the CLI parses:
 	//   updating …   a redeploy was triggered (k8s rolling / swarm update)
 	//   current …    already the newest release, or a moving tag that did
-	//                not move — answered WITHOUT rolling anything, so the
+	//                not move - answered WITHOUT rolling anything, so the
 	//                CLI does not poll for a change that cannot come
 	//   pulled …     newer image pulled; recreating is the caller's move
 	//   error: …     no orchestrator access, RBAC gap, not a manager, …
@@ -704,7 +704,7 @@ func doSelfUpdate(cmd []string) {
 // No witness available means no verdict, and no verdict means keep the previous
 // behaviour (say nxdomain) rather than guess. That is deliberate: a wrong
 // "healthy" would be harmless, but a wrong "unreachable" would mint fake
-// addresses for names that really are absent — the DNS leak this whole check
+// addresses for names that really are absent - the DNS leak this whole check
 // exists to close.
 func clusterResolverHealthy() bool {
 	w := resolverWitness()
@@ -718,7 +718,7 @@ func clusterResolverHealthy() bool {
 }
 
 // The CLI gives this agent cliResolveBudget to say whether a name exists, and
-// MINTS a fake address if the answer is late — being slow is indistinguishable
+// MINTS a fake address if the answer is late - being slow is indistinguishable
 // from being absent, from where it sits. Our own budgets must therefore fit
 // INSIDE its, witness included.
 //
@@ -728,14 +728,14 @@ func clusterResolverHealthy() bool {
 //
 // That is not a corner case. On Docker Desktop it is the normal path for an
 // absent name: the embedded DNS forwards what it does not know upstream,
-// upstream is the workstation, and the workstation is plugged — so the question
+// upstream is the workstation, and the workstation is plugged - so the question
 // comes back to the stub that asked it and nothing answers until something
 // times out. Measured on a real machine: 3.03s, then a minted 198.18 address,
 // on a perfectly current datapath.
 //
 // 800ms is generous for the only lookup that can legitimately succeed here: a
 // cluster name is answered by the embedded resolver from memory, in single-digit
-// milliseconds. Anything slower is not a cluster name being resolved — it is a
+// milliseconds. Anything slower is not a cluster name being resolved - it is a
 // question that has left the cluster.
 const (
 	resolveLookupBudget = 800 * time.Millisecond
@@ -744,13 +744,13 @@ const (
 	resolveHedgeEvery = 250 * time.Millisecond
 	// 1.5s, and it costs nothing it did not already: the witness runs BESIDE the
 	// lookup now, so the worst case is the longer of the two (1.5s) rather than
-	// their sum — less than the 1.5s the old 800+700 cascade spent, with twice
+	// their sum - less than the 1.5s the old 800+700 cascade spent, with twice
 	// the room for a resolver that answers over the network instead of from
 	// memory. CoreDNS on a loaded kind node is exactly that resolver.
 	resolveWitnessBudget = 1500 * time.Millisecond
 	// cliResolveBudget mirrors the client's timeout (cli/internal/tunnel:
-	// "a wedged session must not stall DNS"). Duplicated deliberately — the two
-	// modules do not share code — and asserted in the tests, because the day it
+	// "a wedged session must not stall DNS"). Duplicated deliberately - the two
+	// modules do not share code - and asserted in the tests, because the day it
 	// drifts nothing fails: the CLI simply starts minting again, silently.
 	cliResolveBudget = 3 * time.Second
 )
@@ -762,7 +762,7 @@ const (
 // to configure, and no name that a user could remove.
 //
 // It must be a name the CLUSTER's own resolver answers directly. A hostname out
-// of /etc/hosts would prove nothing — it never reaches the resolver being tested.
+// of /etc/hosts would prove nothing - it never reaches the resolver being tested.
 func resolverWitness() string {
 	if k8sAvailable() {
 		return "kubernetes.default"
@@ -831,14 +831,14 @@ const (
 // owns both sides and names them itself.
 type portPair struct{ cluster, agent, name string }
 
-// One name, one live session — and the proof of that must not depend on a
+// One name, one live session - and the proof of that must not depend on a
 // signpost existing.
 //
 // The sshd bind USED to be the proof: one FIXED agent port per name, so a
 // second session for the same name simply failed to bind and the kernel
 // refused it, statelessly and always. Allocated ports removed that guarantee
-// (port 0 always succeeds), and the replacement — read the existing signpost's
-// target port, ask whether it still answers — only fires WHEN A SIGNPOST
+// (port 0 always succeeds), and the replacement - read the existing signpost's
+// target port, ask whether it still answers - only fires WHEN A SIGNPOST
 // EXISTS. It does not right after the boot gc swept one, which is exactly when
 // a still-live session is re-provisioning: both sessions then hold the name and
 // take turns overwriting the signpost on every reconnect, each leaving the
@@ -847,7 +847,7 @@ type portPair struct{ cluster, agent, name string }
 // The lease records name → agent port when the name is served, independently of
 // any signpost. It needs no cleanup to stay correct: it refuses only while the
 // port it recorded still ANSWERS, and every agent port dies with its session.
-// A var, not a const, only so tests can point it at a scratch directory —
+// A var, not a const, only so tests can point it at a scratch directory -
 // nothing in the agent ever reassigns it.
 var nameLeaseDir = "/tmp/plug-names"
 
@@ -869,7 +869,7 @@ func leaseOrigin(name string) string {
 
 // readLease parses the two-line lease: the agent port, then optionally where the
 // session came from. One line is the format older agents wrote, and it reads
-// back correctly as "port, origin unknown" — no migration, no version check.
+// back correctly as "port, origin unknown" - no migration, no version check.
 func readLease(name string) (port, from string) {
 	b, err := os.ReadFile(filepath.Join(nameLeaseDir, name))
 	if err != nil {
@@ -881,7 +881,7 @@ func readLease(name string) (port, from string) {
 
 // takeNameLease records this session as the owner of name, and where it reached
 // us from. Best-effort: if the lease cannot be written, the backend checks still
-// apply — we lose the extra guard, not the serve.
+// apply - we lose the extra guard, not the serve.
 func takeNameLease(name, port string) {
 	if err := os.MkdirAll(nameLeaseDir, 0o700); err != nil {
 		return
@@ -973,8 +973,8 @@ func serveName(name string, pairs []portPair) {
 		dockerServe(name, pairs)
 	}
 	// No orchestrator access: this agent cannot create the name. There is no
-	// half-mode to fall back to — pre-declaring an alias per name is the exact
-	// coordination -s removes — so say what is missing and let the session fail.
+	// half-mode to fall back to - pre-declaring an alias per name is the exact
+	// coordination -s removes - so say what is missing and let the session fail.
 	answer("error: this agent has no orchestrator access, so it cannot create cluster names. " +
 		"Mount /var/run/docker.sock on it (Compose/Swarm), or apply the Kubernetes RBAC (deploy/plug-k8s.yaml)")
 }
@@ -1001,7 +1001,7 @@ func unserveMayAct(held, mine string) bool {
 // a name nothing is leased for, is trusted: that is the pre-lease behaviour.
 func unserveName(name, mine string) {
 	if !unserveMayAct(leaseHolder(name), mine) {
-		answer("ok reassigned") // another session owns it now — touch nothing
+		answer("ok reassigned") // another session owns it now - touch nothing
 	}
 	dropNameLease(name)
 	if k8sAvailable() {
@@ -1063,7 +1063,7 @@ func selfUpdate(decide func(string) (string, string, string)) {
 		}
 		dockerPlainSelfUpdate(self, decide)
 	}
-	answer("error: this agent has no orchestrator access, so it cannot update itself — redeploy it by hand")
+	answer("error: this agent has no orchestrator access, so it cannot update itself - redeploy it by hand")
 }
 
 // ---- signpost: the process inside the alias-bearing container ----
@@ -1092,7 +1092,7 @@ func signpost(pairs []string) {
 			// fatal below ends the process from this goroutine, which Main's own
 			// recover cannot see.
 			defer exitOnVerbExit()
-			// A signpost carries a name for a whole session — and, since one
+			// A signpost carries a name for a whole session - and, since one
 			// signpost serves ALL of a name's ports, every port of it. Accept
 			// can fail transiently (ECONNABORTED on a peer that vanished
 			// mid-handshake, EMFILE under load): dying there would take the
@@ -1109,7 +1109,7 @@ func signpost(pairs []string) {
 					if fails++; fails > signpostAcceptRetries {
 						fatal("signpost: :%s stopped accepting: %v", port, err)
 					}
-					fmt.Fprintf(os.Stderr, "signpost: :%s accept failed (%v) — retrying\n", port, err)
+					fmt.Fprintf(os.Stderr, "signpost: :%s accept failed (%v) - retrying\n", port, err)
 					time.Sleep(signpostAcceptBackoff)
 					continue
 				}
@@ -1152,7 +1152,7 @@ func relay(a, b net.Conn) {
 	b.Close()
 }
 
-// ---- docker backend (sock mounted — the stack file's opt-in) ----
+// ---- docker backend (sock mounted - the stack file's opt-in) ----
 
 // dockerSock is where the Engine listens; dockerAvailable is a stat on it. A
 // var, not a const, only so a test can stand a scratch file in for the socket
@@ -1184,16 +1184,16 @@ func firstNonEmpty(ss ...string) string {
 }
 
 // dnsNetworks are the docker networks with a working embedded DNS (so an alias
-// resolves). The default `bridge`, `host` and `none` have none — an alias there
+// resolves). The default `bridge`, `host` and `none` have none - an alias there
 // is silently dead, so "only those" means the agent cannot carry a name at all.
 var undnsNetwork = map[string]bool{"bridge": true, "host": true, "none": true}
 
 // netKind classifies one of the agent's networks. app is false for the Swarm
 // `ingress` routing mesh (a signpost must never touch it). attachable reports
 // whether a STANDALONE container can join it: a bridge can, a Swarm overlay only
-// if created `attachable: true`. overlay reports a Swarm overlay — the ONLY kind
+// if created `attachable: true`. overlay reports a Swarm overlay - the ONLY kind
 // a Swarm SERVICE can join (a service cannot attach a node-local bridge). On
-// inspect error, assume a plain joinable bridge — the proven Compose path must
+// inspect error, assume a plain joinable bridge - the proven Compose path must
 // not regress.
 func netKind(name string) (app, attachable, overlay bool) {
 	var n struct {
@@ -1222,8 +1222,8 @@ type netRef struct {
 
 type selfInfo struct {
 	id      string // agent container id: what a name's owner is compared against before it is parked
-	name    string // agent container/task name — relay target for the container backend
-	service string // agent's Swarm service name (empty off Swarm) — relay target for the service backend
+	name    string // agent container/task name - relay target for the container backend
+	service string // agent's Swarm service name (empty off Swarm) - relay target for the service backend
 	// The Swarm service id and the Compose project, beside the names: a name's
 	// owner is matched against every identity this agent has, so that none of
 	// them can be parked by the session it serves (ownerIsAgent).
@@ -1248,7 +1248,7 @@ func (s selfInfo) attachableNets() []string {
 }
 
 // overlayNets: the overlays a Swarm SERVICE signpost can join (attachable or
-// not). Node-local bridges are excluded — a service cannot attach one.
+// not). Node-local bridges are excluded - a service cannot attach one.
 func (s selfInfo) overlayNets() []string {
 	var out []string
 	for _, n := range s.nets {
@@ -1332,26 +1332,10 @@ func signpostName(name string) string { return fitClusterName("plug-sp-" + name)
 // signpostNameLabel carries the served name on a signpost, whole. The object's
 // own name used to be the only record of it, prefix stripped, and that stops
 // working the day a name is cut to fit (fitClusterName): what needs the served
-// name back reads it here (signpostServedName).
+// name back reads it here.
 const signpostNameLabel = "plug.signpost.name"
 
-// signpostServedName is the plug name a signpost carries: its label, or, for a
-// signpost an older agent created, its object name with the prefix taken off.
-// That fallback is exact: an older agent never cut a name, and one too long for
-// the backend was refused at creation, so a signpost without the label is one
-// whose object name holds the served name whole. Pure, so the fallback is
-// testable without a daemon.
-func signpostServedName(objectName string, labels map[string]string) string {
-	if n := labels[signpostNameLabel]; n != "" {
-		return n
-	}
-	if n := strings.TrimPrefix(objectName, signpostName("")); n != objectName {
-		return n
-	}
-	return ""
-}
-
-// Parking receipts — how a takeover is undone. The signpost created for the
+// Parking receipts - how a takeover is undone. The signpost created for the
 // session carries, in its labels, exactly what was parked; unserve-name and the
 // boot gc read it back and restore. Labels are immutable, so the receipt is
 // written at signpost creation, before anything is parked.
@@ -1478,9 +1462,9 @@ func agentAmongOwners(owners []owner, self selfInfo) *owner {
 }
 
 // nameOwners returns the RUNNING NON-signpost containers name already resolves
-// to on one of the given networks — i.e. the real service is deployed. Serving
+// to on one of the given networks - i.e. the real service is deployed. Serving
 // on top of one would only add the signpost to DNS round-robin (silent
-// interception), so the caller either refuses or — takeover — parks them.
+// interception), so the caller either refuses or - takeover - parks them.
 //
 // On one of the given networks, for the container's NAME as much as for an
 // alias: a container on a network the agent does not share cannot be reached
@@ -1534,7 +1518,7 @@ func nameOwners(name string, nets []string) ([]owner, error) {
 				break
 			}
 		}
-		// The network alias is how a Compose service is reached by name — but
+		// The network alias is how a Compose service is reached by name - but
 		// /containers/json returns its aliases as null (Docker only fills them
 		// in on inspect), so a real service reached by its service-name alias
 		// would slip through here. Inspect the candidates that share a network
@@ -1555,7 +1539,7 @@ func nameOwners(name string, nets []string) ([]owner, error) {
 	return owners, nil
 }
 
-// swarmOwner describes the NON-signpost Swarm service that owns a name — the
+// swarmOwner describes the NON-signpost Swarm service that owns a name - the
 // facts the takeover needs to park it (or to refuse precisely).
 type swarmOwner struct {
 	id       string
@@ -1581,7 +1565,7 @@ func serviceUpdatePath(idOrName string, v swarmVersion) string {
 }
 
 // scaleService sets a Swarm service's replica count, round-tripping the full
-// Spec (the update API replaces the whole Spec — a partial one would strip
+// Spec (the update API replaces the whole Spec - a partial one would strip
 // fields) at the version the read returned.
 func scaleService(idOrName string, replicas int) error {
 	var s struct {
@@ -1606,7 +1590,7 @@ func signpostArgs(pairs []portPair, target string) []string {
 }
 
 // agentPortLive reports whether something still listens on an agent-side port
-// of THIS container — i.e. the session owning an existing signpost is alive.
+// of THIS container - i.e. the session owning an existing signpost is alive.
 // The sshd bind used to BE the collision check (one fixed port per name); with
 // allocated ports, asking the port directly is what keeps "same name, live
 // session" refused while a crashed session's leftover is still swept.
@@ -1659,10 +1643,10 @@ func restoreContainerParked(name string) error {
 	}
 	// The receipt lives in the SIGNPOST's labels, and the signpost is deleted
 	// two lines down. So a container that fails to restart here is lost to the
-	// boot gc as well — there is nothing left telling anyone it was parked. Say
+	// boot gc as well - there is nothing left telling anyone it was parked. Say
 	// which ones, and do NOT delete the receipt that could still restore them.
 	if failed := restartParkedContainers(insp.Config.Labels[parkedContainersLabel]); len(failed) > 0 {
-		return fmt.Errorf("could not restart what this session parked (%s) — leaving the %s signpost in place "+
+		return fmt.Errorf("could not restart what this session parked (%s) - leaving the %s signpost in place "+
 			"so its receipt survives; start them by hand, or restart the agent (its boot gc retries)",
 			strings.Join(failed, ", "), name)
 	}
@@ -1680,7 +1664,7 @@ func restoreContainerParked(name string) error {
 // could NOT bring back.
 //
 // A container removed meanwhile (404) or already running (304) is not a
-// failure — the workload is where it should be either way. Anything else is:
+// failure - the workload is where it should be either way. Anything else is:
 // the host port taken over in the meantime, a daemon hiccup, a 409. Those used
 // to be swallowed, and since the caller then deleted the signpost carrying the
 // receipt, the workload stayed down with nothing left to say it had been parked.
@@ -1703,7 +1687,7 @@ func restartParkedContainers(receipt string) []string {
 // repository (repo@sha256:…), or img unchanged when it has none (an image built
 // locally, never pulled). Swarm-specific on purpose: a bare tag in a service
 // spec makes the manager resolve it against the registry at create time, and on
-// a plugged workstation that lookup rides the session's own DNS detour —
+// a plugged workstation that lookup rides the session's own DNS detour -
 // measured at three ~31s registry round-trips per signpost, which WAS the whole
 // -s wait. The signpost's image is the agent's own, so the local digest is
 // always the right answer and costs no network at all (0.6s to Running,
@@ -1727,7 +1711,7 @@ func pinnedImage(img string) string {
 	return img
 }
 
-// digestFor picks the RepoDigest matching img's repository — an image can carry
+// digestFor picks the RepoDigest matching img's repository - an image can carry
 // digests for several repos (retagged), and a digest for another repo would
 // make the manager pull a stranger.
 func digestFor(img string, repoDigests []string) string {
@@ -1814,11 +1798,11 @@ func restoreServiceParked(name string) error {
 		return markServiceLinger(name)
 	}
 	// Same rule as the container shape: the receipt is in the SIGNPOST's labels
-	// and the signpost goes next, so a scale-back that failed must stop us —
+	// and the signpost goes next, so a scale-back that failed must stop us -
 	// otherwise the service stays at 0 replicas with nothing left recording that
 	// a session put it there.
 	if err := scaleBackParkedService(s.Spec.Labels); err != nil {
-		return fmt.Errorf("could not scale %q back up (%v) — leaving the %s signpost in place so its "+
+		return fmt.Errorf("could not scale %q back up (%v) - leaving the %s signpost in place so its "+
 			"receipt survives; scale it by hand, or restart the agent (its boot gc retries)",
 			s.Spec.Labels[parkedServiceLabel], err, name)
 	}
@@ -1844,7 +1828,7 @@ func scaleBackParkedService(labels map[string]string) error {
 
 // ownerAlive reports whether the owner agent still exists. Off a Swarm manager
 // (swarm=false) only containers can be owners AND /services/* answers 503, so we
-// must NOT consult serviceExists there — otherwise its non-404 makes ownerAlive
+// must NOT consult serviceExists there - otherwise its non-404 makes ownerAlive
 // unconditionally true and the orphan sweep never fires (the Compose regression
 // the review caught). An empty owner counts as gone.
 func ownerAlive(name string, swarm bool) bool {
@@ -1857,7 +1841,7 @@ func ownerAlive(name string, swarm bool) bool {
 	return swarm && serviceExists(name)
 }
 
-// ---- kubernetes backend (RBAC applied — part of deploy/plug-k8s.yaml) ----
+// ---- kubernetes backend (RBAC applied - part of deploy/plug-k8s.yaml) ----
 
 // k8sSA is the ServiceAccount mount: the token, the namespace and the CA every
 // API call is made with. A var only so a test can point it at a scratch
@@ -1904,7 +1888,7 @@ const k8sManaged = "app.kubernetes.io/managed-by"
 
 // k8sParkedAnn is the k8s parking receipt: the takeover repoints the REAL
 // Service at the agent and stores its original selector+ports here, on the
-// object itself — so the restore (unserve or boot gc) survives any agent crash.
+// object itself - so the restore (unserve or boot gc) survives any agent crash.
 // The annotation is written ONLY when absent: a crashed takeover session leaves
 // the Service already pointing at plug, and re-saving would overwrite the
 // original with {app: plug}, losing the way back.

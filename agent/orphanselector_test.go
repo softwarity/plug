@@ -12,15 +12,15 @@ import "testing"
 func TestTheAgentsOwnMarkComesOutOfAnOrphanedSelector(t *testing.T) {
 	in := map[string]string{
 		"app":                        "plug",
-		"app.kubernetes.io/instance": "flight-folder-frontend",
-		"app.kubernetes.io/name":     "flight-folder-frontend",
+		"app.kubernetes.io/instance": "storefront-web",
+		"app.kubernetes.io/name":     "storefront-web",
 	}
 	got, had := withoutPlugMark(in)
 	if !had {
 		t.Fatal("the mark was not recognised")
 	}
-	if len(got) != 2 || got["app.kubernetes.io/name"] != "flight-folder-frontend" ||
-		got["app.kubernetes.io/instance"] != "flight-folder-frontend" {
+	if len(got) != 2 || got["app.kubernetes.io/name"] != "storefront-web" ||
+		got["app.kubernetes.io/instance"] != "storefront-web" {
 		t.Fatalf("the workload's own labels did not survive: %v", got)
 	}
 	if _, still := got["app"]; still {

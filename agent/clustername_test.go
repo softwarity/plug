@@ -64,21 +64,3 @@ func TestSignpostNameFitsEveryBackend(t *testing.T) {
 		t.Fatalf("the bare prefix is what older signposts are recognised by, got %q", signpostName(""))
 	}
 }
-
-// The sweep that removes a parked service's secret stash needs the served name,
-// which the object's name no longer yields once cut: the label carries it, and
-// the prefix-stripping stays for signposts an older agent created, which were
-// never cut (a cut name of 63 is indistinguishable from a whole name of 55, so
-// the label is the only record and must be written on every signpost).
-func TestSignpostServedNameReadsTheLabelThenTheOldShape(t *testing.T) {
-	long := strings.Repeat("s", 63)
-	if got := signpostServedName(signpostName(long), map[string]string{signpostNameLabel: long}); got != long {
-		t.Errorf("with the label, the served name is the label: got %q", got)
-	}
-	if got := signpostServedName("plug-sp-web", nil); got != "web" {
-		t.Errorf("an older signpost's name, prefix off, is the served name: got %q", got)
-	}
-	if got := signpostServedName("web", nil); got != "" {
-		t.Errorf("not a signpost's name at all: got %q", got)
-	}
-}

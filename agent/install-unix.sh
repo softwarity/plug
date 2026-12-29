@@ -4,7 +4,7 @@ set -e
 # Pre-create a profile from *your* ssh command, named after the cluster host,
 # or as the command said (`install <name>`, set above as _name).
 # The agent can't know which address you reached it on (a routing mesh hides
-# it), but your `ssh ... get@<host>` line does — and while this installer
+# it), but your `ssh ... get@<host>` line does - and while this installer
 # streams, that ssh is still alive in the process table (blocked sending the
 # embedded binaries). So read host/port off it and save ~/.plug/<host>.conf,
 # so the first `plug` run needs no wizard. Naming by host means installing from
@@ -38,7 +38,7 @@ decode() { base64 -d 2>/dev/null || base64 -D; }
 # @@ the emit_<os>_<arch> functions, one per binary, go here @@
 # A previous install may have left plug as a setuid-root helper (macOS) or a
 # root-owned cap binary (Linux): we own the DIRECTORY, so unlink it first (a `>`
-# redirect can't overwrite a root file in place — "Permission denied" — and can't
+# redirect can't overwrite a root file in place - "Permission denied" - and can't
 # replace a running one either). rm on the dir entry always works; the new file
 # is written fresh under our uid.
 rm -f "$dest/plug" 2>/dev/null || true
@@ -66,13 +66,13 @@ if [ "$os" = linux ]; then
   if command -v setcap >/dev/null 2>&1; then
     echo "plug: granting network capabilities (one sudo now → future runs need none)…"
     if sudo setcap cap_net_admin,cap_sys_admin,cap_net_bind_service+ep "$dest/plug"; then
-      echo "plug: ready — 'plug <command>' runs without sudo"
+      echo "plug: ready - 'plug <command>' runs without sudo"
     else
-      echo "plug: setcap failed — meanwhile run 'sudo plug <command>', or fix with:" >&2
+      echo "plug: setcap failed - meanwhile run 'sudo plug <command>', or fix with:" >&2
       echo "      sudo setcap cap_net_admin,cap_sys_admin,cap_net_bind_service+ep $dest/plug" >&2
     fi
   else
-    echo "plug: 'setcap' missing (install libcap2-bin) — meanwhile run 'sudo plug <command>'" >&2
+    echo "plug: 'setcap' missing (install libcap2-bin) - meanwhile run 'sudo plug <command>'" >&2
   fi
 elif [ "$os" = darwin ]; then
   echo "plug: installing the privileged helper (one sudo now → future runs need none)…"
@@ -80,13 +80,13 @@ elif [ "$os" = darwin ]; then
   # macOS runs the cached core AS ROOT (the setuid helper drops privilege for
   # YOUR command, not for the core), so a store the user can write is a store
   # the user can hand root a different binary from. plug creates and cleans it
-  # itself afterwards — nobody types sudo again, including to uninstall.
+  # itself afterwards - nobody types sudo again, including to uninstall.
   sudo install -d -o root -g wheel -m 755 /var/db/plug /var/db/plug/versions 2>/dev/null \
-    || echo "plug: could not create /var/db/plug — plug will say so on first run" >&2
+    || echo "plug: could not create /var/db/plug - plug will say so on first run" >&2
   if sudo chown root:wheel "$dest/plug" && sudo chmod u+s "$dest/plug"; then
-    echo "plug: ready — 'plug <command>' runs without sudo"
+    echo "plug: ready - 'plug <command>' runs without sudo"
   else
-    echo "plug: could not install the setuid helper — meanwhile run 'sudo plug <command>', or fix with:" >&2
+    echo "plug: could not install the setuid helper - meanwhile run 'sudo plug <command>', or fix with:" >&2
     echo "      sudo chown root:wheel '$dest/plug' && sudo chmod u+s '$dest/plug'" >&2
   fi
 fi

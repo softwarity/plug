@@ -769,7 +769,7 @@ func mountNetwork(nets []string) string {
 func dockerMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 	nets := self.attachableNets()
 	if len(nets) == 0 {
-		answer("error: the agent is on no network a mount helper can join — put it on the " +
+		answer("error: the agent is on no network a mount helper can join - put it on the " +
 			"application network (an attachable overlay, or the Compose network your services share)")
 	}
 	network := mountNetwork(nets)
@@ -779,7 +779,7 @@ func dockerMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 	}
 	m, why := pickDockerMount(volume, w.mounts)
 	if m == nil {
-		answer("error: %q has no volume %q — %s", name, volume, why)
+		answer("error: %q has no volume %q - %s", name, volume, why)
 	}
 	if why := mountRefused(m); why != "" {
 		answer("error: %s", why)
@@ -999,7 +999,7 @@ func swarmWorkloadMounts(name string, self selfInfo) (w swarmWorkload, found boo
 func swarmMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 	nets := self.overlayNets()
 	if len(nets) == 0 {
-		answer("error: the agent is on no overlay network — attach it to the overlay your services use")
+		answer("error: the agent is on no overlay network - attach it to the overlay your services use")
 	}
 	w, found := swarmWorkloadMounts(name, self)
 	if !found {
@@ -1007,7 +1007,7 @@ func swarmMountVolume(name, volume, agentPort, pass string, self selfInfo) {
 	}
 	m, why := pickDockerMount(volume, w.mounts)
 	if m == nil {
-		answer("error: %q has no volume %q — %s", name, volume, why)
+		answer("error: %q has no volume %q - %s", name, volume, why)
 	}
 	if why := mountRefused(m); why != "" {
 		answer("error: %s", why)
@@ -1220,7 +1220,7 @@ func k8sWorkloadClaim(ns, name, volume string) (claim string, pod *k8sWorkloadPo
 		}
 		c, w := pickClaim(volume, p.Spec.Volumes, mounts)
 		if c == "" {
-			why = fmt.Sprintf("%q has no volume %q — %s", name, volume, w)
+			why = fmt.Sprintf("%q has no volume %q - %s", name, volume, w)
 			continue
 		}
 		for ci, ct := range p.Spec.Containers {
@@ -1380,7 +1380,7 @@ func k8sMountVolume(ns, name, volume, agentPort, pass string) {
 	node := wpod.Spec.NodeName
 	for _, m := range k8sClaimModes(ns, claim) {
 		if m == "ReadWriteOncePod" {
-			answer("error: claim %q is ReadWriteOncePod — one pod at a time, so no helper can mount it beside %q", claim, name)
+			answer("error: claim %q is ReadWriteOncePod - one pod at a time, so no helper can mount it beside %q", claim, name)
 		}
 	}
 	image, err := k8sHelperImage()

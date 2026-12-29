@@ -8,7 +8,7 @@ import (
 // Holding a name is not forever: sleep past the keepalive and the forward dies,
 // the lease frees the name, and the next session is granted it. The first
 // session tears down eventually, and that teardown must not touch a name it no
-// longer holds — it would delete its SUCCESSOR's signpost and restore a
+// longer holds - it would delete its SUCCESSOR's signpost and restore a
 // workload that session had parked, which is exactly the "two sessions, one
 // name" damage the lease exists to stop.
 func TestUnserveMayAct(t *testing.T) {
@@ -34,7 +34,7 @@ func TestUnserveMayAct(t *testing.T) {
 // A workload that fails to come back must NOT be forgotten: the receipt lives in
 // the signpost's labels, and the signpost is deleted right after the restore. So
 // a swallowed failure left the workload down with nothing recording it had been
-// parked — not even for the boot gc.
+// parked - not even for the boot gc.
 func TestRestartParkedContainersReportsWhatItCouldNotBringBack(t *testing.T) {
 	for _, tc := range []struct {
 		why  string

@@ -44,15 +44,15 @@ func TestProcEnvironSplitsOnNUL(t *testing.T) {
 	}
 }
 
-// The service links kube injects, as read off a real pod: sixty lines for a
+// The service links kube injects, in the shape a pod carries them: sixty lines for a
 // namespace of twenty services, every one a ClusterIP that exists nowhere
 // else. They go. An application's own PORT=3000 stays, and so does a FOO_PORT
 // whose value is a number: only the tcp:// shape is a link.
 func TestKubeServiceLinksAreDroppedAndTheAppsOwnPortStays(t *testing.T) {
 	got := envLines([]string{
-		"AERO_CLIM_SVC_PORT=tcp://86.32.143.45:3134", "AERO_CLIM_SVC_PORT_3134_TCP=tcp://86.32.143.45:3134",
-		"AERO_CLIM_SVC_PORT_3134_TCP_ADDR=86.32.143.45", "AERO_CLIM_SVC_PORT_3134_TCP_PORT=3134",
-		"AERO_CLIM_SVC_PORT_3134_TCP_PROTO=tcp", "AERO_CLIM_SVC_SERVICE_HOST=86.32.143.45",
+		"CATALOG_SVC_PORT=tcp://10.96.14.45:3134", "CATALOG_SVC_PORT_3134_TCP=tcp://10.96.14.45:3134",
+		"CATALOG_SVC_PORT_3134_TCP_ADDR=10.96.14.45", "CATALOG_SVC_PORT_3134_TCP_PORT=3134",
+		"CATALOG_SVC_PORT_3134_TCP_PROTO=tcp", "CATALOG_SVC_SERVICE_HOST=10.96.14.45",
 		"RABBITMQ_PORT_5672_UDP=udp://1.2.3.4:5672",
 		"PORT=3000", "APP_SCHEDULER_PORT=3017", "APP_DB_PASSWORD=s3cret",
 	})

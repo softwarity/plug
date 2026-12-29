@@ -218,13 +218,25 @@ type tailWriter struct {
 	buf []byte
 }
 
+// In place: the tail is moved to the front of the one buffer before what
+// arrives is added. Appending and then cutting the front off kept the cut
+// bytes in the backing array until it was full, then copied it whole, and
+// again, for every few writes: a download allocated nearly four times its own
+// size passing through here.
 func (t *tailWriter) Write(p []byte) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.buf = append(t.buf, p...)
-	if len(t.buf) > t.max {
-		t.buf = t.buf[len(t.buf)-t.max:]
+	if t.max <= 0 {
+		return len(p), nil
 	}
+	if len(p) >= t.max {
+		t.buf = append(t.buf[:0], p[len(p)-t.max:]...)
+		return len(p), nil
+	}
+	if over := len(t.buf) + len(p) - t.max; over > 0 {
+		t.buf = t.buf[:copy(t.buf, t.buf[over:])]
+	}
+	t.buf = append(t.buf, p...)
 	return len(p), nil
 }
 

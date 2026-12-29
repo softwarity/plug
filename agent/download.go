@@ -199,8 +199,8 @@ func serveDownload(original, keyInstruction, dir string, stdout, stderr io.Write
 	}
 
 	version, _ := os.ReadFile(dir + "/VERSION")
-	fmt.Fprintf(stderr, "plug %s — usage over ssh:\n", strings.TrimRight(string(version), "\n"))
-	fmt.Fprintln(stderr, "  # host key regenerated each start (not a secret) — skip the check:")
+	fmt.Fprintf(stderr, "plug %s - usage over ssh:\n", strings.TrimRight(string(version), "\n"))
+	fmt.Fprintln(stderr, "  # host key regenerated each start (not a secret) - skip the check:")
 	fmt.Fprintln(stderr, "  ssh -p <port> -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null get@<host> install | sh   # install (linux/macOS, recommended)")
 	fmt.Fprintln(stderr, "  ssh -n -p <port> -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null get@<host> install-windows | bash -s -- <host> <port>   # install (Windows, Git Bash)")
 	return 1

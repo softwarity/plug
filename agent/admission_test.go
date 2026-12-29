@@ -32,6 +32,11 @@ func (m *memStore) save(b []byte) error {
 	m.b = append([]byte(nil), b...)
 	return nil
 }
+func (m *memStore) text() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return string(m.b)
+}
 func (m *memStore) roster(t *testing.T) roster {
 	t.Helper()
 	m.mu.Lock()
@@ -79,11 +84,28 @@ func (a *admissionClient) last() string {
 
 func newTestInviteHost(t *testing.T, store rosterStore, shared ...ssh.PublicKey) *inviteHost {
 	t.Helper()
-	h, err := newInviteHost(shared, t.TempDir()+"/host_key", store, func(string, ...any) {})
+	h, err := newInviteHost(shared, store, func(string, ...any) {})
 	if err != nil {
 		t.Fatalf("newInviteHost: %v", err)
 	}
 	return h
+}
+
+// settled waits for the notes the host saves on its own time (writeLater) to
+// be in the store, so a test can read the store after them.
+func settled(t *testing.T, h *inviteHost) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		h.mu.Lock()
+		busy := h.flushing
+		h.mu.Unlock()
+		if !busy {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatal("the roster's notes were never saved")
 }
 
 // run executes a command over an established client and returns its output.
@@ -130,7 +152,8 @@ func TestTheFirstKeyBecomesTheFirstMember(t *testing.T) {
 
 func TestAnUnknownKeyIsRecordedAndRefused(t *testing.T) {
 	store := &memStore{}
-	addr := startServer(t, newTestInviteHost(t, store))
+	h := newTestInviteHost(t, store)
+	addr := startServer(t, h)
 	first, _ := newTestKey(t)
 	cl, err := join(t, addr, first, &admissionClient{name: "francois@mac"})
 	if err != nil {
@@ -148,6 +171,7 @@ func TestAnUnknownKeyIsRecordedAndRefused(t *testing.T) {
 	if alice.last() != want {
 		t.Errorf("the newcomer was told %q, want %q", alice.last(), want)
 	}
+	settled(t, h)
 	r := store.roster(t)
 	if len(r.Requests) != 1 || r.Requests[0].Name != "alice@laptop" || r.Requests[0].From != "127.0.0.1" {
 		t.Fatalf("requests: %+v", r.Requests)
@@ -158,6 +182,7 @@ func TestAnUnknownKeyIsRecordedAndRefused(t *testing.T) {
 	if cl, err := join(t, addr, other, alice); err == nil {
 		cl.Close()
 	}
+	settled(t, h)
 	r = store.roster(t)
 	if len(r.Requests) != 1 || !r.Requests[0].First.Equal(first0) {
 		t.Errorf("a second attempt with the same key is not the same request: %+v", r.Requests)
@@ -182,11 +207,13 @@ func TestARetriedRequestKeepsItsNameAndIsNotRewritten(t *testing.T) {
 	if cl, err := join(t, addr, other, &admissionClient{name: "alice@laptop"}); err == nil {
 		cl.Close()
 	}
-	written := string(store.b)
+	settled(t, h)
+	written := store.text()
 	if cl, err := join(t, addr, other, &admissionClient{name: "service@laptop"}); err == nil {
 		cl.Close()
 	}
-	if string(store.b) != written {
+	settled(t, h)
+	if store.text() != written {
 		t.Error("a retry within the minute rewrote the roster")
 	}
 	r := store.roster(t)
@@ -320,11 +347,11 @@ func TestTheLastMemberCannotBeRevoked(t *testing.T) {
 }
 
 func TestAnInviteAgentThatCannotReadItsRosterDoesNotStart(t *testing.T) {
-	_, err := newInviteHost(nil, t.TempDir()+"/k", &memStore{loadErr: errors.New("forbidden")}, func(string, ...any) {})
+	_, err := newInviteHost(nil, &memStore{loadErr: errors.New("forbidden")}, func(string, ...any) {})
 	if err == nil || !strings.Contains(err.Error(), "cannot read its members") {
 		t.Fatalf("an unreadable roster was accepted: %v", err)
 	}
-	if _, err := newInviteHost(nil, t.TempDir()+"/k", &memStore{b: []byte("{not json")}, func(string, ...any) {}); err == nil {
+	if _, err := newInviteHost(nil, &memStore{b: []byte("{not json")}, func(string, ...any) {}); err == nil {
 		t.Fatal("a roster that does not parse was accepted")
 	}
 }

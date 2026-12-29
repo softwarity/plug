@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -13,14 +14,14 @@ import (
 // a service on the other end.
 
 // swarmSelfUpdate rolls the agent's own service. A pinned RELEASE tag is moved
-// to the newest release (that is the whole point — re-resolving a pin can only
+// to the newest release (that is the whole point - re-resolving a pin can only
 // ever return the same image); a moving tag is left as it is and merely
 // re-resolved. Either way the pinned digest is dropped from the image (stack
-// deploy pins one — with it, no update ever changes anything) and ForceUpdate
+// deploy pins one - with it, no update ever changes anything) and ForceUpdate
 // rolls the task even when the digest comes back unchanged.
 func swarmSelfUpdate(self selfInfo, decide func(string) (string, string, string)) {
 	if !swarmManager() {
-		answer("error: the agent's node is not a swarm manager — from one, run: docker service update --image %s %s",
+		answer("error: the agent's node is not a swarm manager - from one, run: docker service update --image %s %s",
 			retargetImageOnly(self.image), self.service)
 	}
 	var s struct {
@@ -47,7 +48,7 @@ func swarmSelfUpdate(self selfInfo, decide func(string) (string, string, string)
 	target, plan, note := decide(img)
 	// Already the newest release: say so NOW rather than roll the task and let
 	// the CLI poll 90s for a version that cannot change. The tag is a pin and
-	// the registry has nothing above it — there is nothing to re-resolve.
+	// the registry has nothing above it - there is nothing to re-resolve.
 	if plan == planCurrent {
 		answer("current %s", note)
 	}
@@ -59,7 +60,7 @@ func swarmSelfUpdate(self selfInfo, decide func(string) (string, string, string)
 	if _, err := dockerAPI("POST", serviceUpdatePath(s.ID, s.Version), s.Spec, nil); err != nil {
 		answer("error: updating service %s: %v", self.service, err)
 	}
-	answer("updating service %s — %s, and the task rolls", self.service, note)
+	answer("updating service %s - %s, and the task rolls", self.service, note)
 }
 
 // swarmManager reports whether this node can create Swarm services (a manager).
@@ -92,7 +93,7 @@ func swarmControlProbe() (bool, error) {
 }
 
 // swarmNameOwner returns the NON-signpost Swarm service that already owns name
-// — by its service name (the cluster-wide resolvable name) or a network alias —
+// - by its service name (the cluster-wide resolvable name) or a network alias -
 // or nil. GET /services lists the WHOLE cluster from a manager, so it also
 // catches a real service whose tasks run on other nodes (which nameOwners'
 // container scan cannot see). Serving on top would shadow it in DNS.
@@ -103,21 +104,26 @@ func swarmNameOwner(name string, self selfInfo) (*swarmOwner, error) {
 	// Scope to networks WE are on: a service on an overlay we don't share doesn't
 	// resolve for our workloads, so serving `name` on our overlay would not shadow
 	// it (the container path already scopes this way). `mine` holds our overlays'
-	// names AND ids — a service spec's Network Target may be either. If an id
-	// lookup fails we can't scope reliably, so fall back to the old cluster-wide
-	// check (over-refuse safely) rather than risk missing a real collision.
+	// names AND ids - a service spec's Network Target may be either. If an id
+	// lookup fails the scope is unknown, and that is an error like the list not
+	// answering: the fallback used to be "every service of the cluster shares
+	// a network with us", which was meant to over-refuse and did the opposite.
+	// The owner found here is the one a takeover PARKS, so a service of
+	// another stack that happened to bear the name was scaled to zero because
+	// one network inspect had failed.
 	mine := map[string]bool{}
-	scoped := true
 	for _, n := range self.overlayNets() {
 		mine[n] = true
 		var ni struct {
 			Id string `json:"Id"`
 		}
-		if _, err := dockerAPI("GET", "/networks/"+n, nil, &ni); err == nil && ni.Id != "" {
-			mine[ni.Id] = true
-		} else {
-			scoped = false
+		if _, err := dockerAPI("GET", "/networks/"+n, nil, &ni); err != nil {
+			return nil, fmt.Errorf("reading the network %s this agent is on: %w", n, err)
 		}
+		if ni.Id == "" {
+			return nil, fmt.Errorf("the network %s this agent is on has no id in the engine's answer", n)
+		}
+		mine[ni.Id] = true
 	}
 	var list []struct {
 		ID   string `json:"ID"`
@@ -145,20 +151,18 @@ func swarmNameOwner(name string, self selfInfo) (*swarmOwner, error) {
 		if s.Spec.Labels[signpostLabel] == "1" {
 			continue // our own signpost services don't count
 		}
-		shared := !scoped // if we couldn't resolve our net ids, assume shared (safe)
-		if scoped {
-			for _, n := range s.Spec.TaskTemplate.Networks {
-				if mine[n.Target] {
-					shared = true
-					break
-				}
+		shared := false
+		for _, n := range s.Spec.TaskTemplate.Networks {
+			if mine[n.Target] {
+				shared = true
+				break
 			}
 		}
 		if !shared {
-			continue // no shared network — it can't shadow our name
+			continue // no shared network - it can't shadow our name
 		}
 		// The service's own name resolves on every network it's attached to, and
-		// an alias resolves on its network — either collides once a network is shared.
+		// an alias resolves on its network - either collides once a network is shared.
 		owns, viaAlias := s.Spec.Name == name, false
 		if !owns {
 			for _, n := range s.Spec.TaskTemplate.Networks {
@@ -223,16 +227,16 @@ func swarmServe(name string, pairs []portPair, self selfInfo) {
 	// session already holds is refused, whichever task that session landed on.
 	nets := self.overlayNets()
 	if len(nets) == 0 {
-		// Only ingress/bridge — nothing to publish an alias on.
-		answer("error: the agent is on no overlay network — attach it to the overlay your " +
+		// Only ingress/bridge - nothing to publish an alias on.
+		answer("error: the agent is on no overlay network - attach it to the overlay your " +
 			"services use, otherwise the name cannot resolve for them")
 	}
 	// Serving is the moment the agent runs code anyway: reap the lingers whose
-	// grace has passed, THIS name's included — if ours expired, the GET below
+	// grace has passed, THIS name's included - if ours expired, the GET below
 	// sees nothing and a fresh create (fresh VIP) is the honest outcome.
 	sweepExpiredServiceLingers(self.owner())
 	// A signpost service already carrying this name may belong to a LIVE
-	// session — its relay port still answers on this agent — and then the name
+	// session - its relay port still answers on this agent - and then the name
 	// is taken; a dead port is a crashed session's leftover, swept below.
 	var sp struct {
 		ID      string       `json:"ID"`
@@ -248,7 +252,7 @@ func swarmServe(name string, pairs []portPair, self selfInfo) {
 	}
 	// Whether we can UPDATE the signpost that is already there instead of
 	// replacing it. Swarm gives a service its VIP once, at creation, and that VIP
-	// is what every caller resolved and cached — recreating hands out a new one
+	// is what every caller resolved and cached - recreating hands out a new one
 	// and every cached answer points at an address that no longer exists. The
 	// callers recover when their cache expires, which is why this looks like a
 	// name that "comes back on its own".
@@ -263,7 +267,7 @@ func swarmServe(name string, pairs []portPair, self selfInfo) {
 		// another agent's LIVE signpost must not read as our leftover just
 		// because its port does not answer in our netns.
 		if o := sp.Spec.Labels[signpostOwnerLabel]; o != "" && o != self.owner() && ownerAlive(o, true) {
-			answer("error: %q is served here by another plug agent (%s), which is still running — "+
+			answer("error: %q is served here by another plug agent (%s), which is still running - "+
 				"two agents on one cluster cannot both own a name. Use a different name, or stop that agent.", name, o)
 		}
 		// Dial the session's own address: a sibling TASK of this same service
@@ -273,14 +277,14 @@ func swarmServe(name string, pairs []portPair, self selfInfo) {
 			answer(nameHeldRefusal, name, heldBy(name, ownerPort(own)))
 		}
 		// Past those two checks the signpost is ours to take: nobody live is
-		// behind it. Reuse it UNLESS it carries a parking receipt — that receipt
+		// behind it. Reuse it UNLESS it carries a parking receipt - that receipt
 		// is what scales a real workload back up, and deleting the signpost is
 		// how the restore is driven (see restoreServiceParked). Keeping the VIP
 		// is not worth risking a deployed service left at zero replicas.
 		reuse = sp.ID != "" && sp.Spec.Labels[parkedServiceLabel] == ""
 	}
 	// A leftover signpost service (a crashed session's, or a re-run) may carry a
-	// parking receipt: restore it FIRST, then re-detect — one restore path, and
+	// parking receipt: restore it FIRST, then re-detect - one restore path, and
 	// the takeover below re-parks with a fresh receipt. Skipped when we are
 	// reusing: there is no receipt to act on (that is what made it reusable),
 	// and this is the call that would delete the service and take the VIP with it.
@@ -303,14 +307,14 @@ func swarmServe(name string, pairs []portPair, self selfInfo) {
 				"Serve a different name", name, own.name)
 		}
 		if own.global {
-			answer("error: %q runs in GLOBAL mode — plug cannot park it (no replica count to restore). Remove it instead: docker service rm %s.", own.name, own.name)
+			answer("error: %q runs in GLOBAL mode - plug cannot park it (no replica count to restore). Remove it instead: docker service rm %s.", own.name, own.name)
 		}
 		// A Swarm STACK names its services <stack>_<svc> and carries the short
-		// name as a network alias — parking that is exactly the use case (same
+		// name as a network alias - parking that is exactly the use case (same
 		// logical service, stack-prefixed). Refuse only a foreign alias: a
 		// service whose own name is unrelated would lose it as collateral.
 		if own.viaAlias && !strings.HasSuffix(own.name, "_"+name) {
-			answer("error: %q is a network ALIAS of service %q — parking that service would take its own name down too. Remove the alias instead.", name, own.name)
+			answer("error: %q is a network ALIAS of service %q - parking that service would take its own name down too. Remove the alias instead.", name, own.name)
 		}
 	}
 
@@ -324,7 +328,7 @@ func swarmServe(name string, pairs []portPair, self selfInfo) {
 		signpostOwnerLabel: self.owner(),
 		sessionOwnerLabel:  sessionOwner(self.relayTarget(), pairs),
 	}
-	if own != nil { // the parking receipt — how unserve/gc restore it
+	if own != nil { // the parking receipt - how unserve/gc restore it
 		labels[parkedServiceLabel] = own.name
 		labels[parkedReplicasLabel] = strconv.Itoa(max(own.replicas, 1))
 	}
@@ -341,7 +345,7 @@ func swarmServe(name string, pairs []portPair, self selfInfo) {
 		},
 		"Mode": map[string]any{"Replicated": map[string]any{"Replicas": 1}},
 		// stop-first, explicitly. A signpost relays to ONE agent port, so two
-		// tasks behind the VIP is not a smoother rollout — it is half the
+		// tasks behind the VIP is not a smoother rollout - it is half the
 		// connections landing on the previous task, which relays to a port that
 		// no longer answers. A brief gap is the honest shape here.
 		"UpdateConfig": map[string]any{"Order": "stop-first"},

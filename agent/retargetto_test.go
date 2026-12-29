@@ -35,7 +35,7 @@ func TestRetargetToRefusesUnknownTag(t *testing.T) {
 	tags := []string{"latest", "2.4.1"}
 	for _, want := range []string{"feat-99", "2.9.9", "typo"} {
 		if _, plan, note := retargetToWith("softwarity/plug:latest", want, tags, nil); plan != "" {
-			t.Errorf("%q was accepted (plan %q, %q) — it is not published", want, plan, note)
+			t.Errorf("%q was accepted (plan %q, %q) - it is not published", want, plan, note)
 		}
 	}
 }

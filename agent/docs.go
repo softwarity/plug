@@ -4,7 +4,7 @@ import "strings"
 
 // Where the documentation lives, agent side. The CLI has its own copy in
 // cli/docs.go: they are separate Go MODULES, so there is no shared package to
-// put this in — a change of domain is two edits, both of them here and there,
+// put this in - a change of domain is two edits, both of them here and there,
 // and docs_test.go in each module refuses a link written anywhere else.
 //
 // The trailing slash belongs to the base: the site is published at the root of

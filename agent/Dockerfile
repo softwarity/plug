@@ -1,6 +1,6 @@
 # Build context is the REPO ROOT (so the CLI sources are available):
 #   docker build -f agent/Dockerfile -t softwarity/plug .
-# The version — VERSION, plus GIT_REV as build metadata when one is given — is
+# The version - VERSION, plus GIT_REV as build metadata when one is given - is
 # stamped into every binary and written to /opt/plug/VERSION; the CLI compares
 # against it to decide whether to fetch a newer core. Pass GIT_REV for a build
 # off a MOVING ref (a branch, where VERSION is "dev"), so two rebuilds of the
@@ -36,7 +36,7 @@ FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 ARG VERSION
 ARG GIT_REV
 ARG FLAVOUR
-# plug is a single self-contained Go binary — its data path is the userspace TUN
+# plug is a single self-contained Go binary - its data path is the userspace TUN
 # (gVisor netstack + wireguard-go device), no C hook or seccomp supervisor to
 # cross-build anymore.
 WORKDIR /src
@@ -56,7 +56,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     printf '%s' "$V" > /out/VERSION
 
 # WinTUN driver DLL, fetched once at build so the agent serves it to the Windows
-# installer (the installer pulls it from us — no run-time dependency on wintun.net,
+# installer (the installer pulls it from us - no run-time dependency on wintun.net,
 # and no more intermittent fetch).
 ARG WINTUN_VERSION=0.14.1
 # The archive's SHA-256, checked before anything is unpacked from it.
@@ -75,7 +75,7 @@ ARG WINTUN_VERSION=0.14.1
 # shipping it. Bumping WINTUN_VERSION means bumping this too, deliberately.
 ARG WINTUN_SHA256=07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51
 RUN for i in 1 2 3; do apk add --no-cache curl unzip && break; \
-      echo "apk failed (attempt $i/3) — retrying"; sleep $((i * 5)); \
+      echo "apk failed (attempt $i/3) - retrying"; sleep $((i * 5)); \
     done; [ -x /usr/bin/curl ] && \
     curl -fsSL --retry 3 --retry-connrefused "https://www.wintun.net/builds/wintun-${WINTUN_VERSION}.zip" -o /tmp/wintun.zip && \
     echo "${WINTUN_SHA256}  /tmp/wintun.zip" | sha256sum -c - && \

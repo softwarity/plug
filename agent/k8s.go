@@ -28,7 +28,7 @@ import (
 // means scrolling through how a container is parked.
 
 // k8sAgentDeployment finds the agent's own Deployment (label app=plug, this
-// namespace) and the container running the plug image — a pod may carry
+// namespace) and the container running the plug image - a pod may carry
 // sidecars, and patching the wrong one would be silent.
 func k8sAgentDeployment() (depName, container, img string, code int, err error) {
 	var list struct {
@@ -112,21 +112,21 @@ func k8sSelectsAgent(selector, agentLabels map[string]string) bool {
 }
 
 // k8sSelfUpdate updates the agent's own Deployment. A pinned RELEASE tag is
-// rewritten to the newest release — a rolling restart alone would re-pull the
+// rewritten to the newest release - a rolling restart alone would re-pull the
 // same pin forever. A moving tag keeps the restart-only path (the annotation
 // patch `kubectl rollout restart` uses), which makes the node re-pull it per
-// its imagePullPolicy — Always in the official manifest.
+// its imagePullPolicy - Always in the official manifest.
 func k8sSelfUpdate(decide func(string) (string, string, string)) {
 	ns := k8sNamespace()
 	name, container, img, code, err := k8sAgentDeployment()
 	if err != nil {
 		if code == 403 {
-			answer("error: the deployed RBAC predates self-update — re-apply deploy/plug-k8s.yaml (it adds the deployments grant), or run: kubectl -n %s rollout restart deployment plug", ns)
+			answer("error: the deployed RBAC predates self-update - re-apply deploy/plug-k8s.yaml (it adds the deployments grant), or run: kubectl -n %s rollout restart deployment plug", ns)
 		}
 		answer("error: finding the agent deployment: %v", err)
 	}
 	if name == "" {
-		answer("error: no deployment labeled app=plug in namespace %s — restart the agent's workload by hand", ns)
+		answer("error: no deployment labeled app=plug in namespace %s - restart the agent's workload by hand", ns)
 	}
 
 	target, plan, note := decide(img)
@@ -146,11 +146,11 @@ func k8sSelfUpdate(decide func(string) (string, string, string)) {
 	patch := map[string]any{"spec": map[string]any{"template": template}}
 	if code, err := k8sMergePatch("/apis/apps/v1/namespaces/"+ns+"/deployments/"+name, patch); err != nil {
 		if code == 403 {
-			answer("error: the deployed RBAC predates self-update — re-apply deploy/plug-k8s.yaml (it adds the deployments grant), or run: kubectl -n %s rollout restart deployment %s", ns, name)
+			answer("error: the deployed RBAC predates self-update - re-apply deploy/plug-k8s.yaml (it adds the deployments grant), or run: kubectl -n %s rollout restart deployment %s", ns, name)
 		}
 		answer("error: updating deployment %s: %v", name, err)
 	}
-	answer("updating deployment %s (namespace %s) — %s", name, ns, note)
+	answer("updating deployment %s (namespace %s) - %s", name, ns, note)
 }
 
 // ownsAgentPort reports whether port is one of the agent-side ports the caller
@@ -213,7 +213,7 @@ func k8sAPI(method, path string, body any, out any) (int, error) {
 	return k8sDo(method, path, "application/json", body, out)
 }
 
-// k8sMergePatch applies an RFC 7386 JSON merge patch — how the takeover
+// k8sMergePatch applies an RFC 7386 JSON merge patch - how the takeover
 // repoints a real Service's selector (and how the restore puts it back): object
 // keys merge (null deletes a key), arrays replace whole.
 func k8sMergePatch(path string, body any) (int, error) {
@@ -309,7 +309,7 @@ func k8sReceiptOwner(raw string) string {
 }
 
 // k8sRepointPatch builds the merge patch that points an EXISTING Service at the
-// agent — the ONE place both branches (a real workload taken over, and a plug
+// agent - the ONE place both branches (a real workload taken over, and a plug
 // Service reclaimed from a linger or a crash) build it, because they had drifted
 // apart and only one of them was right.
 //
@@ -410,7 +410,7 @@ func k8sSelectorFallback(ns, name string) error {
 //
 //   - headless (clusterIP: None): there is no virtual IP, so the name resolves
 //     straight to pod IPs and targetPort is never applied. A caller would reach
-//     the agent pod on the CLUSTER port — where nothing listens, the session's
+//     the agent pod on the CLUSTER port - where nothing listens, the session's
 //     forward sitting on a port sshd allocated.
 //   - type: ExternalName: a DNS alias elsewhere, carrying no endpoints and no
 //     ports at all.
@@ -422,11 +422,11 @@ func k8sSelectorFallback(ns, name string) error {
 func k8sUnroutable(name, typ, clusterIP string) string {
 	switch {
 	case clusterIP == "None":
-		return fmt.Sprintf("the Service %q is headless (clusterIP: None) — the name resolves straight to pod IPs "+
+		return fmt.Sprintf("the Service %q is headless (clusterIP: None) - the name resolves straight to pod IPs "+
 			"and targetPort is never applied, so plug cannot route a session through it. Delete it and let plug "+
 			"create the name (kubectl delete service %s), or serve a different name", name, name)
 	case typ == "ExternalName":
-		return fmt.Sprintf("the Service %q is a type: ExternalName — a DNS alias carrying no endpoints and no ports, "+
+		return fmt.Sprintf("the Service %q is a type: ExternalName - a DNS alias carrying no endpoints and no ports, "+
 			"so plug cannot route a session through it. Delete it and let plug create the name "+
 			"(kubectl delete service %s), or serve a different name", name, name)
 	}
@@ -434,7 +434,7 @@ func k8sUnroutable(name, typ, clusterIP string) string {
 }
 
 // k8sPorts renders the pairs as a Service's ports. The per-port name is
-// REQUIRED by k8s as soon as there is more than one — a multi-port service
+// REQUIRED by k8s as soon as there is more than one - a multi-port service
 // (HTTP+SMTP+POP3 on one name) is exactly the case this serves.
 func k8sPorts(pairs []portPair) []map[string]any {
 	out := make([]map[string]any, 0, len(pairs))
@@ -864,10 +864,10 @@ func k8sServe(name string, pairs []portPair) {
 		answer("dynamic")
 	case code == 403:
 		// No RBAC → the opt-in was never applied, so it cannot create the name.
-		answer("error: the agent may not manage Services in namespace %s — apply the RBAC (deploy/plug-k8s.yaml)", ns)
+		answer("error: the agent may not manage Services in namespace %s - apply the RBAC (deploy/plug-k8s.yaml)", ns)
 	case code == 409:
 		// The name exists. A previous plug session's leftover is replaced; a REAL
-		// Service keeps its name — unless takeover, which repoints it at the agent
+		// Service keeps its name - unless takeover, which repoints it at the agent
 		// for the session (its endpoints and ports), receipt in an annotation on
 		// itself.
 		var existing struct {
@@ -884,7 +884,7 @@ func k8sServe(name string, pairs []portPair) {
 		}
 		_, gerr := k8sAPI("GET", "/api/v1/namespaces/"+ns+"/services/"+name, nil, &existing)
 		// A Service plug cannot route THROUGH is refused here, in the millisecond
-		// the agent already holds the object — not 90 seconds later as a timeout
+		// the agent already holds the object - not 90 seconds later as a timeout
 		// the caller has to interpret. Repointing one SUCCEEDS (selector and ports
 		// patch cleanly) and yields a name that answers nobody: the worst of both,
 		// since the deployed workload is parked and the replacement never carries
@@ -944,7 +944,7 @@ func k8sServe(name string, pairs []portPair) {
 				}
 				answer("dynamic parked")
 			}
-			answer("error: the Service %q exists but plug cannot read it — remove it, or grant the agent access: kubectl delete service %s", name, name)
+			answer("error: the Service %q exists but plug cannot read it - remove it, or grant the agent access: kubectl delete service %s", name, name)
 		}
 		// It's ours, but "ours" may be ANOTHER LIVE SESSION's, and with more than
 		// one agent replica that session is not necessarily in this pod. The
@@ -969,7 +969,7 @@ func k8sServe(name string, pairs []portPair) {
 			// caller its own name.
 			answer(nameHeldRefusal, name, heldBy(name, tp))
 		}
-		// Take it over IN PLACE — never delete-and-recreate. The ClusterIP is
+		// Take it over IN PLACE - never delete-and-recreate. The ClusterIP is
 		// handed out at creation and it is what every caller cached: patching
 		// ports and endpoints (and clearing any linger stamp) keeps it, whether
 		// this Service was left lingering by a clean unserve or orphaned by a
@@ -1118,18 +1118,18 @@ func k8sUnserve(name string) {
 		} `json:"spec"`
 	}
 	if code, err := k8sAPI("GET", "/api/v1/namespaces/"+ns+"/services/"+name, nil, &existing); err != nil {
-		// ONLY an absent Service means "nothing to drop". Any other failure —
-		// 500, timeout, RBAC revoked mid-session — must not read as success: a
+		// ONLY an absent Service means "nothing to drop". Any other failure -
+		// 500, timeout, RBAC revoked mid-session - must not read as success: a
 		// Service this session PARKED (selector repointed at the agent) would
 		// stay repointed at a dead forward while the CLI reports the name
 		// released, and nothing would restore it until the agent's boot gc.
 		if code == 404 {
 			answer("ok")
 		}
-		answer("error: reading the Service %q to release it: %v — anything this session parked is still parked", name, err)
+		answer("error: reading the Service %q to release it: %v - anything this session parked is still parked", name, err)
 	}
 	if existing.Metadata.Labels[k8sManaged] == "plug" {
-		// Ours: the plug-created Service LINGERS instead of dying — its
+		// Ours: the plug-created Service LINGERS instead of dying - its
 		// ClusterIP is what every caller cached (600s TTL, Docker and CoreDNS
 		// alike), and a relaunch takes it over in place. See the linger block
 		// by restoreServiceParked. Reaped by gc/serve once the grace passes.

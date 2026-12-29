@@ -66,14 +66,27 @@ type standinChange struct {
 }
 
 // at is the object that holds the changed value, nil when it is not there.
+//
+// A change with no path is not one plug wrote, and it is read from a receipt
+// kept on the workload, where anything can have rewritten it: it names nothing
+// (nil), which every reader takes as "not there". Slicing it anyway was a panic
+// in the sweep, and the sweep is what puts every workload back.
 func (s standinChange) at(c map[string]any) map[string]any {
+	if len(s.Path) == 0 {
+		return nil
+	}
 	for _, k := range s.Path[:len(s.Path)-1] {
 		c = asMap(c[k])
 	}
 	return c
 }
 
-func (s standinChange) key() string { return s.Path[len(s.Path)-1] }
+func (s standinChange) key() string {
+	if len(s.Path) == 0 {
+		return ""
+	}
+	return s.Path[len(s.Path)-1]
+}
 
 // holds reports whether the value is still the one plug wrote.
 func (s standinChange) holds(c map[string]any) bool {

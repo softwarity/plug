@@ -739,8 +739,21 @@ func k8sUnserveStandin(ns, name string) (bool, error) {
 }
 
 // standinLater runs f after d; a var so a test's sweep plans nothing.
+//
+// The timer runs f on a goroutine of its own, with nothing above it: captureVerb
+// takes a verb's ending and lets any other panic go on up, and up from here is
+// the end of the process. One workload whose receipt could not be read took the
+// agent down, every session with it, at each pass. Said, and the next pass
+// looks again.
 var standinLater = func(d time.Duration, f func()) {
-	time.AfterFunc(d, func() { _, _ = captureVerb(f) })
+	time.AfterFunc(d, func() {
+		defer func() {
+			if r := recover(); r != nil {
+				gcNote("the look at the stand-ins did not finish (%v); the next sweep looks again", r)
+			}
+		}()
+		_, _ = captureVerb(f)
+	})
 }
 
 // standinSweepItem is one workload a stand-in replaced, as the sweep sees it:

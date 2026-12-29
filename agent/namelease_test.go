@@ -8,7 +8,7 @@ import (
 
 // One name, one live session. Before allocated ports the sshd bind enforced
 // this by itself; nameTaken is what replaces it, and unlike the signpost check
-// it answers even when no signpost exists — the window right after a boot gc,
+// it answers even when no signpost exists - the window right after a boot gc,
 // where two live sessions used to end up sharing a name and silently taking
 // turns being reachable.
 func TestNameTaken(t *testing.T) {
@@ -29,9 +29,9 @@ func TestNameTaken(t *testing.T) {
 		live func(string) bool
 		want bool
 	}{
-		{"no lease at all — the name is free", "", live(), false},
+		{"no lease at all - the name is free", "", live(), false},
 		{"another session, its port still answers", "40002", live("40002"), true},
-		{"another session, but its port is dead — a crash left this", "40002", live(), false},
+		{"another session, but its port is dead - a crash left this", "40002", live(), false},
 		{"our own lease, same port: a plain re-serve", "40001", live("40001"), false},
 		{"our own name after a reconnect: old port dead, new one ours", "40002", live("40001"), false},
 	} {
@@ -52,7 +52,7 @@ func TestNameTakenIgnoresADeadHolderWhateverThePorts(t *testing.T) {
 	}
 }
 
-// A lease written by an older agent is one line — just the port. It has to read
+// A lease written by an older agent is one line - just the port. It has to read
 // back as "port, origin unknown" rather than as a mangled port, because the port
 // is what decides whether the name is refused at all: getting it wrong would
 // either free a name somebody is using or refuse one nobody is.
@@ -73,10 +73,10 @@ func TestALeaseFromAnOlderAgentStillReadsItsPort(t *testing.T) {
 		t.Errorf("leaseHolder = %q, want the port alone", got)
 	}
 	if got := leaseOrigin("svc"); got != "" {
-		t.Errorf("leaseOrigin = %q, want empty — nothing recorded it", got)
+		t.Errorf("leaseOrigin = %q, want empty - nothing recorded it", got)
 	}
 	if got := heldBy("svc", "41943"); got != "agent port 41943" {
-		t.Errorf("heldBy = %q — it must not invent a source it does not have", got)
+		t.Errorf("heldBy = %q - it must not invent a source it does not have", got)
 	}
 }
 

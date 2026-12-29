@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"archive/tar"
-	"bytes"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -40,36 +38,6 @@ func TestProjectableMountsKeepsAppProjectedVolume(t *testing.T) {
 	mounts := []k8sMount{{Name: "conf", MountPath: "/etc/conf"}}
 	if got := projectableMounts(vols, mounts); !reflect.DeepEqual(got, []string{"/etc/conf"}) {
 		t.Fatalf("a projected app-config mount must be kept, got %v", got)
-	}
-}
-
-func namesIn(t *testing.T, tb []byte) []string {
-	t.Helper()
-	var out []string
-	tr := tar.NewReader(bytes.NewReader(tb))
-	for {
-		h, err := tr.Next()
-		if err != nil {
-			break
-		}
-		out = append(out, h.Name)
-	}
-	return out
-}
-
-// fakeRun answers ls and cat from a script: argv joined by spaces to stdout,
-// or to the error the command fails with. Anything unscripted fails, so a
-// command the reader should never have sent shows up as a note.
-func fakeRun(out map[string]string, fail map[string]string) execFunc {
-	return func(argv ...string) ([]byte, error) {
-		cmd := strings.Join(argv, " ")
-		if why, ok := fail[cmd]; ok {
-			return nil, execFailure{why}
-		}
-		if o, ok := out[cmd]; ok {
-			return []byte(o), nil
-		}
-		return nil, execFailure{"unscripted: " + cmd}
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -164,9 +165,21 @@ func lingerExpired(stamp string, now time.Time) bool {
 // sweep is best-effort by design (a crashed session's leftovers), but
 // best-effort must not mean invisible: its whole job is restoring workloads a
 // dead session parked.
+//
+// An embedder that gave the agent a log gets these lines there (Config.Logf):
+// they went to stderr whatever it had said, so the one report that a workload
+// is still stopped was missing from the log its operators read.
 func gcNote(format string, a ...any) {
+	if logf := gcLog.Load(); logf != nil {
+		(*logf)("gc: "+format, a...)
+		return
+	}
 	fmt.Fprintf(os.Stderr, "plug-agent gc: "+format+"\n", a...)
 }
+
+// gcLog is the embedder's log while its agent serves, nil otherwise: a verb
+// run on its own, and the standalone agent, keep stderr.
+var gcLog atomic.Pointer[func(string, ...any)]
 
 // gcNoted remembers what the sweep already said, by receipt, for the life of
 // this process. The sweep runs every minute (sweepPeriodically) and a restore

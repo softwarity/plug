@@ -4,8 +4,8 @@ package agent
 //
 // plug's distribution point is the agent image, and plug is infrastructure, not
 // an application dependency: there is no reproducibility argument for holding a
-// cluster on an old agent. So `plug update` MOVES the deployment's tag — a stack
-// pinned to softwarity/plug:2.3.0 is repointed at :2.4.0 — rather than merely
+// cluster on an old agent. So `plug update` MOVES the deployment's tag - a stack
+// pinned to softwarity/plug:2.3.0 is repointed at :2.4.0 - rather than merely
 // re-resolving whatever tag it already carries (which, pinned, can only ever
 // return the same image).
 //
@@ -18,7 +18,7 @@ package agent
 //     repointing it would override a deliberate choice.
 //
 // The lookup goes to the registry that actually holds the image, not to Docker
-// Hub by name — a mirror or a private registry is the one to ask about its own
+// Hub by name - a mirror or a private registry is the one to ask about its own
 // tags, and it is also the only one the agent is guaranteed to reach.
 
 import (
@@ -34,14 +34,14 @@ import (
 	"time"
 )
 
-// readAllLimited drains r up to max bytes — a registry is a remote we do not
+// readAllLimited drains r up to max bytes - a registry is a remote we do not
 // control, and a listing is small; nothing justifies an unbounded read.
 func readAllLimited(r io.Reader, max int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(r, max))
 }
 
 // releaseTagRe matches a tag that names a release rather than a stream: 2,
-// 2.3, 2.3.0 (a leading v tolerated). Anything else — latest, main, a branch —
+// 2.3, 2.3.0 (a leading v tolerated). Anything else - latest, main, a branch -
 // is a moving tag and is never retargeted.
 var releaseTagRe = regexp.MustCompile(`^v?\d+(\.\d+){0,2}$`)
 
@@ -66,7 +66,7 @@ func retarget(img string) (target, plan, note string) {
 	// An image pinned by DIGEST alone names no channel: parsed naively, the
 	// missing tag READS as `latest`, and an update would quietly move the
 	// deployment onto the moving stream. The pin holds whatever release is
-	// RUNNING — follow the release channel from there.
+	// RUNNING - follow the release channel from there.
 	if strings.Contains(img, "@sha256:") && !hasTag(img) {
 		base, _, _ := strings.Cut(img, "@")
 		newest, err := newestRelease(base)
@@ -82,7 +82,7 @@ func retarget(img string) (target, plan, note string) {
 }
 
 // hasTag reports whether ref carries an explicit tag (a colon past the last
-// slash, digest excluded) — "repo@sha256:x" has none, "host:5000/repo" neither.
+// slash, digest excluded) - "repo@sha256:x" has none, "host:5000/repo" neither.
 func hasTag(ref string) bool {
 	if i := strings.Index(ref, "@"); i > 0 {
 		ref = ref[:i]
@@ -90,7 +90,7 @@ func hasTag(ref string) bool {
 	return strings.LastIndex(ref, ":") > strings.LastIndex(ref, "/")
 }
 
-// tagRe is a syntactically valid image tag — what `self-update apply` accepts.
+// tagRe is a syntactically valid image tag - what `self-update apply` accepts.
 var tagRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
 
 // followPlan is `plug update` doing its own lookup: follow the deployment's
@@ -156,11 +156,11 @@ func applyPlanWith(img, tag, running string, force bool, tags []string, listErr 
 }
 
 // retargetPlan is that decision on its own, with the registry's answer passed
-// in — so every branch is exercisable without a network. Returns the image to
+// in - so every branch is exercisable without a network. Returns the image to
 // deploy, one of the plan* constants, and a sentence for the reply.
 //
 // A registry that cannot be listed is NOT a failure: the update degrades to
-// re-resolving the current tag — the behaviour before this existed — and says
+// re-resolving the current tag - the behaviour before this existed - and says
 // why. Doing less is better than refusing to update because a listing failed.
 func retargetPlan(img, running, newest string, listErr error) (target, plan, note string) {
 	_, _, tag := parseImageRef(img)
@@ -168,10 +168,10 @@ func retargetPlan(img, running, newest string, listErr error) (target, plan, not
 		return img, planResolve, fmt.Sprintf("re-resolving the moving tag %s", img)
 	}
 	if listErr != nil {
-		return img, planResolve, fmt.Sprintf("re-resolving %s — could not list the registry's releases (%v)", img, listErr)
+		return img, planResolve, fmt.Sprintf("re-resolving %s - could not list the registry's releases (%v)", img, listErr)
 	}
 	if !releaseNewerThan(newest, running) {
-		return img, planCurrent, fmt.Sprintf("v%s — already the newest release published for %s", running, img)
+		return img, planCurrent, fmt.Sprintf("v%s - already the newest release published for %s", running, img)
 	}
 	t := retagged(img, newest)
 	return t, planRetarget, fmt.Sprintf("moving the deployment from %s to %s", img, t)
@@ -183,14 +183,14 @@ func retargetPlan(img, running, newest string, listErr error) (target, plan, not
 // answer the registry has to be asked for.
 const wantNewestRelease = "tag"
 
-// retargetTo is retarget when the operator NAMED where to go — `plug update
+// retargetTo is retarget when the operator NAMED where to go - `plug update
 // latest`, `plug update tag`, `plug update feat-09`. That is a channel switch,
 // not "is there something newer on the channel I am on", so the two questions
 // are answered by different code:
 //
 //   - retarget follows the deployment's own tag and only ever moves along it;
 //   - this one changes which tag the deployment carries, and the version that
-//     comes with it is whatever that tag currently points at — up or down.
+//     comes with it is whatever that tag currently points at - up or down.
 //
 // The tag is checked against the registry first. Repointing a deployment at a
 // tag that does not exist replaces a working agent with one that cannot pull,
@@ -202,7 +202,7 @@ func retargetTo(img, want string) (target, plan, note string) {
 }
 
 // retargetToWith is that decision on its own, with the registry's listing
-// passed in — so every branch is exercisable without a network. An empty plan
+// passed in - so every branch is exercisable without a network. An empty plan
 // means REFUSED, and note says why.
 func retargetToWith(img, want string, tags []string, listErr error) (target, plan, note string) {
 	_, repo, cur := parseImageRef(img)
@@ -229,7 +229,7 @@ func retargetToWith(img, want string, tags []string, listErr error) (target, pla
 		}
 		tag = best
 	} else if !slices.Contains(tags, want) {
-		return "", "", fmt.Sprintf("%s has no tag %q — published: %s", repo, want, tagHint(tags))
+		return "", "", fmt.Sprintf("%s has no tag %q - published: %s", repo, want, tagHint(tags))
 	}
 	t := retagged(img, tag)
 	if tag == cur {
@@ -253,10 +253,10 @@ func retargetImageOnly(img string) string {
 // parseImageRef splits name[:tag] into the registry API host, the repository
 // path as the v2 API wants it, and the tag. It implements the same defaulting
 // docker does: a first component with a dot, a colon or "localhost" is a
-// registry host, otherwise the ref belongs to Docker Hub — where a single-part
+// registry host, otherwise the ref belongs to Docker Hub - where a single-part
 // name lives under library/.
 func parseImageRef(ref string) (host, repo, tag string) {
-	// A digest comes after the tag and carries its own colon — strip it first,
+	// A digest comes after the tag and carries its own colon - strip it first,
 	// or "plug:2.3.0@sha256:abc" would parse its tag as "abc".
 	if i := strings.Index(ref, "@"); i > 0 {
 		ref = ref[:i]
@@ -347,7 +347,7 @@ func versionLess(a, b [3]int) bool {
 }
 
 // releaseNewerThan reports whether tag is a strictly newer release than the
-// version this agent runs. Guards the retarget against going backwards — a
+// version this agent runs. Guards the retarget against going backwards - a
 // registry whose newest tag is older than what is deployed (tags pruned, a
 // mirror lagging) must not be allowed to downgrade the cluster.
 func releaseNewerThan(tag, current string) bool {
@@ -562,7 +562,7 @@ func parseNextLink(link string) string {
 
 // updatePlan is the single entry point the backends use: follow the tag the
 // deployment carries, or move to the one the operator named. A named target
-// that cannot be resolved is fatal here — the caller is being asked to repoint
+// that cannot be resolved is fatal here - the caller is being asked to repoint
 // a live deployment, and "I could not check" is not a reason to do it anyway.
 func updatePlan(img, want string) (target, plan, note string) {
 	if want == "" {
@@ -577,7 +577,7 @@ func updatePlan(img, want string) (target, plan, note string) {
 
 // tagHint names the tags worth showing when someone mistypes one: every stream
 // (latest, main, a branch) plus the newest few releases. A repository accretes
-// one release tag per version forever — printing all of them buries the two or
+// one release tag per version forever - printing all of them buries the two or
 // three lines that answer "what could I have meant?".
 func tagHint(tags []string) string {
 	var streams, releases []string

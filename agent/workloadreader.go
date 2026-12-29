@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -773,11 +775,9 @@ func k8sEnsureReaderPod(ns, name string, wpod *k8sWorkloadPod, wc int, now time.
 		alive := cur.Metadata.DeletionTimestamp == "" && (cur.Status.Phase == "Running" || cur.Status.Phase == "Pending" || cur.Status.Phase == "")
 		if alive {
 			// Running, or still starting for another session that reads the
-			// same workload at the same moment: push its expiry back so the
-			// sweep does not take it mid-read, and read it once it runs.
-			_, _ = k8sMergePatch("/api/v1/namespaces/"+ns+"/pods/"+pod, map[string]any{"metadata": map[string]any{
-				"annotations": map[string]any{readerExpiresAnn: strconv.FormatInt(now.Add(readerTTL).Unix(), 10)},
-			}})
+			// same workload at the same moment: note the use, so the sweep
+			// does not take it mid-read, and read it once it runs.
+			noteReaderUse(pod, now)
 			if err := k8sWaitReaderPod(ns, pod, readerWait); err != nil {
 				// One that cannot start is not kept for the next try to find.
 				_, _ = k8sAPI("DELETE", "/api/v1/namespaces/"+ns+"/pods/"+pod, nil, nil)
@@ -803,6 +803,7 @@ func k8sEnsureReaderPod(ns, name string, wpod *k8sWorkloadPod, wc int, now time.
 		return workloadReader{}, fmt.Errorf("cannot tell the image that brings the reader pod plug's binary (%v)", err)
 	}
 	body := k8sReaderPod(ns, pod, name, image, w, now)
+	noteReaderUse(pod, now)
 	code, err := k8sAPI("POST", "/api/v1/namespaces/"+ns+"/pods", body, nil)
 	switch {
 	case code == 403:
@@ -943,6 +944,44 @@ func k8sSweepReaderPods(ns string, now time.Time) {
 		if err == nil && now.Unix() < exp {
 			continue
 		}
+		if last, used := readerLastUse(p.Metadata.Name); used && now.Before(last.Add(readerTTL)) {
+			continue
+		}
 		_, _ = k8sAPI("DELETE", "/api/v1/namespaces/"+ns+"/pods/"+p.Metadata.Name, nil, nil)
+		forgetReaderUse(p.Metadata.Name)
 	}
 }
+
+// readerUseDir is where the agent notes when it last read through a reader
+// pod, one empty file per pod, its time the note.
+//
+// The pod carries the moment it expires in an annotation, written when it is
+// created. A second read was meant to push that back by patching the pod, and
+// the Role this agent is deployed with grants no patch on pods: the API
+// answered 403, the answer was dropped, and a pod in use was removed two
+// minutes after it was made, in the middle of whatever was reading through it.
+// The use is noted here instead, where the verb that reads and the sweep that
+// removes both see it, and nothing is asked of the cluster that it does not
+// grant. A note that is not there (another replica read, the agent restarted)
+// leaves the annotation to decide, as it did.
+var readerUseDir = "/tmp/plug-readers"
+
+func noteReaderUse(pod string, now time.Time) {
+	if os.MkdirAll(readerUseDir, 0o700) != nil {
+		return
+	}
+	f := filepath.Join(readerUseDir, pod)
+	if os.WriteFile(f, nil, 0o600) == nil {
+		_ = os.Chtimes(f, now, now)
+	}
+}
+
+func readerLastUse(pod string) (time.Time, bool) {
+	fi, err := os.Stat(filepath.Join(readerUseDir, pod))
+	if err != nil {
+		return time.Time{}, false
+	}
+	return fi.ModTime(), true
+}
+
+func forgetReaderUse(pod string) { _ = os.Remove(filepath.Join(readerUseDir, pod)) }

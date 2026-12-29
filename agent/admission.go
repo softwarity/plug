@@ -115,6 +115,9 @@ type rosterRequest struct {
 type roster struct {
 	Members  []rosterMember  `json:"members"`
 	Requests []rosterRequest `json:"requests"`
+	// HostKey is the agent's own identity, kept with the members it admits
+	// (see inviteHost.HostKey).
+	HostKey string `json:"host_key,omitempty"`
 }
 
 func (r *roster) member(fp string) *rosterMember {
@@ -164,26 +167,38 @@ type inviteHost struct {
 	// The keys built into plug. They authenticate the software, so in this
 	// mode they are never a member and never a request: whoever presents one
 	// is told to let plug make a key of its own.
-	shared  []ssh.PublicKey
-	keyPath string
-	store   rosterStore
-	logf    func(string, ...any)
-	now     func() time.Time
+	shared []ssh.PublicKey
+	store  rosterStore
+	logf   func(string, ...any)
+	now    func() time.Time
 
 	mu     sync.Mutex
 	r      roster
 	readAt time.Time
+	// hostKey is the agent's identity as the store keeps it, held apart from r
+	// so a roster read back without one does not lose it.
+	hostKey string
+	// seq orders the snapshots taken of the roster; flushing and dirty are the
+	// state of the notes waiting to be saved (writeLater).
+	seq             uint64
+	flushing, dirty bool
+
+	// saveMu serialises the saves, and saved is the last snapshot the store
+	// took: one taken earlier is never written over it.
+	saveMu sync.Mutex
+	saved  uint64
 }
 
 // Invite returns the Host of an agent that admits its members by approval, its
 // roster kept in the store the orchestrator offers. An error means the agent
 // must not start: it could not read who its members are.
-func Invite(authorizedKeysFile, stateDirectory string) (Host, error) {
+//
+// The second argument was the directory of the host key. The key is kept with
+// the members now (HostKey), so nothing is read from it; it stays in the
+// signature for those who call this.
+func Invite(authorizedKeysFile, _ string) (Host, error) {
 	if authorizedKeysFile == "" {
 		authorizedKeysFile = authorizedKeysPath
-	}
-	if stateDirectory == "" {
-		stateDirectory = stateDir
 	}
 	b, err := os.ReadFile(authorizedKeysFile)
 	if err != nil {
@@ -197,14 +212,14 @@ func Invite(authorizedKeysFile, stateDirectory string) (Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newInviteHost(shared, stateDirectory+"/host_key", store, nil)
+	return newInviteHost(shared, store, nil)
 }
 
-func newInviteHost(shared []ssh.PublicKey, keyPath string, store rosterStore, logf func(string, ...any)) (*inviteHost, error) {
+func newInviteHost(shared []ssh.PublicKey, store rosterStore, logf func(string, ...any)) (*inviteHost, error) {
 	if logf == nil {
 		logf = func(format string, a ...any) { fmt.Fprintf(os.Stderr, "plug-agent: "+format+"\n", a...) }
 	}
-	h := &inviteHost{shared: shared, keyPath: keyPath, store: store, logf: logf, now: time.Now}
+	h := &inviteHost{shared: shared, store: store, logf: logf, now: time.Now}
 	if err := h.read(); err != nil {
 		return nil, fmt.Errorf("this agent admits by approval (%s=invite) and cannot read its members from %s: %w",
 			admissionEnv, store.where(), err)
@@ -231,6 +246,9 @@ func (h *inviteHost) read() error {
 			return fmt.Errorf("the roster does not parse: %w", err)
 		}
 	}
+	if r.HostKey != "" {
+		h.hostKey = r.HostKey
+	}
 	h.r = r
 	h.readAt = h.now()
 	return nil
@@ -243,26 +261,125 @@ func (h *inviteHost) fresh() {
 	if h.now().Sub(h.readAt) < rosterFresh {
 		return
 	}
+	if h.flushing {
+		return // a note not in the store yet must not be read back out of memory
+	}
 	if err := h.read(); err != nil {
 		h.logf("cannot re-read the members from %s, keeping the last known list: %v", h.store.where(), err)
 		h.readAt = h.now()
 	}
 }
 
+// write saves the roster NOW, for a decision: a member made, accepted or
+// revoked is in the store before anybody is told. Called with mu held.
 func (h *inviteHost) write() error {
-	h.r.prune(h.now())
-	b, err := json.MarshalIndent(h.r, "", "  ")
+	b, seq, err := h.snapshot()
 	if err != nil {
 		return err
+	}
+	return h.save(b, seq)
+}
+
+// snapshot is the roster as it stands, ready to be saved, and its place in the
+// order of saves. Called with mu held.
+func (h *inviteHost) snapshot() ([]byte, uint64, error) {
+	h.r.prune(h.now())
+	h.r.HostKey = h.hostKey
+	b, err := json.MarshalIndent(h.r, "", "  ")
+	if err != nil {
+		return nil, 0, err
+	}
+	h.seq++
+	return b, h.seq, nil
+}
+
+// save hands a snapshot to the store, unless the store already holds a later
+// one: a note saved late must never put an older roster back over a decision.
+func (h *inviteHost) save(b []byte, seq uint64) error {
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
+	if seq <= h.saved {
+		return nil
 	}
 	if err := h.store.save(b); err != nil {
 		h.logf("cannot write the members to %s: %v", h.store.where(), err)
 		return err
 	}
+	h.saved = seq
 	return nil
 }
 
-func (h *inviteHost) HostKey() (ssh.Signer, error) { return hostKeySigner(h.keyPath) }
+// writeLater saves what is only a note, when a member was last seen or a
+// request that waits, without making anybody wait for the store. Called with
+// mu held.
+//
+// The store is a Secret patched over the API or a Swarm config rotated, and
+// these were written with the lock held, the lock every member's login takes.
+// Whoever reaches the port can present a key nobody knows, as many as they
+// like, and each one is a request to record: the members waited behind every
+// one of those writes. Now a note costs its author nothing and the others
+// nothing either, and the notes that pile up while one is being saved go out
+// together in the next.
+func (h *inviteHost) writeLater() {
+	if h.flushing {
+		h.dirty = true
+		return
+	}
+	h.flushing = true
+	go h.flush()
+}
+
+func (h *inviteHost) flush() {
+	for {
+		h.mu.Lock()
+		h.dirty = false
+		b, seq, err := h.snapshot()
+		h.mu.Unlock()
+		if err == nil {
+			_ = h.save(b, seq) // said by save; a note, not a decision
+		}
+		h.mu.Lock()
+		if !h.dirty {
+			h.flushing = false
+			h.mu.Unlock()
+			return
+		}
+		h.mu.Unlock()
+	}
+}
+
+// HostKey is this agent's identity, and it is kept with the members it admits.
+//
+// A file in the container was a new identity at every start: a client could
+// only ever re-pin whatever answered, so the pin told it nothing, and strict
+// pinning (PLUG_STRICT_HOSTKEY) meant a refusal after each redeploy. An agent
+// that admits by approval has a store that outlives it, by definition, and
+// that is where its key belongs: the same agent answers with the same key for
+// as long as it has the same members, a client's pin means what it says, and
+// the day the store is lost the key and the members go together, which is the
+// day everybody asks to be admitted again anyway.
+func (h *inviteHost) HostKey() (ssh.Signer, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.hostKey != "" {
+		signer, err := ssh.ParsePrivateKey([]byte(h.hostKey))
+		if err == nil {
+			return signer, nil
+		}
+		h.logf("the host key kept in %s does not parse (%v): a new one is made, and clients are told the key changed", h.store.where(), err)
+	}
+	signer, kept, err := newHostKey()
+	if err != nil {
+		return nil, err
+	}
+	h.hostKey = string(kept)
+	if err := h.write(); err != nil {
+		// Served with it all the same, as before: it lasts this run, and the
+		// next write of the roster carries it.
+		h.logf("the host key could not be kept in %s: it changes again at the next start unless a later write goes through", h.store.where())
+	}
+	return signer, nil
+}
 
 // Verify lets a member in, under its name. Free of side effects but the
 // "seen" stamp: it can be asked about a key the client has not signed yet, so
@@ -277,7 +394,7 @@ func (h *inviteHost) Verify(key ssh.PublicKey) (string, bool) {
 	}
 	if now := h.now(); now.Sub(m.Seen) >= seenEvery {
 		m.Seen = now
-		_ = h.write() // best effort: a stamp, not a decision
+		h.writeLater() // a stamp, not a decision
 	}
 	return m.Name, true
 }
@@ -357,7 +474,7 @@ func (h *inviteHost) admit(key ssh.PublicKey, name, from string) admitted {
 		h.logf("request from %s %s at %s, waiting for a member", name, fp, from)
 	}
 	if dirty {
-		_ = h.write() // the request is a courtesy; the refusal stands either way
+		h.writeLater() // the request is a courtesy; the refusal stands either way
 	}
 	return admitted{say: fmt.Sprintf("%s fp=%s members=%s", sayPending, shortFP(fp), strings.Join(h.r.memberNames(), ","))}
 }

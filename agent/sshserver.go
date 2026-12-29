@@ -201,21 +201,34 @@ func hostKeySigner(path string) (ssh.Signer, error) {
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	der, err := ssh.MarshalPrivateKey(priv, "")
+	signer, kept, err := newHostKey()
 	if err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(path, pem.EncodeToMemory(der), 0o600); err != nil {
+	if err := os.WriteFile(path, kept, 0o600); err != nil {
 		return nil, err
 	}
-	return ssh.NewSignerFromKey(priv)
+	return signer, nil
+}
+
+// newHostKey makes an identity: the signer, and the text that keeps it.
+func newHostKey() (ssh.Signer, []byte, error) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	der, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		return nil, nil, err
+	}
+	return signer, pem.EncodeToMemory(der), nil
 }
 
 // serverConfig builds the handshake rules. The two accounts differ here and
@@ -418,12 +431,28 @@ func (s *sshServer) Serve(ln net.Listener) error {
 		cap = maxHandshakes
 	}
 	gate := make(chan struct{}, cap)
+	failures := 0
 	for {
 		nc, err := ln.Accept()
 		if err != nil {
-			s.wg.Wait()
-			return err
+			// A listener that was closed is the end. Anything else is the
+			// process short of something for a moment (descriptors, memory, a
+			// connection reset before it was accepted): returning there ended
+			// the agent for every session over one refused accept, and the
+			// shortage is exactly when a flood is on. Wait, a little longer
+			// each time, and take the next one; a listener that stays broken
+			// still ends the server, a few seconds later.
+			if errors.Is(err, net.ErrClosed) || failures >= acceptRetries {
+				s.wg.Wait()
+				return err
+			}
+			failures++
+			wait := time.Duration(failures) * acceptBackoff
+			s.note("ssh: accept failed (%v), trying again in %s", err, wait)
+			time.Sleep(wait)
+			continue
 		}
+		failures = 0
 		select {
 		case gate <- struct{}{}:
 		default:
@@ -441,6 +470,13 @@ func (s *sshServer) Serve(ln net.Listener) error {
 		}()
 	}
 }
+
+// acceptRetries and acceptBackoff bound how long Serve rides out a listener that
+// refuses to accept: the waits add up to about twenty seconds.
+const (
+	acceptRetries = 20
+	acceptBackoff = 100 * time.Millisecond
+)
 
 // absorb returns a deferred recover for one unit of work.
 //
@@ -495,6 +531,9 @@ func (s *sshServer) handle(nc net.Conn, releaseSlot func()) {
 	// session, and a long download is exactly that.
 	_ = nc.SetDeadline(time.Time{})
 	defer conn.Close()
+	// Closed when this connection is over, for what must not outlive it.
+	gone := make(chan struct{})
+	defer close(gone)
 	from, _ := splitAddr(conn.RemoteAddr())
 	st := &connState{
 		key:  conn.Permissions.Extensions["fp"],
@@ -543,7 +582,7 @@ func (s *sshServer) handle(nc net.Conn, releaseSlot func()) {
 		// What ClientAliveInterval/CountMax did: notice a dead peer so its
 		// remote-forward binds free up before a reconnecting session tries to
 		// re-arm them. Three misses, same as the config it replaces.
-		go func() { defer s.absorb("keepalive", nil)(); s.keepalive(conn) }()
+		go func() { defer s.absorb("keepalive", nil)(); s.keepalive(conn, gone) }()
 	}
 
 	// Remote forwards belong to THIS connection: whatever it opened must be
@@ -647,8 +686,7 @@ func (s *sshServer) directTCPIP(nch ssh.NewChannel) {
 		conn.Close()
 		return
 	}
-	go ssh.DiscardRequests(reqs)
-	copyBoth(ch, conn)
+	relayFlow(ch, reqs, conn)
 }
 
 // dialBudget bounds one direct-tcpip open. Under the CLI's channelTimeout (10s)
@@ -724,6 +762,9 @@ type forwardSet struct {
 
 	mu  sync.Mutex
 	lns map[string]net.Listener
+	// closed says closeAll has run: the connection is over and no bind may be
+	// added to it.
+	closed bool
 }
 
 type bindRequest struct {
@@ -760,6 +801,15 @@ func (f *forwardSet) open(payload []byte) (uint32, error) {
 	port := uint32(ln.Addr().(*net.TCPAddr).Port)
 
 	f.mu.Lock()
+	if f.closed {
+		// The request was read off a connection that ended while it was being
+		// served: closeAll has already released what this connection held, and
+		// a bind added now would be released by nobody. It kept its port, and
+		// the name behind it, until the agent restarted.
+		f.mu.Unlock()
+		_ = ln.Close()
+		return 0, errors.New("this connection is closing")
+	}
 	if f.lns == nil {
 		f.lns = map[string]net.Listener{}
 	}
@@ -807,8 +857,7 @@ func (f *forwardSet) push(c net.Conn, bindAddr string, bindPort uint32) {
 		c.Close()
 		return
 	}
-	go ssh.DiscardRequests(reqs)
-	copyBoth(ch, c)
+	relayFlow(ch, reqs, c)
 }
 
 func (f *forwardSet) cancel(payload []byte) bool {
@@ -834,6 +883,7 @@ func (f *forwardSet) closeAll() {
 	f.mu.Lock()
 	lns := f.lns
 	f.lns = nil
+	f.closed = true
 	f.mu.Unlock()
 	for _, ln := range lns {
 		if a, ok := ln.Addr().(*net.TCPAddr); ok {
@@ -843,11 +893,21 @@ func (f *forwardSet) closeAll() {
 	}
 }
 
-func (s *sshServer) keepalive(conn *ssh.ServerConn) {
+// It ends with the connection (gone). It used to end only on its third miss:
+// a connection that was opened and closed left this goroutine, and what it
+// holds, for two to three periods after it. Anyone may open a connection to
+// the download account, so a peer that opened and closed them in a loop
+// stacked those up faster than they expired, and the agent's memory with them.
+func (s *sshServer) keepalive(conn *ssh.ServerConn, gone <-chan struct{}) {
 	t := time.NewTicker(s.idleEvry)
 	defer t.Stop()
 	misses := 0
-	for range t.C {
+	for {
+		select {
+		case <-gone:
+			return
+		case <-t.C:
+		}
 		// SendRequest waits for the reply with no deadline of its own, so a peer
 		// whose TCP is still up but which answers nothing blocked here forever:
 		// the miss counter never moved, and the connection kept its remote
@@ -859,11 +919,16 @@ func (s *sshServer) keepalive(conn *ssh.ServerConn) {
 			errc <- err
 		}()
 		var err error
+		wait := time.NewTimer(s.idleEvry)
 		select {
 		case err = <-errc:
-		case <-time.After(s.idleEvry):
+		case <-wait.C:
 			err = fmt.Errorf("no answer within %s", s.idleEvry)
+		case <-gone:
+			wait.Stop()
+			return
 		}
+		wait.Stop()
 		if err == nil {
 			misses = 0
 			continue
@@ -1042,14 +1107,49 @@ func sendExit(ch ssh.Channel, code int) {
 	_ = ch.CloseWrite()
 }
 
-// copyBoth relays a channel and a connection until either side ends, returning
-// once both directions are done. Used by the forwarding primitives.
-func copyBoth(a io.ReadWriteCloser, b io.ReadWriteCloser) {
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { defer wg.Done(); _, _ = io.Copy(a, b); closeWrite(a) }()
-	go func() { defer wg.Done(); _, _ = io.Copy(b, a); closeWrite(b) }()
-	wg.Wait()
+// relayFlow carries one flow between a channel and a connection, and leaves
+// nothing of it behind.
+//
+// Each direction ends on its own and is half-closed toward the other side,
+// which is what lets a client send its request, close its sending side and
+// still read the answer. What that alone never did is END a flow whose far side
+// says nothing: the client closed its channel, the connection toward a silent
+// service stayed open with a goroutine reading it, and neither was ever closed,
+// only collected.
+//
+// The channel's own requests end when the channel is CLOSED, by the client or
+// with its connection, which is not the same thing as the end of what it had to
+// send: that is the signal that nobody is left to read. The connection is
+// closed on it, but only once everything the channel carried has been written
+// to it. A peer that writes its last bytes and closes at once is the ordinary
+// case, and closing on the signal alone raced those bytes and lost them.
+func relayFlow(ch ssh.Channel, reqs <-chan *ssh.Request, c net.Conn) {
+	closed := make(chan struct{}) // the channel is closed for good
+	go func() {
+		ssh.DiscardRequests(reqs)
+		close(closed)
+	}()
+	toConn := make(chan struct{}) // all the channel had is on the connection
+	go func() {
+		_, _ = io.Copy(c, ch)
+		closeWrite(c)
+		close(toConn)
+	}()
+	toChan := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(ch, c)
+		closeWrite(ch)
+		close(toChan)
+	}()
+	go func() {
+		<-closed
+		<-toConn
+		_ = c.Close() // nobody reads what it may still send: this ends the other direction
+	}()
+	<-toConn
+	<-toChan
+	_ = ch.Close()
+	_ = c.Close()
 }
 
 // closeWrite half-closes when the type allows it, so the peer sees EOF instead

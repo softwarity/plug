@@ -45,6 +45,9 @@ type fakeAPIServer struct {
 	objects map[string]map[string]map[string]any // resource -> name -> object
 	log     []string
 	refuse  func(method, path string) (int, string)
+	// role is what the agent's ServiceAccount may do, resource by resource:
+	// the Role the manifest ships (shippedRole).
+	role    map[string]map[string]bool
 	execOut map[string]string // "cat /proc/1/status" -> what the exec subresource writes on stdout
 	execErr map[string]string // a command that FAILS: what it writes on stderr (execFails)
 }
@@ -54,7 +57,7 @@ type fakeAPIServer struct {
 // namespace, CA) and this pod's address.
 func newFakeAPIServer(t *testing.T, ns, podIP string) *fakeAPIServer {
 	t.Helper()
-	fa := &fakeAPIServer{t: t, ns: ns, objects: map[string]map[string]map[string]any{}}
+	fa := &fakeAPIServer{t: t, ns: ns, objects: map[string]map[string]map[string]any{}, role: shippedRole()}
 	fa.srv = httptest.NewServer(fa)
 	sa := t.TempDir()
 	for name, body := range map[string]string{"token": fakeK8sToken + "\n", "namespace": ns, "ca.crt": ""} {
@@ -63,6 +66,9 @@ func newFakeAPIServer(t *testing.T, ns, podIP string) *fakeAPIServer {
 		}
 	}
 	oldSA, oldBase, oldClient, oldSock, oldDial := k8sSA, k8sAPIBase, k8sClient, dockerSock, k8sExecDial
+	oldReaders := readerUseDir
+	readerUseDir = t.TempDir() // each test its own notes: pod names repeat across tests
+	t.Cleanup(func() { readerUseDir = oldReaders })
 	k8sSA, k8sAPIBase = sa, fa.srv.URL
 	k8sClient = func() *http.Client { return fa.srv.Client() }
 	// The exec handshake dials for itself, over TLS; the fake speaks plain HTTP.
@@ -96,6 +102,11 @@ func (fa *fakeAPIServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	res, name, sub, ok := fa.route(r.URL.Path)
 	if !ok {
 		k8sStatus(w, 404, "the server could not find the requested resource")
+		return
+	}
+	if what, verb := roleQuestion(r.Method, res, name, sub); !fa.may(what, verb, name) {
+		k8sStatus(w, 403, fmt.Sprintf("%s is forbidden: User \"system:serviceaccount:%s:plug\" cannot %s resource %q in the namespace %q",
+			what, fa.ns, verb, what, fa.ns))
 		return
 	}
 	var body map[string]any
@@ -184,6 +195,72 @@ func (fa *fakeAPIServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		k8sStatus(w, 405, "method not allowed")
 	}
+}
+
+// shippedRole is the Role deploy/plug-k8s.yaml gives the agent, as the fake
+// applies it: a verb the manifest does not grant is answered 403 here as a
+// cluster answers it.
+//
+// The fake used to accept everything. The agent patched a pod, the Role grants
+// no patch on pods, and the suite was green on a call every real cluster
+// refuses: what the fake allows is part of what a test proves, so it allows
+// what the product ships with and no more. TestTheFakeAppliesTheShippedRole
+// reads the manifest and holds this table to it.
+func shippedRole() map[string]map[string]bool {
+	grant := func(verbs ...string) map[string]bool {
+		m := map[string]bool{}
+		for _, v := range verbs {
+			m[v] = true
+		}
+		return m
+	}
+	return map[string]map[string]bool{
+		"services":               grant("get", "list", "create", "delete", "update", "patch"),
+		"endpoints":              grant("get", "create", "update", "delete"),
+		"endpointslices":         grant("list", "deletecollection"),
+		"deployments":            grant("get", "list", "patch"),
+		"statefulsets":           grant("get", "list", "patch"),
+		"pods":                   grant("get", "list", "create", "delete"),
+		"persistentvolumeclaims": grant("get"),
+		"pods/exec":              grant("get", "create"),
+		"secrets":                grant("get", "patch"), // the one named k8sRosterSecret, see may
+	}
+}
+
+// roleQuestion is the request as RBAC reads it: which resource, which verb.
+func roleQuestion(method, res, name, sub string) (what, verb string) {
+	what = res
+	if sub != "" {
+		what = res + "/" + sub
+	}
+	switch method {
+	case "GET":
+		verb = "get"
+		if name == "" {
+			verb = "list"
+		}
+	case "POST":
+		verb = "create"
+	case "PUT":
+		verb = "update"
+	case "PATCH":
+		verb = "patch"
+	case "DELETE":
+		verb = "delete"
+		if name == "" {
+			verb = "deletecollection"
+		}
+	}
+	return what, verb
+}
+
+// may answers the question. Caller holds mu. The Secret rule carries a
+// resourceNames, which reaches that one name and no list.
+func (fa *fakeAPIServer) may(what, verb, name string) bool {
+	if what == "secrets" && name != k8sRosterSecret {
+		return false
+	}
+	return fa.role[what][verb]
 }
 
 // route reads "<prefix>/namespaces/<ns>/<resource>[/<name>[/<subresource>]]"

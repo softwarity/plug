@@ -1,9 +1,7 @@
 package agent
 
 import (
-	"archive/tar"
 	"bytes"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -122,23 +120,6 @@ func countRequests(fa *fakeAPIServer, prefix string) int {
 		}
 	}
 	return n
-}
-
-func tarFiles(t *testing.T, tb []byte) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	tr := tar.NewReader(bytes.NewReader(tb))
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			return out
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, _ := io.ReadAll(tr)
-		out[h.Name] = string(b)
-	}
 }
 
 // A workload whose mount helper is up reads through it: the helper is the
@@ -328,6 +309,8 @@ func TestReaderPodIsReusedAndExpires(t *testing.T) {
 	fa.execAnswers(helperBinary+" cat /proc/self/environ", readerEnviron)
 	k8sEnvOf(testNS, "orders")
 	name := readerPodName("orders")
+	// Its annotation says it expired long ago: what keeps it from here on is
+	// the use the agent notes, since the Role lets it patch no pod.
 	fa.edit("pods", name, func(o map[string]any) {
 		anyMap(anyMap(o["metadata"])["annotations"])[readerExpiresAnn] = "1"
 	})
@@ -335,14 +318,13 @@ func TestReaderPodIsReusedAndExpires(t *testing.T) {
 	if n := countRequests(fa, "POST /api/v1/namespaces/"+testNS+"/pods"); n != 1 {
 		t.Fatalf("%d reader pods started for two reads", n)
 	}
-	exp := anyMap(anyMap(fa.get("pods", name)["metadata"])["annotations"])[readerExpiresAnn]
-	if exp == "1" {
-		t.Fatal("the reuse did not push the expiry back")
+	if n := countRequests(fa, "PATCH /api/v1/namespaces/"+testNS+"/pods"); n != 0 {
+		t.Fatalf("the agent patched a pod %d time(s): its Role grants no patch on pods, and a cluster answers 403", n)
 	}
 
 	k8sSweepReaderPods(testNS, time.Now())
 	if fa.get("pods", name) == nil {
-		t.Fatal("the sweep removed a reader pod before its expiry")
+		t.Fatal("the sweep removed a reader pod that had just been read through")
 	}
 	k8sSweepReaderPods(testNS, time.Now().Add(readerTTL+time.Minute))
 	if fa.get("pods", name) != nil {

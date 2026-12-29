@@ -20,7 +20,7 @@ func TestDigestFor(t *testing.T) {
 			t.Errorf("digestFor(%q) = %q, want %q", c.img, got, c.want)
 		}
 	}
-	// A locally built image has no RepoDigests at all — the caller falls back
+	// A locally built image has no RepoDigests at all - the caller falls back
 	// to the bare tag (the CI's :e2e image takes this path).
 	if got := digestFor("softwarity/plug:e2e", nil); got != "" {
 		t.Errorf("digestFor with no RepoDigests = %q, want empty", got)

@@ -8,7 +8,7 @@
 # developer will type after -p, which the host often says nothing about
 # (localhost behind a port-forward, a gateway's app name).
 #
-# Bash — not PowerShell — on purpose: Git Bash is mandatory on Windows anyway, a
+# Bash - not PowerShell - on purpose: Git Bash is mandatory on Windows anyway, a
 # piped bash script's `exit` is reliable (a piped `powershell -Command -` script's
 # is not), and the whole flow is one shell. NO admin is needed to INSTALL; the
 # datapath SERVICE needs admin ONCE (run Git Bash as Administrator), after which
@@ -28,7 +28,7 @@ PROFILE="${3:-$HOST}"
 # The rule plug applies to every profile name (cli/profiles_cmd.go): the name
 # becomes a file under ~/.plug.
 [[ "$PROFILE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$ ]] || die "'$PROFILE' is not a profile name: a letter or digit, then letters, digits, dot, dash or underscore (63 max)"
-command -v ssh >/dev/null 2>&1 || die "ssh not found — install the Windows OpenSSH client (or use Git's ssh)"
+command -v ssh >/dev/null 2>&1 || die "ssh not found - install the Windows OpenSSH client (or use Git's ssh)"
 
 # Install dir: %LOCALAPPDATA%\Programs\plug (also the service's binPath). Keep a
 # Windows form (for PATH / the service) and a unix form (for redirects here).
@@ -38,7 +38,7 @@ mkdir -p "$DIR"
 
 # -n (stdin from /dev/null): ssh otherwise forwards stdin to the channel, and when
 # this script runs piped (`... install-windows | bash`) that stdin is a pipe with no
-# EOF — so ssh would stream the whole binary yet never exit, hanging the install.
+# EOF - so ssh would stream the whole binary yet never exit, hanging the install.
 SSH_OPTS=(-n -p "$PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes)
 
 # 0. Which Windows. NOT `uname -m`, and the trap is worth spelling out: an x86_64
@@ -57,7 +57,7 @@ case "$(printf '%s' "$_pa" | tr 'A-Z' 'a-z')" in
 esac
 info "this machine is windows-$ARCH"
 
-# 1. plug.exe — streamed raw over ssh to a FILE (a bash redirect: byte-exact, and
+# 1. plug.exe - streamed raw over ssh to a FILE (a bash redirect: byte-exact, and
 #    unlike Go's captured pipe it doesn't hang the Windows ssh).
 info "downloading plug.exe from $HOST ..."
 ssh "${SSH_OPTS[@]}" "get@$HOST" "windows-$ARCH" > "$DIR/plug.exe"
@@ -73,7 +73,7 @@ sigof() { ssh "${SSH_OPTS[@]}" "get@$HOST" digest "$1" 2>/dev/null | tr -d '\r' 
 "$DIR/plug.exe" verify-release "$DIR/plug.exe" "windows-$ARCH" "$(sigof "windows-$ARCH")" || { rm -f "$DIR/plug.exe"; exit 1; }
 info "installed to $DIR/plug.exe (release signature checked)"
 
-# 2. wintun.dll — from the AGENT (baked into the image), not wintun.net: no runtime
+# 2. wintun.dll - from the AGENT (baked into the image), not wintun.net: no runtime
 #    dependency on an external host, and no more intermittent fetch. WinTUN loads it
 #    from the exe's own dir, so it lands beside plug.exe.
 #    `wintun` is the amd64 dll and stays that way, so arm64 asks for the suffixed
@@ -100,7 +100,7 @@ else
   info "profile '$PROFILE' -> $HOST:$PORT"
 fi
 
-# 4. PATH (user scope) — append via the registry + setx, only if missing. setx
+# 4. PATH (user scope) - append via the registry + setx, only if missing. setx
 #    writes HKCU\Environment; reading the current user Path first avoids clobbering.
 # `|| true` is not decoration. This script runs under `set -euo pipefail`, and a
 # fresh Windows user has NO Path value under HKCU: `reg query` then exits
@@ -129,13 +129,13 @@ case ";${cur};" in
     ;;
 esac
 
-# 5. The datapath SERVICE — needs admin once. If Git Bash is elevated it installs
+# 5. The datapath SERVICE - needs admin once. If Git Bash is elevated it installs
 #    now; otherwise plug.exe reports it and we tell the user to re-run elevated.
 info "installing the datapath service (needs admin once)..."
 if "$DIR/plug.exe" install-service >/dev/null 2>&1; then
-  info "service installed — 'plug <cmd>' now runs without admin, multicluster included"
+  info "service installed - 'plug <cmd>' now runs without admin, multicluster included"
 else
-  info "not elevated: to enable no-admin runs, once — open Git Bash as Administrator and run: plug install-service"
+  info "not elevated: to enable no-admin runs, once - open Git Bash as Administrator and run: plug install-service"
 fi
 # A hosted cluster lets in only the keys it knows: without this step, the first
 # run is refused. _hosted and _keyhint come from the agent, written above this

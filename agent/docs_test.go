@@ -42,7 +42,7 @@ func TestNoHardCodedDocLinks(t *testing.T) {
 			t.Fatalf("read %s: %v", name, err)
 		}
 		if strings.Contains(string(b), host) {
-			t.Errorf("%s hard-codes %s — build the link with docURL(...)", name, host)
+			t.Errorf("%s hard-codes %s - build the link with docURL(...)", name, host)
 		}
 	}
 }
