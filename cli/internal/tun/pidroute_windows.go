@@ -21,7 +21,7 @@ import (
 // parent younger than its child is rejected. QUERY_LIMITED_INFORMATION is the
 // least-privileged handle that still yields times, and a SYSTEM service can open
 // any process. We assemble the 64-bit tick count ourselves rather than lean on a
-// FILETIME→epoch helper — the offset is a constant and only ordering matters.
+// FILETIME→epoch helper - the offset is a constant and only ordering matters.
 func procStart(pid int) (int64, bool) {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {

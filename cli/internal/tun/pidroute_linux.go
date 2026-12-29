@@ -41,7 +41,7 @@ func ppidOf(pid int) (int, bool) {
 	return ppid, true
 }
 
-// procStart returns pid's start time as clock ticks since boot — /proc/<pid>/stat
+// procStart returns pid's start time as clock ticks since boot - /proc/<pid>/stat
 // field 22 (starttime). Numeric and boot-stable; only comparability feeds the
 // ancestry walk. Same last-')' split as ppidOf (comm may hold spaces and ')'):
 // after it, field 22 overall is the 20th token (index 19).

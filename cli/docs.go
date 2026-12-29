@@ -2,7 +2,7 @@ package main
 
 import "strings"
 
-// Where the documentation lives — THE one place to change when the domain moves
+// Where the documentation lives - THE one place to change when the domain moves
 // or the site is restructured. Every message that sends a reader to a page
 // builds its link from here, and docs_test.go refuses a hard-coded one anywhere
 // else in the package.
@@ -28,7 +28,7 @@ const (
 
 // In-page anchors, matching an id= in the page's template. Kept next to the
 // pages so a renamed section is one edit, not a search across error strings.
-// (None needed yet — every page linked from a message is the whole answer.)
+// (None needed yet - every page linked from a message is the whole answer.)
 
 // docURL renders the link to a page, optionally to a section within it.
 //

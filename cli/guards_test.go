@@ -151,21 +151,67 @@ func TestGuardUserPathFollowsADotfileSymlinkInsideTheUsersTree(t *testing.T) {
 	}
 
 	// And the chain is really resolved, not merely tolerated: point .plug at
-	// something that is not there and the link stops being a component to
-	// judge. What decides is then the deepest directory that actually exists,
-	// which is the one the refusal must name. Judging the link itself (Lstat)
-	// would report a path whose ownership says nothing about where the write
-	// would land.
+	// something that is not there and what decides is the deepest directory
+	// that exists WHERE THE LINK POINTS, which is the one the refusal must
+	// name. Judging the link itself (Lstat), or the directory the link sits
+	// in, would report a path whose ownership says nothing about where the
+	// write would land.
 	broken := filepath.Join(dir, "broken")
 	if err := os.MkdirAll(broken, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	elsewhere := filepath.Join(dir, "elsewhere")
+	if err := os.MkdirAll(elsewhere, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	dangling := filepath.Join(broken, ".plug")
-	if err := os.Symlink(filepath.Join(dir, "gone"), dangling); err != nil {
+	if err := os.Symlink(filepath.Join(elsewhere, "gone"), dangling); err != nil {
 		t.Fatal(err)
 	}
 	msg := guardRefusal(t, func() { guardPathOwnedBy(filepath.Join(dangling, "known_hosts"), stranger()) })
-	if !strings.Contains(msg, "resolves to "+broken+",") {
+	if !strings.Contains(msg, "resolves to "+elsewhere+",") {
 		t.Errorf("the guard judged the link instead of what it resolves to, and named the wrong path:\n%s", msg)
+	}
+}
+
+// The file itself as a link to something that is not there, which is the shape
+// that got a file created as root outside the user's tree: nothing existed at
+// the entry, the walk went up to the user's own directory and said yes, and
+// the write then created the link's target. What is judged is where the write
+// would land: the directory the link points into. Would have caught: the walk
+// going up from a dangling link instead of following it.
+func TestGuardUserPathFollowsALinkWhoseTargetIsNotThereYet(t *testing.T) {
+	dir := t.TempDir()
+	served := filepath.Join(dir, "home", ".plug", "served")
+	landing := filepath.Join(dir, "system")
+	for _, d := range []string{served, landing} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, target := range []string{
+		filepath.Join(landing, "created-as-root"),              // absolute
+		filepath.Join("..", "..", "..", "system", "created-2"), // relative to the link's directory
+	} {
+		link := filepath.Join(served, filepath.Base(target))
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		msg := guardRefusal(t, func() { guardPathOwnedBy(link, stranger()) })
+		if !strings.Contains(msg, "resolves to "+landing+",") {
+			t.Errorf("a link to %s was judged where it sits, not where it lands:\n%s", target, msg)
+		}
+	}
+
+	// A chain that never ends is refused, not walked for ever.
+	a, b := filepath.Join(served, "a"), filepath.Join(served, "b")
+	if err := os.Symlink(a, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(b, a); err != nil {
+		t.Fatal(err)
+	}
+	if msg := guardRefusal(t, func() { guardPathOwnedBy(a, os.Getuid()) }); !strings.Contains(msg, "too many symbolic links") {
+		t.Errorf("a loop of links was not refused: %q", msg)
 	}
 }

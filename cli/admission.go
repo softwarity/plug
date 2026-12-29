@@ -20,7 +20,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/softwarity/plug/cli/internal/tun"
 	"github.com/softwarity/plug/cli/internal/tunnel"
 )
 
@@ -62,7 +61,7 @@ func dialAgent(cfg *config) (*tunnel.Transport, error) {
 		if err != nil {
 			return nil, err
 		}
-		return tunnel.Dial(cfg.host, cfg.port, sshUser, keys, tun.SharedKnownHosts(), nil)
+		return dialVerbs(cfg.host, cfg.port, keys)
 	}
 	tr, err := dial()
 	if needsOwnKey(err) && adoptOwnKey(cfg) {

@@ -28,7 +28,7 @@ func TestDocURL(t *testing.T) {
 }
 
 // The point of docs.go is that a domain change is ONE edit. A link written
-// straight into a message defeats that silently — nothing breaks, it just rots
+// straight into a message defeats that silently - nothing breaks, it just rots
 // until someone follows it.
 func TestNoHardCodedDocLinks(t *testing.T) {
 	entries, err := os.ReadDir(".")
@@ -46,7 +46,7 @@ func TestNoHardCodedDocLinks(t *testing.T) {
 			t.Fatalf("read %s: %v", name, err)
 		}
 		if strings.Contains(string(b), host) {
-			t.Errorf("%s hard-codes %s — build the link with docURL(...) so the domain lives in one place", name, host)
+			t.Errorf("%s hard-codes %s - build the link with docURL(...) so the domain lives in one place", name, host)
 		}
 	}
 }
@@ -63,7 +63,7 @@ func TestDocPagesAreRealRoutes(t *testing.T) {
 	routes := filepath.Join("..", "docs", "src", "app", "app.routes.ts")
 	b, err := os.ReadFile(routes)
 	if err != nil {
-		t.Skipf("doc site not present (%v) — nothing to check against", err)
+		t.Skipf("doc site not present (%v) - nothing to check against", err)
 	}
 	src := string(b)
 	for _, page := range []string{docKubernetes, docSwarm, docSecurity, docTroubleshooting, docProfiles, docContinuousDeployment} {

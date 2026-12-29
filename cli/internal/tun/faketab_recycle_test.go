@@ -9,7 +9,7 @@ import (
 // The /24 used to be a one-way street: 254 names and every later one got
 // NXDOMAIN for ever. macOS routes EVERY single-label lookup to this table, and a
 // browser's anti-hijack probes alone are three random names per network change,
-// so a daemon that lives for days reached the end and stayed there — cluster
+// so a daemon that lives for days reached the end and stayed there - cluster
 // names included, until it was restarted.
 func TestFaketabRecyclesTheColdestFakeWhenFull(t *testing.T) {
 	tab := newFaketab(0xC6120000) // 198.18.0.0
@@ -31,7 +31,7 @@ func TestFaketabRecyclesTheColdestFakeWhenFull(t *testing.T) {
 		t.Errorf("a full subnet handed out %d while every fake was in recent use", ip)
 	}
 
-	// Age the first entry past the floor — now it is fair game.
+	// Age the first entry past the floor - now it is fair game.
 	tab.mu.Lock()
 	tab.seen[first] = time.Now().Add(-2 * reuseFloor)
 	tab.mu.Unlock()

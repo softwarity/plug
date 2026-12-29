@@ -24,7 +24,8 @@ func TestReplaceBinaryGrantsTheNewFileBeforeMovingItIntoPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	granted := ""
-	grant := func(path string) {
+	grant := func(f *os.File) {
+		path := f.Name()
 		granted = path
 		if filepath.Dir(path) != dir {
 			t.Errorf("granted %s, which is not beside the target: a rename across directories is a copy", path)
@@ -97,11 +98,57 @@ func TestReplaceBinaryLeavesTheOldLauncherWhenItCannotWriteBesideIt(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
-	err := replaceBinaryFile(target, []byte("new"), func(string) { t.Error("granted a file that was never written") })
+	err := replaceBinaryFile(target, []byte("new"), func(*os.File) { t.Error("granted a file that was never written") })
 	if err == nil {
 		t.Fatal("replaced a launcher in a directory this account cannot write")
 	}
 	if got, _ := os.ReadFile(target); string(got) != "old" {
 		t.Errorf("the old launcher reads %q after the failed update", got)
+	}
+}
+
+// The grant reaches the bytes plug wrote and nothing else. The temporary file
+// sits in the launcher's directory, which the user owns, for as long as the
+// download takes to write: whoever can write there can move a file of their own
+// over that name. A grant by name would then make THEIR file setuid root. The
+// mode set here stands in for the privilege: it must land on the file plug
+// holds open, and the file put at the name must come out as it went in. Would
+// have caught: os.Chown and os.Chmod on tmp.Name().
+func TestTheGrantLandsOnTheFileWrittenNotOnWhateverTookItsName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("nothing is granted on a file there, and an open file cannot be renamed over")
+	}
+	dir := t.TempDir()
+	target := filepath.Join(dir, "plug")
+	if err := os.WriteFile(target, []byte("old launcher"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const privilege = 0o711 // what the grant sets; nothing else here has that mode
+	grant := func(f *os.File) {
+		impostor := filepath.Join(dir, "impostor")
+		if err := os.WriteFile(impostor, []byte("somebody else's"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(impostor, f.Name()); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Chmod(privilege); err != nil {
+			t.Fatal(err)
+		}
+		if fi, err := f.Stat(); err != nil || fi.Mode().Perm() != privilege {
+			t.Errorf("the file plug wrote did not receive the grant: %v %v", fi, err)
+		}
+	}
+	if err := replaceBinaryFile(target, []byte("new launcher"), grant); err != nil {
+		t.Fatal(err)
+	}
+	// The directory is theirs, so their file is what ends up at the target:
+	// that was always in their power. What must not follow it is the privilege.
+	fi, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() == privilege {
+		t.Fatal("the file moved over the temporary name received the grant")
 	}
 }

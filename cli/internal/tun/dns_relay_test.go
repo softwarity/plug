@@ -62,7 +62,7 @@ func (u *fakeUpstream) wasAsked() bool {
 }
 
 // A resolver that answers NODATA to everything but an address is a resolver that
-// breaks SRV, MX and PTR for the whole machine — and on macOS this stub IS the
+// breaks SRV, MX and PTR for the whole machine - and on macOS this stub IS the
 // whole machine's resolver for the length of a session. The upstream's answer
 // must come back untouched, whatever record type it holds.
 func TestNonAQueriesAreRelayedVerbatim(t *testing.T) {
@@ -76,7 +76,7 @@ func TestNonAQueriesAreRelayedVerbatim(t *testing.T) {
 }
 
 // Our own names exist nowhere else, so asking about them upstream tells a
-// resolver the user may not control what runs inside their cluster — and gets
+// resolver the user may not control what runs inside their cluster - and gets
 // back what we already knew.
 func TestOurOwnNamesAreNeverRelayed(t *testing.T) {
 	tab := newFaketab(fakeBase) // 198.18.0.0/24
@@ -95,7 +95,7 @@ func TestOurOwnNamesAreNeverRelayed(t *testing.T) {
 			up := newFakeUpstream(t, func(q []byte) []byte { return q })
 			resp := answerDNS(query(c.name, c.qtype), tab, up.dns(), nil)
 			if up.wasAsked() {
-				t.Errorf("%q was sent to the upstream — an internal name left the machine", c.name)
+				t.Errorf("%q was sent to the upstream - an internal name left the machine", c.name)
 			}
 			if len(resp) < 4 {
 				t.Fatalf("no response built for %q", c.name)
@@ -123,7 +123,7 @@ func TestAAAAIsStillNotRelayed(t *testing.T) {
 	case asked := <-up.asked:
 		_, p := parseName(asked, 12)
 		if qt := int(asked[p])<<8 | int(asked[p+1]); qt == 28 {
-			t.Error("the AAAA itself was relayed — a v6 answer would bypass the fake-address path")
+			t.Error("the AAAA itself was relayed - a v6 answer would bypass the fake-address path")
 		}
 	case <-time.After(300 * time.Millisecond):
 	}
@@ -140,7 +140,7 @@ func TestASilentUpstreamIsServfailNotNodata(t *testing.T) {
 	start := time.Now()
 	resp := answerDNS(query("_ldap._tcp.corp.example.com", 33), newFaketab(fakeBase), up.dns(), nil)
 	if d := time.Since(start); d > 3*time.Second {
-		t.Fatalf("a dead upstream held the answer for %v — clients time out first", d)
+		t.Fatalf("a dead upstream held the answer for %v - clients time out first", d)
 	}
 	if rcode := resp[3] & 0x0F; rcode != 2 {
 		t.Errorf("rcode = %d, want 2 (SERVFAIL)", rcode)
@@ -149,7 +149,7 @@ func TestASilentUpstreamIsServfailNotNodata(t *testing.T) {
 	// a client caching "no such record" from a timeout would be wrong for as
 	// long as it held it.
 	if nscount := int(resp[8])<<8 | int(resp[9]); nscount != 0 {
-		t.Errorf("NSCOUNT = %d, want 0 — SERVFAIL must not carry an SOA", nscount)
+		t.Errorf("NSCOUNT = %d, want 0 - SERVFAIL must not carry an SOA", nscount)
 	}
 }
 
@@ -168,7 +168,7 @@ func TestAnOversizedReplyComesBackTruncated(t *testing.T) {
 		t.Error("TC flag not set on an oversized reply")
 	}
 	if ancount := int(resp[6])<<8 | int(resp[7]); ancount != 0 {
-		t.Errorf("ANCOUNT = %d, want 0 — a truncated reply carries no records", ancount)
+		t.Errorf("ANCOUNT = %d, want 0 - a truncated reply carries no records", ancount)
 	}
 }
 
@@ -184,7 +184,7 @@ func TestAMismatchedIdIsNotAccepted(t *testing.T) {
 
 	resp := answerDNS(query("spoof.example.com", 33), newFaketab(fakeBase), up.dns(), nil)
 	if rcode := resp[3] & 0x0F; rcode != 2 {
-		t.Errorf("rcode = %d, want 2 (SERVFAIL) — a reply with the wrong id must be ignored", rcode)
+		t.Errorf("rcode = %d, want 2 (SERVFAIL) - a reply with the wrong id must be ignored", rcode)
 	}
 }
 
@@ -202,10 +202,10 @@ func TestRelayMovesToTheNextServerWhenOneIsSilent(t *testing.T) {
 
 	got := answerDNS(query("_sip._tcp.example.com", 33), newFaketab(fakeBase), u, nil)
 	if string(got) != string(want) {
-		t.Fatalf("relay gave %v — it must fall through to the second server", got)
+		t.Fatalf("relay gave %v - it must fall through to the second server", got)
 	}
 	if !dead.wasAsked() {
-		t.Error("the first server was never tried — order must be honoured")
+		t.Error("the first server was never tried - order must be honoured")
 	}
 }
 

@@ -27,7 +27,7 @@ var leftoverFiles = []string{
 
 // uninstall removes everything plug ever installed: every plug binary it can
 // locate and the cached versions (profiles in ~/.plug are kept unless the user
-// opts to purge them). It runs ROOTLESS — plug is a rootless tool. Only the
+// opts to purge them). It runs ROOTLESS - plug is a rootless tool. Only the
 // leftovers of the retired root daemon need `sudo plug uninstall`, and only if
 // they actually still exist on this machine.
 func uninstall(args []string) {
@@ -57,12 +57,12 @@ func uninstall(args []string) {
 	}
 
 	// 1. Legacy root daemon (retired). plug is rootless now, so this only
-	// matters for someone who tried the old daemon — and needs root only if the
+	// matters for someone who tried the old daemon - and needs root only if the
 	// leftovers actually exist.
 	cleanupLegacyDaemon()
 
 	// 2. the core store, BEFORE the binaries. Where it belongs to root, plug is
-	// the only thing that may delete it — and plug is what we are about to
+	// the only thing that may delete it - and plug is what we are about to
 	// remove. The other order leaves a root-owned directory behind and demands
 	// exactly the sudo this whole arrangement exists to avoid.
 	for _, d := range []string{versionsDir(), legacyVersionsDir()} {
@@ -70,7 +70,7 @@ func uninstall(args []string) {
 			continue // that one goes with the config below
 		}
 		if err := os.RemoveAll(d); err != nil {
-			info("could not remove the core store at %s (%v) — remove it by hand", d, err)
+			info("could not remove the core store at %s (%v) - remove it by hand", d, err)
 		} else if _, err := os.Stat(filepath.Dir(d)); err == nil {
 			os.Remove(filepath.Dir(d)) // only if now empty; harmless otherwise
 			info("removed the core store at %s", d)
@@ -108,7 +108,7 @@ func uninstall(args []string) {
 	}
 }
 
-// cleanupLegacyDaemon removes the retired root daemon and its files — but only
+// cleanupLegacyDaemon removes the retired root daemon and its files - but only
 // if any are actually present, and only escalates when needed. On a normal
 // rootless install there is nothing to do, so uninstall needs no root at all.
 func cleanupLegacyDaemon() {
@@ -120,10 +120,10 @@ func cleanupLegacyDaemon() {
 		}
 	}
 	if !present {
-		return // rootless install — nothing to clean, no sudo needed
+		return // rootless install - nothing to clean, no sudo needed
 	}
 	if os.Geteuid() != 0 {
-		info("found leftovers from the old root daemon — remove them with:  sudo plug uninstall")
+		info("found leftovers from the old root daemon - remove them with:  sudo plug uninstall")
 		return
 	}
 	switch runtime.GOOS {

@@ -15,7 +15,7 @@ import (
 )
 
 // rejectingServer is a minimal in-process SSH server that ACCEPTS connections
-// but REJECTS every direct-tcpip channel — the agent-side shape of "the cluster
+// but REJECTS every direct-tcpip channel - the agent-side shape of "the cluster
 // name doesn't resolve / the port is refused". It counts connections so the
 // test can assert the client did NOT reconnect on a channel rejection.
 func rejectingServer(t *testing.T) (addr string, conns *atomic.Int32) {
@@ -61,7 +61,7 @@ func rejectingServer(t *testing.T) (addr string, conns *atomic.Int32) {
 	return ln.Addr().String(), conns
 }
 
-// clientKeyPEM generates a throwaway ed25519 client key in OpenSSH PEM form —
+// clientKeyPEM generates a throwaway ed25519 client key in OpenSSH PEM form -
 // what Dial expects as its embedded key.
 func clientKeyPEM(t *testing.T) []byte {
 	t.Helper()

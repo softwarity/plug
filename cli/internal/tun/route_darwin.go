@@ -5,7 +5,6 @@ package tun
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -112,7 +111,7 @@ func hupProcesses(name string) {
 	if !ok {
 		return
 	}
-	out, err := exec.Command(path, "-x", name).Output()
+	out, err := HelperCommand(path, "-x", name).Output()
 	if err != nil {
 		return // none running, or no pgrep: nothing to signal
 	}
@@ -492,23 +491,32 @@ func (o *macDNSOverride) watch(stop <-chan struct{}) {
 
 // restore puts everything back: the files, then the three keys, each to what
 // it held (or to nothing). The caller flushes the cache afterwards.
+//
+// A step that fails is said. The machine's resolver is what is at stake, and a
+// restore that silently did nothing left it pointing at a resolver that was
+// about to go away, with no line anywhere to say which key was still plug's.
 func (o *macDNSOverride) restore() {
 	restoreResolv(o.resolvSnap)
 	_ = os.Remove(resolverPath)
+	said := func(key string, err error) {
+		if err != nil {
+			o.log.f("tun[mac]: WARNING the system DNS key %s could not be put back (%v): run 'plug doctor --fix' if names stop resolving", key, err)
+		}
+	}
 	if o.stateRestore != "" {
-		_ = scutilSet(o.dnsKey, o.stateRestore) // put the original DNS dict back
+		said(o.dnsKey, scutilSet(o.dnsKey, o.stateRestore)) // put the original DNS dict back
 	} else {
-		_ = scutilRemove(o.dnsKey) // there was none: drop ours
+		said(o.dnsKey, scutilRemove(o.dnsKey)) // there was none: drop ours
 	}
 	if o.globalRestore != "" {
-		_ = scutilSet(globalDNSKey, o.globalRestore)
+		said(globalDNSKey, scutilSet(globalDNSKey, o.globalRestore))
 	} else {
-		_ = scutilRemove(globalDNSKey) // configd will recompose it from the services
+		said(globalDNSKey, scutilRemove(globalDNSKey)) // configd will recompose it from the services
 	}
 	if o.setupRestore != "" {
-		_ = scutilSet(o.setupKey, o.setupRestore) // put the manual DNS back
+		said(o.setupKey, scutilSet(o.setupKey, o.setupRestore)) // put the manual DNS back
 	} else {
-		_ = scutilRemove(o.setupKey) // there was none: leave none, or DHCP would stay overridden by an empty entry
+		said(o.setupKey, scutilRemove(o.setupKey)) // there was none: leave none, or DHCP would stay overridden by an empty entry
 	}
 }
 
@@ -633,7 +641,7 @@ func snapshotResolv() string {
 func writeResolv(dnsIP string) {
 	_ = os.Remove(resolvConf)
 	_ = os.WriteFile(resolvConf,
-		[]byte("# plug — cluster DNS\nnameserver "+dnsIP+"\nsearch "+searchSuffix+"\n"),
+		[]byte("# plug - cluster DNS\nnameserver "+dnsIP+"\nsearch "+searchSuffix+"\n"),
 		0o644)
 }
 
@@ -670,15 +678,23 @@ func loadDNSBackup(path string) (dnsKey, restore string, err error) {
 
 // restoreDNSBackup replays the backup at path (re-applying the saved DNS dict, or
 // removing our override if the service had none), then deletes the backup file.
+//
+// Only then. The backup is the one record of what the machine's DNS was, and
+// it used to be deleted whether or not scutil had taken the restore: a restore
+// that failed once could never be tried again, and the next run found nothing
+// to put back. A failure leaves the file where the next repair will find it.
 func restoreDNSBackup(path string) error {
 	dnsKey, restore, err := loadDNSBackup(path)
 	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(restore) != "" {
-		_ = scutilSet(dnsKey, restore)
+		err = scutilSet(dnsKey, restore)
 	} else {
-		_ = scutilRemove(dnsKey)
+		err = scutilRemove(dnsKey)
+	}
+	if err != nil {
+		return fmt.Errorf("putting back %s: %w", dnsKey, err)
 	}
 	return os.Remove(path)
 }

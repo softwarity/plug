@@ -16,7 +16,7 @@ import (
 )
 
 // The reverse direction: the agent's sshd listens on an ALLOCATED port (a
-// standard remote forward on 0.0.0.0:0 — sshd picks a free one and reports
+// standard remote forward on 0.0.0.0:0 - sshd picks a free one and reports
 // it), the signpost the agent provisions for the session carries the DNS name
 // and relays <Name>:<ClusterPort> to that port, and every connection is relayed
 // down this session's SSH connection to 127.0.0.1:<LocalPort>. The listener
@@ -33,14 +33,14 @@ import (
 
 // ExposeSpec is one -s mapping: <Name>:<ClusterPort>:<LocalPort>.
 type ExposeSpec struct {
-	Name        string // cluster DNS name — used for messages and the path check
+	Name        string // cluster DNS name - used for messages and the path check
 	ClusterPort string
 	LocalPort   string
 	// PortVar is set when the third field named the port instead of pinning it
 	// (-s web:8080:PORT): plug picks a free local port, fills LocalPort in, and
 	// substitutes {PortVar} in the child's command line. Carried on the spec
 	// because it IS the third field's other spelling; nothing in this package
-	// reads it — by the time a spec is armed, LocalPort is resolved.
+	// reads it - by the time a spec is armed, LocalPort is resolved.
 	PortVar string
 }
 
@@ -81,15 +81,15 @@ type Exposed struct {
 	// mu guards the two fields below. Both are genuinely shared: a name exposed
 	// on several ports has one Exposed per port, all re-arming at once when the
 	// transport dies, while the re-provisioning reads EVERY member's agentPort
-	// to rebuild the signpost. And rearmHook is set after Expose returns —
-	// after network round-trips — so a reconnect can land on it mid-write.
+	// to rebuild the signpost. And rearmHook is set after Expose returns -
+	// after network round-trips - so a reconnect can land on it mid-write.
 	mu sync.Mutex
 
 	// agentPort is the sshd-allocated port the current forward listens on.
 	agentPort string
 
 	// rearmHook re-provisions a DYNAMIC name after a reconnect: rearm re-binds
-	// only the sshd forward — on a NEW allocated port — but a restarted agent
+	// only the sshd forward - on a NEW allocated port - but a restarted agent
 	// GC's the signpost, so the name must be re-created (and re-verified)
 	// pointing at that port. It only SIGNALS: one re-provisioner per name
 	// coalesces the whole wave (see socks_run.go), because a name's members
@@ -99,9 +99,9 @@ type Exposed struct {
 }
 
 // OnRearm registers a hook signalled after every reconnect re-binds the
-// forward — used to re-provision a dynamic name a restarted agent may have
+// forward - used to re-provision a dynamic name a restarted agent may have
 // swept. Safe to call at any time: a reconnect racing this write sees either
-// no hook (nothing to re-provision yet — the name is not even created) or the
+// no hook (nothing to re-provision yet - the name is not even created) or the
 // complete one.
 //
 // The hook MUST NOT BLOCK. It is called from the accept loop, which has to stay
@@ -117,7 +117,7 @@ func (e *Exposed) OnRearm(hook func()) {
 
 // Expose arms spec on the transport: it binds 0.0.0.0:<ClusterPort> agent-side
 // and relays every connection to 127.0.0.1:<LocalPort>. The first bind failure
-// is returned synchronously (a taken port — another session? — must fail loud);
+// is returned synchronously (a taken port - another session? - must fail loud);
 // after a transport reconnect the mapping re-arms itself in the background.
 func (t *Transport) Expose(spec ExposeSpec) (*Exposed, error) {
 	cl := t.current()
@@ -136,11 +136,11 @@ func (t *Transport) Expose(spec ExposeSpec) (*Exposed, error) {
 	return e, nil
 }
 
-// Spec is the mapping this Exposed arms — the grouping key for the one
+// Spec is the mapping this Exposed arms - the grouping key for the one
 // serve-name per NAME that a multi-port name needs.
 func (e *Exposed) Spec() ExposeSpec { return e.spec }
 
-// AgentPort is the sshd-allocated port this session's forward listens on —
+// AgentPort is the sshd-allocated port this session's forward listens on -
 // what the signpost must relay to. A reconnect re-allocates it, so read it
 // when building the verb, never cache it.
 func (e *Exposed) AgentPort() string {
@@ -183,7 +183,7 @@ var listenRemote = func(cl remoteBinder, spec ExposeSpec) (net.Listener, string,
 }
 
 // serve accepts until the SSH connection under ln dies, then re-arms the
-// mapping on a healthy connection and keeps going — the same self-heal
+// mapping on a healthy connection and keeps going - the same self-heal
 // contract as the forward direction. Only a Close()d transport (the session
 // ending) stops it.
 func (e *Exposed) serve(ln net.Listener, cl *ssh.Client) {
@@ -222,7 +222,7 @@ func (e *Exposed) serve(ln net.Listener, cl *ssh.Client) {
 // rearm re-establishes the remote listener after the connection under it died.
 // dead is the only client ever handed to reconnectFrom, so a live shared
 // connection is never torn down (reconnectFrom returns the current client
-// untouched once someone — us or the keepalive — has replaced dead). The bind
+// untouched once someone - us or the keepalive - has replaced dead). The bind
 // retry never gives up while the session lives: after a rough disconnect the
 // agent's sshd can hold the dead bind for ~90s, and a port taken by another
 // session may free up hours later. Only a Close()d transport ends the loop.
@@ -247,7 +247,7 @@ func (e *Exposed) rearm(dead *ssh.Client) (net.Listener, *ssh.Client, error) {
 		} else if ce := (*ClosedError)(nil); errors.As(err, &ce) {
 			return nil, nil, err // ended by the agent: never coming back
 		}
-		// else: transient dial failure (network still down) — keep trying.
+		// else: transient dial failure (network still down) - keep trying.
 		if attempt%12 == 0 { // one note a minute, not one every 5s
 			e.t.note("expose %s: re-arming… (%v)", e.spec, err)
 		}
@@ -261,7 +261,7 @@ func (e *Exposed) rearm(dead *ssh.Client) (net.Listener, *ssh.Client, error) {
 // answered". SSH channel conns have no read deadlines (SetReadDeadline is a
 // no-op error in x/crypto), so the sniff is bounded by racing the read against
 // a timer: a flow that hasn't spoken within the grace is spliced to the local
-// service with its pending read re-attached — a server-first protocol sees the
+// service with its pending read re-attached - a server-first protocol sees the
 // local greeting immediately and loses nothing.
 func (e *Exposed) handle(conn net.Conn) {
 	np := e.nonce.Load()
@@ -291,12 +291,12 @@ func (e *Exposed) handle(conn net.Conn) {
 // relayLocal dials the local service and splices conn to it, with the same
 // half-close semantics as relay(). sniffed bytes already consumed from conn
 // are written to the local side first; if pending is non-nil the sniff read is
-// still in flight — the client→local direction waits for it while local→client
+// still in flight - the client→local direction waits for it while local→client
 // flows immediately.
 func (e *Exposed) relayLocal(conn net.Conn, sniffed []byte, pending <-chan int) {
 	local, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", e.spec.LocalPort), 5*time.Second)
 	if err != nil {
-		// The local service isn't up (yet) — refuse this flow, exactly like a
+		// The local service isn't up (yet) - refuse this flow, exactly like a
 		// container whose process hasn't bound its port. Closing conn also
 		// unblocks a pending sniff read.
 		conn.Close()
@@ -338,14 +338,14 @@ func (e *Exposed) relayLocal(conn net.Conn, sniffed []byte, pending <-chan int) 
 }
 
 // Verify proves the full loop once: it dials <Name>:<ClusterPort> through the
-// agent — resolving the name exactly as any cluster workload would — writes a
+// agent - resolving the name exactly as any cluster workload would - writes a
 // nonce, and checks the nonce lands back on THIS session's listener.
 //
 // d bounds the cluster-side DIAL only, so a caller that will retry can probe a
 // still-provisioning name for a short budget instead of the full one (see
 // DialClusterTimeout). Once the channel is open the path exists, so a nonce that
-// doesn't come back is a verdict, not a race — something else is answering the
-// name — and it keeps the full window to be reached.
+// doesn't come back is a verdict, not a race - something else is answering the
+// name - and it keeps the full window to be reached.
 func (e *Exposed) Verify(d time.Duration) error {
 	nonce := make([]byte, 16)
 	if _, err := rand.Read(nonce); err != nil {
@@ -368,12 +368,12 @@ func (e *Exposed) Verify(d time.Duration) error {
 	if err != nil {
 		low := strings.ToLower(err.Error())
 		if strings.Contains(low, "refused") {
-			return fmt.Errorf("%s resolves inside the cluster but %s:%s refuses the connection — either the "+
+			return fmt.Errorf("%s resolves inside the cluster but %s:%s refuses the connection - either the "+
 				"agent image predates -s (its sshd bound the loopback: update the agent image), or the name "+
 				"resolves to another container that doesn't listen on that port",
 				e.spec.Name, e.spec.Name, e.spec.ClusterPort)
 		}
-		return fmt.Errorf("%s is not reachable inside the cluster (%v) — declare the name on the agent "+
+		return fmt.Errorf("%s is not reachable inside the cluster (%v) - declare the name on the agent "+
 			"(a network alias in your stack file, or a Service selecting the agent pod on Kubernetes)",
 			e.spec.Name, err)
 	}
@@ -387,7 +387,7 @@ func (e *Exposed) Verify(d time.Duration) error {
 		return nil
 	case <-time.After(3 * time.Second):
 		return errors.New(e.spec.Name + ":" + e.spec.ClusterPort +
-			" is answered by something else — the real service still running in the stack " +
+			" is answered by something else - the real service still running in the stack " +
 			"(DNS round-robins between it and you), another session exposing it, or a very slow path")
 	}
 }

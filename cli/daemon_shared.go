@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net"
 	"strings"
 	"sync"
 	"time"
@@ -234,10 +233,7 @@ func reconcile(ct *tun.ClusterTransports, tunnels map[string]*tunnel.Transport, 
 		if _, have := tunnels[key]; have {
 			continue
 		}
-		host, port, err := net.SplitHostPort(key)
-		if err != nil {
-			host, port = key, ""
-		}
+		host, port := splitClusterKey(key)
 		// The daemon holds the tunnel, but the IDENTITY is the client's: it
 		// registered the profile key it wants offered. Dialling without it meant
 		// the built-in key alone, and an enrolled developer refused.
@@ -292,7 +288,7 @@ func reconcile(ct *tun.ClusterTransports, tunnels map[string]*tunnel.Transport, 
 	ct.SetActive(keys)
 	for key := range tunnels {
 		if active[key] {
-			delete(tunnelIdleSince, key) // in use — reset the idle timer
+			delete(tunnelIdleSince, key) // in use - reset the idle timer
 			continue
 		}
 		// No live client. Hold the tunnel through tunnelGrace so back-to-back `plug`s
@@ -339,6 +335,19 @@ func dropTunnel(ct *tun.ClusterTransports, tunnels map[string]*tunnel.Transport,
 	delete(tunnelIdleSince, key)
 }
 
+// splitClusterKey takes a cluster key apart. A key is host + ":" + port, as
+// every client writes it, and the host may be an IPv6 literal, which is colons
+// all the way: net.SplitHostPort wants it bracketed and refused it, and the
+// whole key was then dialled as a host with no port. The port is what follows
+// the LAST colon.
+func splitClusterKey(key string) (host, port string) {
+	i := strings.LastIndexByte(key, ':')
+	if i < 0 {
+		return key, ""
+	}
+	return key[:i], key[i+1:]
+}
+
 // reconcileLoop keeps the tunnel set matching the live clusters until stop is
 // closed. It polls often so a just-registered client's tunnel opens
 // near-instantly (that open is what the launcher waits on); tunnelGrace, not
@@ -348,7 +357,7 @@ func dropTunnel(ct *tun.ClusterTransports, tunnels map[string]*tunnel.Transport,
 //
 // Closing stop is not enough: a tick already in flight can sit inside
 // dialTunnel for the whole dial timeout, and it writes to the map on the way
-// out. Tearing down concurrently was a plain data race — "concurrent map
+// out. Tearing down concurrently was a plain data race - "concurrent map
 // iteration and map write" kills the process, and this one runs as root holding
 // the machine's DNS, so it died before restoring the resolver. The race
 // detector, now on in CI, is what keeps this honest.
@@ -370,7 +379,7 @@ func reconcileLoop(ct *tun.ClusterTransports, tunnels map[string]*tunnel.Transpo
 	return done
 }
 
-// reapGlobal stops the datapath once no cluster has had a live client for grace —
+// reapGlobal stops the datapath once no cluster has had a live client for grace -
 // long enough to ride through a kill+relaunch of a process.
 func reapGlobal(dp *tun.Datapath, stop <-chan struct{}) {
 	tk := time.NewTicker(2 * time.Second)
@@ -445,7 +454,7 @@ func awaitStoppedDaemon(stopping func() bool, wait time.Duration) {
 }
 
 // closeAll drops every tunnel. The caller MUST have waited for reconcileLoop's
-// done channel first — nothing else guards this map.
+// done channel first - nothing else guards this map.
 func closeAll(ct *tun.ClusterTransports, tunnels map[string]*tunnel.Transport) {
 	for key, tr := range tunnels {
 		tun.UnmarkClusterReady(key)
@@ -490,7 +499,9 @@ func waitClusterReady(key string) {
 		if tun.ClusterReady(key) {
 			return
 		}
-		time.Sleep(150 * time.Millisecond)
+		// Short: this is a stat, and what it waits for is the daemon's own
+		// tick, so every millisecond here is one added to each start.
+		time.Sleep(25 * time.Millisecond)
 	}
 	if msg := tun.ClusterError(key); msg != "" {
 		info("cluster %s: %s", key, msg)

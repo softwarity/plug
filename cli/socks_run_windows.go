@@ -16,7 +16,7 @@ import (
 //     by PID at connect. This is the "run without admin" path.
 //   - not installed     → hold the datapath in THIS (elevated) process for the
 //     child's lifetime. Single-cluster; needs an elevated terminal. This is the
-//     original path — validated first — kept as a fallback so plug always works even
+//     original path - validated first - kept as a fallback so plug always works even
 //     before the service is set up (or if it fails).
 func coreRun(cfg config, cmdArgs []string) int {
 	if serviceInstalled() {
@@ -60,7 +60,7 @@ func coreRunViaService(cfg config, cmdArgs []string) int {
 	}
 	defer stopSession()
 	// The reverse direction is per-session, not per-cluster: it rides its own
-	// transport in THIS process, not the SYSTEM service — Ctrl-C closes the port.
+	// transport in THIS process, not the SYSTEM service - Ctrl-C closes the port.
 	stop, err := startSession(cfg, cmdArgs)
 	if err != nil {
 		info("%v", err)

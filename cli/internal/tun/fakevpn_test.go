@@ -82,7 +82,7 @@ func probeOn(t *testing.T, name, ip string) *probeResolver {
 	return r
 }
 
-// The whole probe rests on this resolver's answers being real DNS — if they were
+// The whole probe rests on this resolver's answers being real DNS - if they were
 // malformed, a client would fail to parse them and the probe would report "plug
 // did not follow" for a reason that has nothing to do with plug. Assert it
 // through a genuine resolver, the same code path a caller uses.
@@ -92,13 +92,13 @@ func TestTheProbeResolverSpeaksRealDNS(t *testing.T) {
 
 	ips, err := res.LookupIP(t.Context(), "ip4", probeName)
 	if err != nil || len(ips) == 0 {
-		t.Fatalf("LookupIP(%s) = %v, %v — want %s", probeName, ips, err, probeIP)
+		t.Fatalf("LookupIP(%s) = %v, %v - want %s", probeName, ips, err, probeIP)
 	}
 	if got := ips[0].String(); got != probeIP {
 		t.Errorf("LookupIP(%s) = %s, want %s", probeName, got, probeIP)
 	}
 	if n := r.asked.Load(); n == 0 {
-		t.Error("the resolver answered without being asked — impossible; the counter is broken")
+		t.Error("the resolver answered without being asked - impossible; the counter is broken")
 	}
 }
 
@@ -117,7 +117,7 @@ func TestTheProbeResolverKnowsNothingElse(t *testing.T) {
 	// answered the exact case would be a bug the probe would blame on plug.
 	res2 := &net.Resolver{PreferGo: true, Dial: dialFixed(r.addr())}
 	if ips, err := res2.LookupIP(t.Context(), "ip4", strings.ToUpper(probeName)); err != nil || len(ips) == 0 {
-		t.Errorf("LookupIP(%s) = %v, %v — DNS names are case-insensitive", strings.ToUpper(probeName), ips, err)
+		t.Errorf("LookupIP(%s) = %v, %v - DNS names are case-insensitive", strings.ToUpper(probeName), ips, err)
 	}
 }
 
@@ -131,7 +131,7 @@ func dialFixed(addr string) func(ctx context.Context, network, _ string) (net.Co
 // THE test for what the VPN probe proves on a real machine, minus the privilege:
 // a session that is already running must follow its resolvers when they move.
 // The address path (a dotted name) goes through the Go resolver, whose Dial
-// reads primary() at dial time — capture it once and a session started before
+// reads primary() at dial time - capture it once and a session started before
 // the VPN keeps asking a resolver that cannot answer, for its whole life.
 func TestTheAddressPathFollowsTheUpstreamMidSession(t *testing.T) {
 	useTempGraft(t)
@@ -147,22 +147,22 @@ func TestTheAddressPathFollowsTheUpstreamMidSession(t *testing.T) {
 	}
 	up.set([]string{vpn.addr()}) // the VPN comes up
 	if got := answeredIP(t, answerDNS(q, tab, up, nil)); got != "203.0.113.20" {
-		t.Errorf("after the VPN came up: %s → %s, want the VPN resolver's 203.0.113.20 — "+
+		t.Errorf("after the VPN came up: %s → %s, want the VPN resolver's 203.0.113.20 - "+
 			"the running session did not follow", name, got)
 	}
 	up.set([]string{home.addr()}) // and goes away
 	if got := answeredIP(t, answerDNS(q, tab, up, nil)); got != "203.0.113.10" {
-		t.Errorf("after the VPN went away: %s → %s, want 203.0.113.10 back — "+
+		t.Errorf("after the VPN went away: %s → %s, want 203.0.113.10 back - "+
 			"lookups keep going to a resolver that is gone", name, got)
 	}
 	if vpn.asked.Load() == 0 || home.asked.Load() == 0 {
-		t.Errorf("resolvers asked: home=%d vpn=%d — both must have been used",
+		t.Errorf("resolvers asked: home=%d vpn=%d - both must have been used",
 			home.asked.Load(), vpn.asked.Load())
 	}
 }
 
 // The non-address path (SRV, MX, PTR…) is relayed verbatim rather than resolved,
-// so it reads the servers through a different door — all() instead of primary().
+// so it reads the servers through a different door - all() instead of primary().
 // Both doors have to move, or half the record types keep going to the old
 // resolver while addresses follow.
 func TestTheRelayPathFollowsTheUpstreamToo(t *testing.T) {
@@ -174,7 +174,7 @@ func TestTheRelayPathFollowsTheUpstreamToo(t *testing.T) {
 	up.timeout = 500 * time.Millisecond
 	tab := newFaketab(fakeBase)
 
-	// SRV: relayable, and neither resolver knows it — what matters is WHICH one
+	// SRV: relayable, and neither resolver knows it - what matters is WHICH one
 	// was asked, which the counters record.
 	q := query(name, 33)
 	if r := answerDNS(q, tab, up, nil); r == nil {
@@ -189,12 +189,12 @@ func TestTheRelayPathFollowsTheUpstreamToo(t *testing.T) {
 		t.Fatal("no reply at all for an SRV query after the move")
 	}
 	if vpn.asked.Load() == before {
-		t.Error("the SRV query still went to the old resolver — the relay path does not follow")
+		t.Error("the SRV query still went to the old resolver - the relay path does not follow")
 	}
 }
 
 // A watcher that logs every tick is a watcher nobody reads. It must speak only
-// when something actually moved — and it must move when it does.
+// when something actually moved - and it must move when it does.
 func TestWatchUpstreamsAdoptsChangesAndIsSilentOtherwise(t *testing.T) {
 	useTempGraft(t)
 	up := newUpstream([]string{"192.168.1.1"})
@@ -255,7 +255,7 @@ func TestWatchUpstreamsAdoptsChangesAndIsSilentOtherwise(t *testing.T) {
 		t.Errorf("watcher logged %d lines for one change, want exactly 1: %v", len(got), got)
 	}
 	if got := up.all(); len(got) != 2 || got[1] != "10.8.0.2:53" {
-		t.Errorf("watcher kept %v, want both servers in order — the fallback needs the rest", got)
+		t.Errorf("watcher kept %v, want both servers in order - the fallback needs the rest", got)
 	}
 }
 
@@ -282,7 +282,7 @@ func TestWatchUpstreamsIgnoresAnEmptyRead(t *testing.T) {
 
 // Stopping is its own assertion, not a side effect of the tests above: the
 // watcher runs for the life of a session, and one that survived teardown would
-// keep reading — and republishing — for a datapath that no longer exists.
+// keep reading - and republishing - for a datapath that no longer exists.
 func TestWatchUpstreamsStopsWhenTold(t *testing.T) {
 	useTempGraft(t)
 	up := newUpstream([]string{"192.168.1.1"})
@@ -296,7 +296,7 @@ func TestWatchUpstreamsStopsWhenTold(t *testing.T) {
 	}()
 
 	if !waitFor(2*time.Second, func() bool { return reads.Load() > 0 }) {
-		t.Fatal("the watcher never read anything — it is not running")
+		t.Fatal("the watcher never read anything - it is not running")
 	}
 	watchStopped(t, stop, &reads, watchDone)
 }

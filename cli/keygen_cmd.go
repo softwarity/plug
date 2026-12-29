@@ -26,8 +26,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/softwarity/plug/cli/internal/tun"
-	"github.com/softwarity/plug/cli/internal/tunnel"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -152,16 +150,6 @@ func cmdPubkey(args []string) {
 // rotation that died halfway would otherwise leave the profile pointing at a
 // truncated key, and the failure would read as "the agent refuses my key".
 func writeKeyPair(name, priv, pub string) {
-	guardUserPath(priv) // plug may hold root here, never write outside the caller's tree
-	guardUserPath(pub)
-	if err := ensurePlugDir(); err != nil {
-		fatal("cannot create %s: %v", plugDir(), err)
-	}
-	if err := os.MkdirAll(keysDir(), 0o700); err != nil {
-		fatal("cannot create %s: %v", keysDir(), err)
-	}
-	chownToUser(keysDir())
-
 	_, secret, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		fatal("generating a key: %v", err)
@@ -178,32 +166,16 @@ func writeKeyPair(name, priv, pub string) {
 		[]byte(strings.TrimSuffix(string(ssh.MarshalAuthorizedKey(signer.PublicKey())), "\n")),
 		[]byte(" "+keyComment(name)+"\n")...)
 
-	tmp, err := os.CreateTemp(keysDir(), ".plug-key-*")
-	if err != nil {
-		fatal("cannot write in %s: %v", keysDir(), err)
+	// plug may hold root here. Both halves go through the store every such
+	// write goes through (openUserDir): a new file, the user's from its first
+	// byte, renamed over the entry, in a directory proven theirs. A write that
+	// fails leaves no half-written key behind, the temporary file included.
+	if err := writeUserFile(priv, pem.EncodeToMemory(block), 0o600); err != nil {
+		fatal("cannot write %s: %v", priv, err)
 	}
-	defer os.Remove(tmp.Name()) // no-op once the rename succeeded
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		fatal("cannot restrict %s: %v", tmp.Name(), err)
-	}
-	if _, err := tmp.Write(pem.EncodeToMemory(block)); err != nil {
-		tmp.Close()
-		fatal("cannot write %s: %v", tmp.Name(), err)
-	}
-	if err := tmp.Close(); err != nil {
-		fatal("cannot write %s: %v", tmp.Name(), err)
-	}
-	chownToUser(tmp.Name())
-	if err := os.Rename(tmp.Name(), priv); err != nil {
-		fatal("cannot install %s: %v", priv, err)
-	}
-	chownToUser(priv)
-
-	if err := os.WriteFile(pub, authorized, 0o644); err != nil {
+	if err := writeUserFile(pub, authorized, 0o644); err != nil {
 		fatal("cannot write %s: %v", pub, err)
 	}
-	chownToUser(pub)
 }
 
 // keyComment is what an operator reads in a list of enrolled keys, so it names
@@ -258,7 +230,7 @@ func renameProfileKeys(old, name string) {
 // reachability check, and an agent too old to answer `info`, or one that does
 // not identify anyone, must not turn a successful test into a failure.
 func reportIdentity(cfg config) {
-	tr, err := tunnel.Dial(cfg.host, cfg.port, sshUser, cfg.authKeys(), tun.SharedKnownHosts(), nil)
+	tr, err := dialVerbs(cfg.host, cfg.port, cfg.authKeys())
 	if err != nil {
 		if cfg.key != "" {
 			info("  note: the agent refused the tunnel key (%v).\n"+

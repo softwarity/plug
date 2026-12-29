@@ -1,14 +1,14 @@
 // Package tun is plug's root-mode data path: ONE cross-platform userspace TUN
 // that captures the child's cluster traffic at the IP layer and forwards it
 // through the SSH tunnel. It replaces every fd-level trick (the LD_PRELOAD
-// hook's dup2, the seccomp supervisor's ADDFD — both swap the socket fd and
+// hook's dup2, the seccomp supervisor's ADDFD - both swap the socket fd and
 // strand event-loop epoll registrations, which is why gRPC/Netty/grpcio break).
 //
 // The pipeline, identical on Linux/macOS/Windows:
 //
 //   - wireguard-go/tun opens the device (/dev/net/tun, utun, WinTUN);
 //   - a gVisor userspace netstack, fed by the device, answers the child's DNS
-//     in-stack on 198.18.<N>.53:53 — minting a fake IP in 198.18.<N>.0/24 per
+//     in-stack on 198.18.<N>.53:53 - minting a fake IP in 198.18.<N>.0/24 per
 //     single-label cluster name (dotted → real upstream, localhost → loopback);
 //   - the OS routes that /24 to the TUN, so the child's connect() to a fake IP
 //     surfaces as an IP packet we read;
@@ -28,7 +28,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 
@@ -53,7 +52,7 @@ const (
 
 // instanceNet derives instance N's routed subnet and reserved DNS address. Each
 // instance owns 198.18.<N>.0/24 (routed into its own TUN) and answers DNS on
-// 198.18.<N>.53 — so concurrent instances never overlap. N is allocated by
+// 198.18.<N>.53 - so concurrent instances never overlap. N is allocated by
 // claiming the first free TUN device (see startDatapathDF).
 func instanceNet(n int) (cidr, dnsIP string, base uint32) {
 	base = uint32(fakeBase) | uint32(n)<<8 // 198.18.<n>.0
@@ -64,7 +63,7 @@ func instanceNet(n int) (cidr, dnsIP string, base uint32) {
 
 // NsShimVerb is the hidden re-exec subcommand plug uses to enter a child's mount
 // namespace on Linux and bind-mount its private resolv.conf (see NsShimMain). Not
-// user-facing — dispatched at the very top of main().
+// user-facing - dispatched at the very top of main().
 const NsShimVerb = "__plug-ns"
 
 // DaemonVerb is the hidden re-exec subcommand that runs the persistent macOS
@@ -83,7 +82,7 @@ func (l logfn) f(format string, a ...any) {
 
 // Datapath is a live TUN data path: the utun, its routes + DNS repoint, the
 // gVisor netstack, and the bridge pumping IP packets between them. It stays up
-// until Stop — so a daemon can hold it across many child processes. privResolv is
+// until Stop - so a daemon can hold it across many child processes. privResolv is
 // the child's private resolv.conf path on Linux ("" elsewhere).
 type Datapath struct {
 	Ifname     string
@@ -100,7 +99,7 @@ type Datapath struct {
 }
 
 // StartDatapath brings up the TUN, configures routes + the system/child DNS,
-// mounts the netstack and starts the bridge — WITHOUT running a child. tr is the
+// mounts the netstack and starts the bridge - WITHOUT running a child. tr is the
 // already-dialed cluster transport. The caller must Stop() it to tear everything
 // down (routes + DNS restored). This is the piece a daemon holds; Run wraps it.
 func StartDatapath(tr Dialer, logf func(string, ...any)) (*Datapath, error) {
@@ -118,7 +117,7 @@ func startDatapathDF(df dialFunc, dialers func() []Dialer, logf func(string, ...
 	}
 
 	// Allocate the instance slot N by claiming the first free TUN device: on Linux
-	// each simultaneous launch (one per cluster) gets its own plug<N> — the kernel
+	// each simultaneous launch (one per cluster) gets its own plug<N> - the kernel
 	// arbitrates the name, so a taken device ("busy") just means try the next slot.
 	// The slot then derives the instance's OWN 198.18.<N>.0/24 + DNS, so concurrent
 	// clusters never overlap. macOS/Windows hold one datapath per machine
@@ -131,7 +130,7 @@ func startDatapathDF(df dialFunc, dialers func() []Dialer, logf func(string, ...
 			break
 		}
 		if !strings.Contains(err.Error(), "busy") {
-			break // permission or driver problem — more names won't help
+			break // permission or driver problem - more names won't help
 		}
 	}
 	if err != nil {
@@ -141,7 +140,7 @@ func startDatapathDF(df dialFunc, dialers func() []Dialer, logf func(string, ...
 	ifname, _ := dev.Name()
 
 	// Networking + DNS handoff (privileged, per-OS). Routes cidr into the TUN and
-	// points the system resolver at dnsIP (198.18.<N>.53) — by the native channel
+	// points the system resolver at dnsIP (198.18.<N>.53) - by the native channel
 	// of each OS: a bind-mounted PRIVATE resolv.conf on Linux (scoped to the child
 	// via its mount namespace), the SystemConfiguration dynamic store on macOS,
 	// the adapter DNS on Windows. Returns the child's former upstream nameservers
@@ -157,21 +156,21 @@ func startDatapathDF(df dialFunc, dialers func() []Dialer, logf func(string, ...
 	tab := newFaketab(base)
 
 	// Userspace netstack fed by the TUN. DNS is answered INSIDE the stack on
-	// dnsIP:53 (a UDP forwarder), reached by the child through the TUN — no
+	// dnsIP:53 (a UDP forwarder), reached by the child through the TUN - no
 	// loopback socket, so macOS's getaddrinfo (which ignores /etc/resolv.conf)
 	// resolves cluster names via the system resolver we just repointed at dnsIP.
 	// Pre-mint existence check: a bare name is only minted if it exists in a
-	// connected cluster (asked through the agent, cached) — an absent name gets
+	// connected cluster (asked through the agent, cached) - an absent name gets
 	// an honest NXDOMAIN. See newNameChecker for the fallbacks.
 	check := newNameChecker(dialers, log)
-	// No captured upstream means every DOTTED name — everything that is not a
-	// cluster service — goes to a public resolver we picked. That is a real
+	// No captured upstream means every DOTTED name - everything that is not a
+	// cluster service - goes to a public resolver we picked. That is a real
 	// change to where this machine's DNS traffic goes, and it happens silently
 	// on Windows today because configure() there returns none. Say it: a user on
 	// a corporate network needs to know their internal names will not resolve
 	// and their lookups are leaving.
 	if len(upstreams) == 0 {
-		log("tun: no system resolver was captured — dotted names will be forwarded to a PUBLIC resolver.\n" +
+		log("tun: no system resolver was captured - dotted names will be forwarded to a PUBLIC resolver.\n" +
 			"      Internal names may stop resolving, and those lookups leave your network.")
 	}
 	// Seed it with what configure just captured. From here the per-OS watcher
@@ -193,7 +192,7 @@ func startDatapathDF(df dialFunc, dialers func() []Dialer, logf func(string, ...
 		st.Close()       // tear down the netstack
 		cleanup()        // restore routes + system/child DNS
 		dev.Close()      // remove the utun
-		ClearUpstreams() // nothing is forwarding any more — say nothing rather than the last thing that was true
+		ClearUpstreams() // nothing is forwarding any more - say nothing rather than the last thing that was true
 	}
 	return dp, nil
 }
@@ -211,7 +210,7 @@ func (d *Datapath) Stop() {
 }
 
 // Run sets up the TUN data path and runs cmdArgs under it, forwarding cluster
-// connections through tr. It is the standalone path — still used on Linux and as
+// connections through tr. It is the standalone path - still used on Linux and as
 // the non-daemon fallback. Returns the child's exit code.
 func Run(tr Dialer, cmdArgs []string, logf func(string, ...any)) (int, error) {
 	dp, err := StartDatapath(tr, logf)
@@ -326,6 +325,11 @@ func (b *bridge) fromStack(ctx context.Context) {
 						"Replies from the cluster are being dropped; further ones are not reported", err)
 				})
 			}
+			// ToView hands back a view of its own, from the stack's pool: given
+			// back here, or every packet toward the machine costs an allocation
+			// the collector then has to find (four per packet, measured, against
+			// one; the loop is the reply path of everything the tunnel carries).
+			v.Release()
 		}
 		pkb.DecRef()
 	}
@@ -334,7 +338,7 @@ func (b *bridge) fromStack(ctx context.Context) {
 // run executes a privileged setup command (ip/route/ifconfig/netsh), surfacing
 // its output on failure. Shared by the per-OS configure() implementations.
 // withPrivCaps (Linux) passes plug's capabilities down to the helper, which
-// otherwise runs with none — file capabilities don't cross an exec.
+// otherwise runs with none - file capabilities don't cross an exec.
 func run(bin string, args ...string) error {
 	// Resolved against root-owned system directories, never the caller's $PATH:
 	// withPrivCaps below hands this process plug's capabilities, so a bare name
@@ -344,7 +348,7 @@ func run(bin string, args ...string) error {
 		return fmt.Errorf("%s: not found in %s. plug looks for its privileged helpers "+
 			"there and not on $PATH, because it hands them its own privilege", bin, helperDirsList())
 	}
-	cmd := exec.Command(path, args...)
+	cmd := HelperCommand(path, args...)
 	withPrivCaps(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

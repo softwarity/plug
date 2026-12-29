@@ -10,7 +10,7 @@ import (
 
 // The child's command is resolved against the human's PATH, not plug's.
 // Unix-only like its subject: lookPathIn runs only after securePath narrowed
-// $PATH, which needs setuid/caps — never the case on Windows.
+// $PATH, which needs setuid/caps - never the case on Windows.
 func TestLookPathIn(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "mytool")
@@ -37,7 +37,7 @@ func TestLookPathIn(t *testing.T) {
 
 // The CI-caught regression: with $PATH narrowed, exec.Command parks its failed
 // resolution in child.Err, which Start() returns EVEN after child.Path is
-// corrected — the child must still start off the human's PATH.
+// corrected - the child must still start off the human's PATH.
 func TestRunChildEnvStartsACommandOnlyTheHumansPathKnows(t *testing.T) {
 	dir := t.TempDir()
 	tool := filepath.Join(dir, "humans-tool")

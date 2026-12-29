@@ -5,7 +5,7 @@ package main
 import "golang.org/x/sys/unix"
 
 // raiseAmbientCaps promotes plug's file capabilities into the AMBIENT set so
-// they survive exec'ing a DOWNLOADED core — a plain binary with no file caps of
+// they survive exec'ing a DOWNLOADED core - a plain binary with no file caps of
 // its own. Without this, the launcher-model breaks on Linux the moment the
 // cluster runs a different version: the launcher (setcap'd at install) execs
 // ~/.plug/versions/<v>/plug, the caps don't cross the exec, and the core dies
@@ -20,7 +20,7 @@ func raiseAmbientCaps() {
 	if unix.Geteuid() == 0 {
 		return // root: the euid crosses exec by itself
 	}
-	// CAP_NET_BIND_SERVICE=10, CAP_NET_ADMIN=12, CAP_SYS_ADMIN=21 — the install's
+	// CAP_NET_BIND_SERVICE=10, CAP_NET_ADMIN=12, CAP_SYS_ADMIN=21 - the install's
 	// setcap trio (see agent/install-unix.sh and route_linux.go).
 	caps := []int{10, 12, 21}
 

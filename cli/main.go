@@ -133,7 +133,7 @@ func main() {
 	securePath()
 	// Mount-namespace shim: a re-exec of ourselves (inside the child's new mount
 	// ns) that bind-mounts its private resolv.conf and execs the real command.
-	// Checked first — it inherits PLUG_CORE=1 and must not fall into coreMain.
+	// Checked first - it inherits PLUG_CORE=1 and must not fall into coreMain.
 	if len(os.Args) > 1 && os.Args[1] == tun.NsShimVerb {
 		if err := tun.NsShimMain(os.Args[2:]); err != nil {
 			fatal("%v", err)
@@ -259,11 +259,11 @@ func main() {
 // ---- core (the real tunnel work; runs when PLUG_CORE=1 or in-process) ----
 
 // coreEnv builds the environment for the privileged core re-exec. Host/port/forwards
-// travel over PLUG_CORE_* vars — a private launcher→core channel, NOT a user-facing
+// travel over PLUG_CORE_* vars - a private launcher→core channel, NOT a user-facing
 // option (there is none: the cluster comes from --host or a profile).
 //
 // COMPAT: launcher and core are routinely DIFFERENT versions (an installed setuid
-// launcher execs the cluster's exact core, older or newer — that's the launcher
+// launcher execs the cluster's exact core, older or newer - that's the launcher
 // model). The env channel is therefore an inter-version protocol: also set the
 // legacy PLUG_HOST/PLUG_PORT names so an older downloaded core still finds its
 // cluster, and coreMain reads the legacy names as a fallback for older launchers.
@@ -272,7 +272,7 @@ func coreEnv(cfg config) []string {
 	// and resolves YOUR command against the one it inherits from here. But
 	// os.Environ() already carries the PATH securePath narrowed in THIS process,
 	// so handing it over straight would make the core take the narrowed one for
-	// the human's — and never find a node/npm that lives in nvm or Homebrew.
+	// the human's - and never find a node/npm that lives in nvm or Homebrew.
 	env := append(withUserPath(os.Environ()), "PLUG_CORE=1",
 		"PLUG_CORE_HOST="+cfg.host, "PLUG_CORE_PORT="+cfg.port,
 		// The profile's private key. The core is the process that opens the
@@ -287,7 +287,7 @@ func coreEnv(cfg config) []string {
 		// launcher does not set it, and that core then says what to run.
 		"PLUG_CORE_PROFILE="+cfg.profile,
 		// The core runs the background check but never knows which profile it
-		// came from — it is given a host and a port, not a name. So the policy
+		// came from - it is given a host and a port, not a name. So the policy
 		// travels with them.
 		"PLUG_CORE_UPDATE="+cfg.updateMode,
 		"PLUG_HOST="+cfg.host, "PLUG_PORT="+cfg.port) // legacy channel for older cores
@@ -328,7 +328,7 @@ func coreConfigFromEnv() config {
 	return cfg
 }
 
-// runCore executes the tunnel logic in this very process — the single point
+// runCore executes the tunnel logic in this very process - the single point
 // where a process becomes the core, whether it got there by matching the
 // cluster's version, by falling back to itself, or by being exec'd as the
 // downloaded core (coreMain). Named local ports are resolved HERE for that
@@ -341,7 +341,7 @@ func runCore(cfg config, cmdArgs []string) {
 	}
 	cfg.exposes = specs
 	// The core is the only side that lives long enough to ask: the launcher has
-	// exec'd into this process and is gone. Detached on purpose — the session
+	// exec'd into this process and is gone. Detached on purpose - the session
 	// never waits on it, and what it learns is for the NEXT launch.
 	go backgroundUpdateCheck(cfg)
 	cfg.session = newRunSession(cfg)

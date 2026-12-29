@@ -17,8 +17,8 @@ import (
 // drops a PID marker carrying its cluster key under graftDir; the global
 // datapath owner (daemon / SYSTEM service) counts the LIVE ones to know which
 // clusters are active and when to shut down. A file registry (not a pipe)
-// lets a client register WITHOUT elevation, and liveness is checked — not just
-// presence — so a client killed with -9 never wedges the count (the exact
+// lets a client register WITHOUT elevation, and liveness is checked - not just
+// presence - so a client killed with -9 never wedges the count (the exact
 // "kill and relaunch 10×/h" case). Linux needs none of this: each launch owns
 // its private datapath via its mount namespace.
 
@@ -35,7 +35,7 @@ func RegisterClient(key string, pid int, keyFile string) func() {
 	}
 	marker := filepath.Join(dir, strconv.Itoa(pid))
 	// The marker carries the cluster key, so the multicluster router can go the
-	// OTHER way — PID → cluster — by reading it (clusterForPID). Harmless to the
+	// OTHER way - PID → cluster - by reading it (clusterForPID). Harmless to the
 	// single-cluster daemon, which only reads the marker's NAME (the pid).
 	if os.WriteFile(marker, []byte(key), 0o644) != nil {
 		return func() {}
@@ -270,8 +270,8 @@ func LiveClients(key string) int {
 
 // ActiveClusters returns the keys of clusters that currently have at least one
 // live client, read from the per-cluster client dirs. The global datapath
-// owner reconciles its tunnel set against this — open a tunnel for each active
-// cluster, close the rest — so the registry doubles as the IPC: a `plug -p X`
+// owner reconciles its tunnel set against this - open a tunnel for each active
+// cluster, close the rest - so the registry doubles as the IPC: a `plug -p X`
 // just registers, and cluster X is discovered. Stale markers are reaped on the
 // way.
 func ActiveClusters() []string {

@@ -27,7 +27,7 @@ func TestNoneNeverChecks(t *testing.T) {
 }
 
 // Someone who runs plug fifty times before lunch must not hit a registry fifty
-// times — that is what makes the check acceptable in the first place.
+// times - that is what makes the check acceptable in the first place.
 func TestCheckIsRateLimitedToOncePerDay(t *testing.T) {
 	now := time.Now()
 	cases := []struct {
@@ -59,7 +59,7 @@ func TestUnsetOrGarbagePolicyIsNotify(t *testing.T) {
 	}
 	for _, in := range updateModes {
 		if got := normalizeUpdateMode(in); got != in {
-			t.Errorf("normalizeUpdateMode(%q) = %q — a valid mode must survive", in, got)
+			t.Errorf("normalizeUpdateMode(%q) = %q - a valid mode must survive", in, got)
 		}
 	}
 }
@@ -127,7 +127,7 @@ func TestAbsentStateReadsAsNeverChecked(t *testing.T) {
 	}
 }
 
-// Writing a setting must not cost the profile anything else it holds — comments
+// Writing a setting must not cost the profile anything else it holds - comments
 // included, and keys this version has never heard of.
 func TestSettingAPolicyPreservesTheRestOfTheProfile(t *testing.T) {
 	isolateHome(t)
@@ -169,7 +169,7 @@ func TestSettingAPolicyPreservesTheRestOfTheProfile(t *testing.T) {
 	}
 }
 
-// The check asks the tunnel channel, where `version` does not exist — it lives
+// The check asks the tunnel channel, where `version` does not exist - it lives
 // on the DOWNLOAD channel (the `get` user's ForceCommand). Asking for it there
 // made the agent answer `error: unknown command "version"`, probeUpdate gave up
 // on its first step, and NOTHING was ever recorded: the feature shipped in
@@ -187,7 +187,7 @@ func TestInfoCarriesBothVersionAndImage(t *testing.T) {
 		}
 	}
 	if before != "2.9.0" {
-		t.Errorf("version = %q, want 2.9.0 — parsed from info, never from a `version` verb", before)
+		t.Errorf("version = %q, want 2.9.0 - parsed from info, never from a `version` verb", before)
 	}
 	if img == "" || !strings.HasPrefix(img, "softwarity/plug:") {
 		t.Errorf("image = %q, want the pinned reference", img)
@@ -214,7 +214,7 @@ func TestTheCheckAsksForMoreRoomThanUpdate(t *testing.T) {
 
 // Two different findings reach the notice through one string, and wording them
 // the same is the trap: "update available: vlatest" is nonsense. A release has a
-// number to announce; a moving tag has none — only different bytes behind the
+// number to announce; a moving tag has none - only different bytes behind the
 // same name.
 func TestTheNoticeTellsAReleaseFromAMovedTag(t *testing.T) {
 	rel := updateNotice("2.9.4")
@@ -222,13 +222,13 @@ func TestTheNoticeTellsAReleaseFromAMovedTag(t *testing.T) {
 		t.Errorf("release notice = %q, want the version in it", rel)
 	}
 	if strings.Contains(rel, "points at a different image") {
-		t.Errorf("release notice = %q — that is the moving-tag wording", rel)
+		t.Errorf("release notice = %q - that is the moving-tag wording", rel)
 	}
 
 	for _, tag := range []string{"latest", "main", "feat-09"} {
 		m := updateNotice(tag)
 		if strings.Contains(m, "v"+tag) {
-			t.Errorf("moving-tag notice = %q — a tag is not a version", m)
+			t.Errorf("moving-tag notice = %q - a tag is not a version", m)
 		}
 		if !strings.Contains(m, tag) || !strings.Contains(m, "different image") {
 			t.Errorf("moving-tag notice = %q, want it to name the tag and say the image moved", m)
@@ -262,19 +262,19 @@ func TestAMovingTagIsRecognisedAndItsDigestReadable(t *testing.T) {
 	}
 }
 
-// The prompt interrupts a command the user typed and wants to run — unlike
+// The prompt interrupts a command the user typed and wants to run - unlike
 // askToStop, which interrupts someone already deciding something. Minutes there,
 // seconds here.
 func TestTheUpdatePromptGivesUpInSeconds(t *testing.T) {
 	if offerUpdateDeadline > 30*time.Second {
-		t.Errorf("offerUpdateDeadline = %s — too long to sit in front of a command someone typed", offerUpdateDeadline)
+		t.Errorf("offerUpdateDeadline = %s - too long to sit in front of a command someone typed", offerUpdateDeadline)
 	}
 	if offerUpdateDeadline >= askToStopDeadline {
 		t.Errorf("offerUpdateDeadline (%s) must be well under askToStopDeadline (%s): "+
 			"one interrupts a decision, the other interrupts work", offerUpdateDeadline, askToStopDeadline)
 	}
 	if offerUpdateDeadline < 5*time.Second {
-		t.Errorf("offerUpdateDeadline = %s — not enough time to read the line and answer", offerUpdateDeadline)
+		t.Errorf("offerUpdateDeadline = %s - not enough time to read the line and answer", offerUpdateDeadline)
 	}
 }
 
@@ -288,7 +288,7 @@ func TestNoTerminalMeansNoPrompt(t *testing.T) {
 }
 
 // The fallback's contract, tested where it matters: what the agent's one line
-// means. Anything that is not an explicit "available <tag>" must yield "" —
+// means. Anything that is not an explicit "available <tag>" must yield "" -
 // including `unknown command`, which is what an agent too old to know the verb
 // answers. Guessing there would announce an update that nobody can name.
 func TestTheAgentFallbackOnlyTrustsAnExplicitAnswer(t *testing.T) {

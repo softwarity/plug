@@ -10,7 +10,7 @@ import (
 // Where the cached cores live on macOS, and why it is not under $HOME.
 //
 // Here the launcher is setuid root and does NOT drop privilege before running
-// the core — applyPrivDrop exists for YOUR command, one level further down, not
+// the core - applyPrivDrop exists for YOUR command, one level further down, not
 // for this. The core therefore runs as root. A store the user can write is a
 // store the user can hand root a different binary from, and "the user" includes
 // anything running as them.
@@ -22,8 +22,8 @@ import (
 var versionsDir = func() string { return "/var/db/plug/versions" }
 
 // legacyVersionsDir is where they used to live. prune, doctor and uninstall
-// empty it: a cached core is disposable — re-downloaded on demand and verified
-// on every launch — so there is nothing to migrate, only something not to leave
+// empty it: a cached core is disposable - re-downloaded on demand and verified
+// on every launch - so there is nothing to migrate, only something not to leave
 // behind for a `prune` that no longer looks there.
 func legacyVersionsDir() string { return filepath.Join(plugDir(), "versions") }
 

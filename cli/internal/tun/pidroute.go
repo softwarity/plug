@@ -46,8 +46,8 @@ type pidRouter struct {
 	// startOf returns pid's creation stamp (per-OS unit, monotonic within a boot).
 	// The walk uses it to reject a recycled PID: a parent cannot have started AFTER
 	// its child, so a younger "ancestor" is a stale number, not a real forebear.
-	// Absent ⇒ refuse (in doubt, no route). This matters most on Windows, which —
-	// unlike unix — does not re-parent orphans, so a dead parent's PID lingers in
+	// Absent ⇒ refuse (in doubt, no route). This matters most on Windows, which -
+	// unlike unix - does not re-parent orphans, so a dead parent's PID lingers in
 	// the child and may already name a younger, unrelated process.
 	startOf func(pid int) (int64, bool)
 
@@ -112,14 +112,14 @@ func (c *pidCache) put(pid int, start int64, key string) {
 	c.m[pid] = cachedRoute{start: start, key: key}
 }
 
-// maxAncestry bounds the parent-chain walk — a guard against a cycle or a runaway
+// maxAncestry bounds the parent-chain walk - a guard against a cycle or a runaway
 // chain; real ancestries (shell → plug → app → child) are only a few hops.
 const maxAncestry = 64
 
 func (r pidRouter) route(f flow) (string, bool) {
 	pid, ok := r.pidForConn(f)
 	if !ok {
-		return "", false // socket vanished or unattributable — refuse
+		return "", false // socket vanished or unattributable - refuse
 	}
 	if r.seen == nil {
 		return walkToCluster(pid, r.ppidOf, r.startOf, r.clusterForPID)
@@ -142,13 +142,13 @@ func (r pidRouter) route(f flow) (string, bool) {
 }
 
 // walkToCluster climbs pid's ancestry until an ancestor is a registered launcher
-// and returns its cluster. Pure — the injected funcs make it fully testable. It
+// and returns its cluster. Pure - the injected funcs make it fully testable. It
 // refuses (ok=false) rather than guessing at init (pid<=1), on a broken or
 // self-referential chain, or after maxAncestry hops.
 //
 // It also refuses a TEMPORALLY IMPOSSIBLE chain: startOf stamps each hop, and a
 // parent that started after its child is a recycled PID (same number, new,
-// unrelated process), not a real forebear — so a younger ancestor aborts the walk
+// unrelated process), not a real forebear - so a younger ancestor aborts the walk
 // instead of misrouting the flow to whatever cluster that stranger belongs to.
 // prev seeds at +inf so the origin itself is never rejected; a hop with no stamp
 // refuses (in doubt, no route).

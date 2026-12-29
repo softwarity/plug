@@ -3,7 +3,6 @@
 package tun
 
 import (
-	"os"
 	"os/exec"
 	"syscall"
 )
@@ -16,11 +15,13 @@ import (
 func runChild(cmdArgs []string, privResolv string) (int, error) {
 	var child *exec.Cmd
 	if privResolv != "" {
-		self, err := os.Executable()
-		if err != nil {
-			self = "/proc/self/exe"
-		}
-		child = exec.Command(self, append([]string{NsShimVerb, privResolv}, cmdArgs...)...)
+		// /proc/self/exe, never the path of this binary: the core runs from a
+		// descriptor the launcher verified (coreexec_linux.go), precisely so
+		// that what sits at its path in the store, which the user can write,
+		// is never what runs. Asking the OS for that path and executing it
+		// here, capabilities in hand, was the same gap one exec later.
+		// /proc/self/exe is the running image itself, whatever the path holds.
+		child = exec.Command("/proc/self/exe", append([]string{NsShimVerb, privResolv}, cmdArgs...)...)
 		child.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS}
 	} else {
 		// No private resolv.conf to bind, so no re-exec through NsShimVerb - and
@@ -41,6 +42,7 @@ func runChild(cmdArgs []string, privResolv string) (int, error) {
 		// done.
 		clearAmbientCaps()
 		child = exec.Command(cmdArgs[0], cmdArgs[1:]...)
+		child.Env = CommandEnviron(nil)
 	}
 	return waitChild(child)
 }

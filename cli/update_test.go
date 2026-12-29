@@ -10,8 +10,8 @@ import (
 
 func TestUpdateWord(t *testing.T) {
 	cases := map[string]string{
-		"updating service plug — rolling":                    "updating",
-		"current v2.2.0 — image softwarity/plug:2 unchanged": "current",
+		"updating service plug - rolling":                    "updating",
+		"current v2.2.0 - image softwarity/plug:2 unchanged": "current",
 		"error: unknown command \"self-update\"":             "error:",
 		"":                                                   "",
 	}
@@ -28,7 +28,7 @@ func TestMaxCachedRelease(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home) // what os.UserHomeDir reads on Windows
-	// The store is per-OS now — on macOS it sits outside $HOME, because the core
+	// The store is per-OS now - on macOS it sits outside $HOME, because the core
 	// is run as root there. Point it at the temp dir rather than rebuilding a
 	// path that is no longer the same on every platform.
 	store := filepath.Join(home, "store")
@@ -76,19 +76,19 @@ func TestReplaceBinary(t *testing.T) {
 
 // The agent's reply is a protocol: its FIRST WORD is the verdict cmdUpdate
 // switches on. The agent and the CLI are separate binaries on separate release
-// trains, so pin the exact sentences the agent produces — a reworded reply that
+// trains, so pin the exact sentences the agent produces - a reworded reply that
 // no longer starts with a known verdict falls through to the "unknown command"
 // branch and reports an upgrade that did happen as a failure.
 func TestUpdateWordOnAgentReplies(t *testing.T) {
 	for _, c := range []struct{ reply, want string }{
 		// Swarm / k8s: a retarget or a re-resolve was triggered.
 		{"updating service shop_plug - moving the deployment from softwarity/plug:2.3.0 to softwarity/plug:2.4.0, and the task rolls", "updating"},
-		{"updating deployment plug (namespace plug) — re-resolving the moving tag softwarity/plug:latest", "updating"},
+		{"updating deployment plug (namespace plug) - re-resolving the moving tag softwarity/plug:latest", "updating"},
 		// Already newest: answered without rolling anything.
-		{"current v2.4.0 — already the newest release published for softwarity/plug:2.4.0", "current"},
-		{"current v2.4.0 — image softwarity/plug:latest unchanged", "current"},
+		{"current v2.4.0 - already the newest release published for softwarity/plug:2.4.0", "current"},
+		{"current v2.4.0 - image softwarity/plug:latest unchanged", "current"},
 		// Compose: the image is local, the recreate is the caller's move.
-		{"pulled softwarity/plug:2.4.0 — moving the deployment from softwarity/plug:2.3.0 to softwarity/plug:2.4.0; the agent cannot recreate its own container: set the plug service's image to softwarity/plug:2.4.0 in your compose file, then: docker compose up -d plug", "pulled"},
+		{"pulled softwarity/plug:2.4.0 - moving the deployment from softwarity/plug:2.3.0 to softwarity/plug:2.4.0; the agent cannot recreate its own container: set the plug service's image to softwarity/plug:2.4.0 in your compose file, then: docker compose up -d plug", "pulled"},
 		{"error: the agent's node is not a swarm manager - from one, run: docker service update --image softwarity/plug:2.4.0 shop_plug", "error:"},
 	} {
 		if got := updateWord(c.reply); got != c.want {

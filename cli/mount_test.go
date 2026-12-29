@@ -84,7 +84,7 @@ func TestParseMountReply(t *testing.T) {
 	if err != nil || r.host != "10.0.1.7" || r.port != "445" || r.share != "vol" || r.user != "plug" {
 		t.Fatalf("%+v %v", r, err)
 	}
-	if _, err := parseMountReply("error: \"web\" has no volume \"x\" — it mounts: /data (volume d)"); err == nil || !strings.HasPrefix(err.Error(), "\"web\" has no volume") {
+	if _, err := parseMountReply("error: \"web\" has no volume \"x\" - it mounts: /data (volume d)"); err == nil || !strings.HasPrefix(err.Error(), "\"web\" has no volume") {
 		t.Fatalf("an agent error is the error: %v", err)
 	}
 	if _, err := parseMountReply("mounted host=1.2.3.4"); err == nil {

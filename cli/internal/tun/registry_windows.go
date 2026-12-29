@@ -35,7 +35,7 @@ func lockRegistry(key string) func() {
 }
 
 // processAlive reports whether pid is a live process. Windows has no zombies,
-// so OpenProcess succeeding + STILL_ACTIVE is enough. Liveness only — identity
+// so OpenProcess succeeding + STILL_ACTIVE is enough. Liveness only - identity
 // (a recycled PID) is the router walk's job (procStart), not this. The shared
 // registry logic lives in registry.go.
 func processAlive(pid int) bool {

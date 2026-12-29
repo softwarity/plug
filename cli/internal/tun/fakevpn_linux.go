@@ -16,7 +16,7 @@ import (
 
 // probeResolverAddr is where the fake VPN's resolver answers. TEST-NET-2
 // (RFC 5737): assigned to nobody and routed nowhere, so putting it on lo cannot
-// shadow a network this machine is on — and it is deliberately NOT a loopback
+// shadow a network this machine is on - and it is deliberately NOT a loopback
 // address, because a real VPN never announces one.
 const probeResolverAddr = "198.51.100.53"
 
@@ -36,7 +36,7 @@ const probeLink = "plugvpn0"
 
 // newVPNRig fakes a VPN the way Linux sees one: nameservers appearing in the file
 // plug follows. It redirects that file to a temporary one rather than rewriting
-// the machine's own — see resolvPath. What that trades away is the assertion that
+// the machine's own - see resolvPath. What that trades away is the assertion that
 // the production path is /etc/resolv.conf; the check below buys it back the only
 // way that stays safe, by reading the real thing before stepping aside.
 //
@@ -45,11 +45,11 @@ const probeLink = "plugvpn0"
 // the machine's resolv.conf never shows.
 func newVPNRig(original []string, _ string, log logfn) (*vpnRig, error) {
 	if len(original) == 0 {
-		return nil, fmt.Errorf("%s lists no nameserver — there is nothing to come back to, "+
+		return nil, fmt.Errorf("%s lists no nameserver - there is nothing to come back to, "+
 			"so the probe cannot test the VPN going away", resolvFile())
 	}
 	if got := resolvNameservers(); len(got) == 0 {
-		return nil, fmt.Errorf("%s is unreadable or lists no nameserver — that is the file plug "+
+		return nil, fmt.Errorf("%s is unreadable or lists no nameserver - that is the file plug "+
 			"follows on Linux, so the probe would be testing a path production does not use", resolvFile())
 	}
 
@@ -70,7 +70,7 @@ func newVPNRig(original []string, _ string, log logfn) (*vpnRig, error) {
 			return nil, fmt.Errorf("create the fake VPN's link %s: %w", probeLink, err)
 		}
 		dropLink = func() {
-			_ = exec.Command(resolvectl, "revert", probeLink).Run()
+			_ = HelperCommand(resolvectl, "revert", probeLink).Run()
 			if err := delLink(probeLink); err != nil {
 				log.f("vpn probe: WARNING link %s left behind: %v", probeLink, err)
 			}
@@ -122,7 +122,7 @@ func newVPNRig(original []string, _ string, log logfn) (*vpnRig, error) {
 		announce:     func() error { return write([]string{probeResolverAddr}) },
 		restore:      func() error { return write(original) },
 		close: func() {
-			setResolvFile(real) // production path first — nothing below may leave it redirected
+			setResolvFile(real) // production path first - nothing below may leave it redirected
 			_ = os.Remove(tmp)
 			dropAddr()
 		},
@@ -167,7 +167,7 @@ func resolvedScopes(original []string) (string, bool) {
 }
 
 func runResolvectl(resolvectl string, args ...string) error {
-	if out, err := exec.Command(resolvectl, args...).CombinedOutput(); err != nil {
+	if out, err := HelperCommand(resolvectl, args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("resolvectl %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return nil

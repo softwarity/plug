@@ -281,3 +281,169 @@ func TestDotfileProfileIsWrittenThroughItsLink(t *testing.T) {
 		t.Fatalf("dotfile: %q", got)
 	}
 }
+
+// The write that created a file as root outside the user's tree: a symlink at
+// the entry, pointing at a file that does not exist. A write by path went
+// through it and made the target. Here the entry is replaced, and nothing is
+// created where the link pointed. Would have caught: os.WriteFile on the path
+// after a guard that had nothing to judge.
+func TestAWriteNeverGoesThroughALinkAtTheEntry(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "created-as-root")
+	if err := os.Symlink(outside, filepath.Join(dir, "web")); err != nil {
+		t.Skipf("no symlink here: %v", err)
+	}
+	var chowned []int
+	d := asRoot(t, dir, &chowned)
+	if err := d.writeBytes("web", []byte("pid = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(outside); err == nil {
+		t.Fatal("the write went through the link and created its target")
+	}
+	fi, err := os.Lstat(filepath.Join(dir, "web"))
+	if err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("the entry must now be the record itself: %v %v", fi, err)
+	}
+	if got := readText(t, filepath.Join(dir, "web")); got != "pid = 1\n" {
+		t.Fatalf("record: %q", got)
+	}
+	if len(chowned) != 2 {
+		t.Fatalf("the record must be handed to the user, got chown calls %v", chowned)
+	}
+}
+
+// The mode asked for is the mode the file has, whatever the umask made of the
+// temporary one: a public key is read by other tools, a private one by nobody.
+func TestWriteBytesGivesTheFileItsMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix mode bits")
+	}
+	dir := t.TempDir()
+	d := mine(t, dir)
+	for name, mode := range map[string]fs.FileMode{"id": 0o600, "id.pub": 0o644} {
+		if err := d.writeBytes(name, []byte("x"), mode); err != nil {
+			t.Fatal(err)
+		}
+		fi, err := os.Stat(filepath.Join(dir, name))
+		if err != nil || fi.Mode().Perm() != mode {
+			t.Fatalf("%s: mode %v, want %v (%v)", name, fi.Mode().Perm(), mode, err)
+		}
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 2 {
+		t.Fatalf("a temporary file was left behind: %v", entries)
+	}
+}
+
+// Missing directories are created one inside the other, each handed to the
+// user on its descriptor: MkdirAll as root left them root's, and the user
+// could then neither clean nor write their own ~/.plug.
+func TestOpenUserDirCreatesTheMissingDirectoriesAsTheUsers(t *testing.T) {
+	home := t.TempDir()
+	const me = 501
+	var chowned []int
+	owner := func(fi fs.FileInfo) (int, uint64, bool) { return me, 1, true }
+	chown := func(_ *os.File, uid, gid int) error { chowned = append(chowned, uid, gid); return nil }
+	d, err := openUserDirAs(filepath.Join(home, ".plug", "served"), 0o700, me, 20, true, owner, chown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if fi, err := os.Stat(filepath.Join(home, ".plug", "served")); err != nil || !fi.IsDir() {
+		t.Fatalf("the directory was not created: %v", err)
+	}
+	if want := []int{me, 20, me, 20}; len(chowned) != 4 || chowned[0] != want[0] || chowned[3] != want[3] {
+		t.Fatalf("each directory plug created must be handed to the user, got chown calls %v", chowned)
+	}
+	// Asked not to create, a missing directory is an absence and nothing more.
+	if _, err := openUserDirAs(filepath.Join(home, "absent", "served"), 0, me, 20, true, owner, chown); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("mkdir 0 must create nothing and say so: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "absent")); err == nil {
+		t.Fatal("a directory was created although none was asked for")
+	}
+}
+
+// A directory that is not the user's is refused where it is opened, however
+// the path got there: ~/.plug/served swapped for a link into a system
+// directory, between the write of a record and its removal hours later, would
+// otherwise have plug unlink a file of that name there, as root. Would have
+// caught: os.Remove on the path.
+func TestADirectoryThatIsNotTheUsersIsNeverWrittenNorEmptied(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("plug holds no privilege over the user's files there: the kernel judges")
+	}
+	base := t.TempDir()
+	system := filepath.Join(base, "system")
+	if err := os.MkdirAll(system, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(system, "hosts"), "the system's own\n")
+	plug := filepath.Join(base, "home", ".plug")
+	if err := os.MkdirAll(plug, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	served := filepath.Join(plug, "served")
+	if err := os.Symlink(system, served); err != nil {
+		t.Skipf("no symlink here: %v", err)
+	}
+	const me = 501
+	// The user owns their home; the directory the link lands in is root's.
+	owner := func(fi fs.FileInfo) (int, uint64, bool) {
+		if os.SameFile(fi, mustStat(t, system)) {
+			return 0, 1, true
+		}
+		return me, 1, true
+	}
+	chown := func(*os.File, int, int) error { return nil }
+	for _, mkdir := range []fs.FileMode{0, 0o700} {
+		d, err := openUserDirAs(served, mkdir, me, 20, true, owner, chown)
+		if err == nil {
+			d.Close()
+			t.Fatalf("a directory owned by root was opened for a privileged write (mkdir %v)", mkdir)
+		}
+	}
+	if got := readText(t, filepath.Join(system, "hosts")); got != "the system's own\n" {
+		t.Fatalf("the system's file was touched: %q", got)
+	}
+}
+
+func mustStat(t *testing.T, path string) fs.FileInfo {
+	t.Helper()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi
+}
+
+// A profile, a configuration, kept as a dotfile elsewhere: the link is
+// followed to the NAME it lands on, and the write replaces that name in its
+// own directory. The link stays a link and the dotfile stays the file.
+func TestLinkLandingNamesWhereAWriteThroughTheLinkGoes(t *testing.T) {
+	dir := t.TempDir()
+	dotfiles := filepath.Join(dir, "dotfiles")
+	if err := os.MkdirAll(dotfiles, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(dotfiles, "prod.conf")
+	link := filepath.Join(dir, "prod.conf")
+	if err := os.Symlink(filepath.Join("dotfiles", "prod.conf"), link); err != nil {
+		t.Skipf("no symlink here: %v", err)
+	}
+	if got := linkLanding(link); got != real {
+		t.Fatalf("landing of a relative link: %s, want %s", got, real)
+	}
+	if got := linkLanding(real); got != real {
+		t.Fatalf("a path that is no link lands on itself: %s", got)
+	}
+	if err := writeUserFile(linkLanding(link), []byte("host = a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+		t.Fatal("the link was replaced by a copy: the dotfile is no longer the profile")
+	}
+	if got := readText(t, real); got != "host = a\n" {
+		t.Fatalf("the dotfile: %q", got)
+	}
+}

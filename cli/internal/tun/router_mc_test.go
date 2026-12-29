@@ -55,7 +55,7 @@ func TestMultiDialSelf(t *testing.T) {
 // TestMultiDialRefuses: with ≥2 clusters, a source port owned by no registered
 // launcher is refused (RST), never mis-routed.
 func TestMultiDialRefuses(t *testing.T) {
-	graftDir = t.TempDir() // empty registry — nothing is a launcher
+	graftDir = t.TempDir() // empty registry - nothing is a launcher
 	ct := NewClusterTransports()
 	ct.Set("hostA:2222", loopbackDialer{addr: "A"})
 	ct.Set("hostB:2222", loopbackDialer{addr: "B"}) // ≥2 → attribution required
@@ -69,7 +69,7 @@ func TestMultiDialRefuses(t *testing.T) {
 }
 
 // TestMultiDialSoleTransparent: a SINGLE active cluster routes transparently with
-// no attribution — the mono-cluster non-regression (a detached child still works).
+// no attribution - the mono-cluster non-regression (a detached child still works).
 func TestMultiDialSoleTransparent(t *testing.T) {
 	graftDir = t.TempDir() // no launcher registered at all
 	ct := NewClusterTransports()

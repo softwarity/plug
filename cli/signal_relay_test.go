@@ -12,7 +12,7 @@ import (
 )
 
 // TestChildSignalRelay pins the Ctrl-C contract: SIGINT is NOT re-sent to the
-// child — the kernel already delivers a terminal Ctrl-C to the whole
+// child - the kernel already delivers a terminal Ctrl-C to the whole
 // foreground group, and the resend made dev servers see a double SIGINT and
 // force-quit without restoring the tty (arrow keys then echoed ^[[A in the
 // shell). A TARGETED SIGTERM at plug alone is not group-delivered, so that
@@ -42,7 +42,7 @@ func TestChildSignalRelay(t *testing.T) {
 	syscall.Kill(os.Getpid(), syscall.SIGINT)
 	time.Sleep(300 * time.Millisecond)
 
-	// Targeted SIGTERM: relayed — the child's handler logs it and exits 0.
+	// Targeted SIGTERM: relayed - the child's handler logs it and exits 0.
 	syscall.Kill(os.Getpid(), syscall.SIGTERM)
 	select {
 	case code := <-done:
@@ -54,7 +54,7 @@ func TestChildSignalRelay(t *testing.T) {
 	}
 	b, _ := os.ReadFile(log)
 	if strings.Contains(string(b), "INT") {
-		t.Fatalf("the child saw a relayed SIGINT — a terminal Ctrl-C would be doubled:\n%s", b)
+		t.Fatalf("the child saw a relayed SIGINT - a terminal Ctrl-C would be doubled:\n%s", b)
 	}
 	if !strings.Contains(string(b), "TERM") {
 		t.Fatalf("the child never saw the relayed SIGTERM:\n%s", b)

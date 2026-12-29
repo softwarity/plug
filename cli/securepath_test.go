@@ -6,7 +6,7 @@ import (
 )
 
 // plug narrows its own $PATH when privileged, but the command you launch must
-// keep yours — otherwise `plug -s … npm run dev` stops finding npm.
+// keep yours - otherwise `plug -s … npm run dev` stops finding npm.
 func TestWithUserPathRestoresTheHumansPath(t *testing.T) {
 	saved := userPath
 	userPath = "/home/me/.nvm/versions/node/v22/bin:/usr/local/bin"
@@ -38,7 +38,7 @@ func TestWithUserPathRestoresTheHumansPath(t *testing.T) {
 
 // The launcher execs the core with this env, and the core captures $PATH at
 // init as "the human's". Handing it the narrowed one silently breaks every
-// command that lives outside the system directories — the whole launcher/core
+// command that lives outside the system directories - the whole launcher/core
 // path, i.e. any session whose agent version differs from the launcher's.
 func TestCoreEnvHandsTheCoreTheHumansPath(t *testing.T) {
 	saved := userPath

@@ -1,12 +1,12 @@
 package main
 
 // A session that serves a name records itself under ~/.plug/served, so the NEXT
-// session — the one the agent refuses because the name is taken — can say WHO
+// session - the one the agent refuses because the name is taken - can say WHO
 // holds it, and offer to stop it.
 //
 // The agent is the authority on whether a name is held: it answers from the
 // lease, and a lease only refuses while the holder's forward still answers. What
-// the agent cannot know is WHICH local process that is — and that is the whole
+// the agent cannot know is WHICH local process that is - and that is the whole
 // problem, because closing an editor takes its terminal panes away without
 // killing what ran in them. The holder is then alive, invisible, and reachable
 // by no window: the state that reads as a "ghost session".
@@ -16,6 +16,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,7 +32,7 @@ func servedDir() string { return filepath.Join(plugDir(), "served") }
 // servedRecord is what a session leaves behind about the name it serves.
 type servedRecord struct {
 	pid  int
-	port string // the agent-side port it holds the name on — its identity
+	port string // the agent-side port it holds the name on - its identity
 	dir  string
 	cmd  string
 	age  time.Duration
@@ -55,12 +56,25 @@ type servedPort struct{ cluster, local string }
 
 // markServed records this process as the one serving name on agentPort, and
 // returns the cleanup that forgets it.
+//
+// The record is the user's file, written while the launcher may hold root: it
+// goes through the store every such write goes through (openUserDir), and so
+// does its removal. A directory that is not the user's costs the record, said
+// once, and not the session: this used to end the run, with the name already
+// taken in the cluster.
 func markServed(name, agentPort string, cmdArgs []string, at servedAt) func() {
 	path := filepath.Join(servedDir(), name) // name is a validated DNS label
-	guardUserPath(path)
-	if ensurePlugDir() != nil || os.MkdirAll(servedDir(), 0o700) != nil {
+	if err := writeServed(path, agentPort, cmdArgs, at); err != nil {
+		var foreign *foreignPath
+		if errors.As(err, &foreign) {
+			info("this session is not recorded under %s, so plug doctor will not list it: %v", servedDir(), err)
+		}
 		return func() {}
 	}
+	return func() { _ = removeUserFile(path) }
+}
+
+func writeServed(path, agentPort string, cmdArgs []string, at servedAt) error {
 	cwd, _ := os.Getwd()
 	body := fmt.Sprintf("pid = %d\nport = %s\ndir = %s\ncmd = %s\n",
 		os.Getpid(), agentPort, cwd, redactSecrets(strings.Join(cmdArgs, " ")))
@@ -71,13 +85,7 @@ func markServed(name, agentPort string, cmdArgs []string, at servedAt) func() {
 		}
 		body += fmt.Sprintf("cluster = %s\nprofile = %s\nports = %s\n", at.cluster, at.profile, strings.Join(pairs, ","))
 	}
-	if os.WriteFile(path, []byte(body), 0o600) != nil {
-		return func() {}
-	}
-	// Written as euid 0 by the setuid helper — hand it back, like the core cache.
-	chownToUser(servedDir())
-	chownToUser(path)
-	return func() { _ = os.Remove(path) }
+	return writeUserFile(path, []byte(body), 0o600)
 }
 
 // remarkServed rewrites a live session's record after a re-arm gave its name a
@@ -90,10 +98,15 @@ func markServed(name, agentPort string, cmdArgs []string, at servedAt) func() {
 // file, so the one it returns here is not needed.
 func remarkServed(name, agentPort string, cmdArgs []string, at servedAt) {
 	path := filepath.Join(servedDir(), name)
-	fi, err := os.Stat(path)
-	markServed(name, agentPort, cmdArgs, at)
-	if err == nil {
-		_ = os.Chtimes(path, fi.ModTime(), fi.ModTime())
+	d, err := openUserDir(servedDir(), 0)
+	if err != nil {
+		_ = writeServed(path, agentPort, cmdArgs, at)
+		return
+	}
+	defer d.Close()
+	fi, statErr := d.root.Lstat(name)
+	if writeServed(path, agentPort, cmdArgs, at) == nil && statErr == nil {
+		_ = d.root.Chtimes(name, fi.ModTime(), fi.ModTime())
 	}
 }
 
@@ -113,7 +126,7 @@ func redactSecrets(cmd string) string {
 
 // servedHolder reads what this machine recorded about name, or nil when there is
 // nothing to say: no record, or a record whose process is gone. A leftover
-// record is worse than silence — PIDs get reused, and what we do with this is
+// record is worse than silence - PIDs get reused, and what we do with this is
 // offer to kill it.
 func servedHolder(name string) *servedRecord {
 	// Read as the user's, on the descriptor: what this record leads to is a
@@ -244,7 +257,7 @@ func holderVerdict(name, refusal string, local *servedRecord, myAddr string) str
 
 // heldPortRe pulls the holder's agent port out of the agent's refusal. It is
 // what proves a local record IS the holder rather than a leftover naming a
-// recycled PID — without it, "stop it?" could point at an innocent process.
+// recycled PID - without it, "stop it?" could point at an innocent process.
 func heldPort(msg string) string {
 	const marker = "agent port "
 	i := strings.Index(msg, marker)
@@ -260,24 +273,24 @@ func heldPort(msg string) string {
 }
 
 // holderIsOurs reports whether the session the agent refused us for is the one
-// this machine recorded — the check that makes stopping it safe to OFFER.
+// this machine recorded - the check that makes stopping it safe to OFFER.
 //
 // Identity is the agent port: the refusal names the port the holder serves on,
 // and the record names the port we served on. Equal means it IS that session.
-// Without this a stale record — a session killed with -9, never cleaned up —
+// Without this a stale record - a session killed with -9, never cleaned up -
 // would put an innocent process behind the question, since the OS reuses PIDs.
 // An agent too old to name a port simply never gets the offer.
 func holderIsOurs(r *servedRecord, refusal string) bool {
 	return r != nil && r.port != "" && r.port == heldPort(refusal)
 }
 
-// askToStop asks whether to stop the holder. No terminal — a script, a CI job,
-// a detached run — means no question and no kill: a prompt nobody can answer
+// askToStop asks whether to stop the holder. No terminal - a script, a CI job,
+// a detached run - means no question and no kill: a prompt nobody can answer
 // blocks the session for ever, which is far worse than the refusal it replaces.
 //
 // Being able to OPEN the terminal device is not the test. On Windows, CONIN$
 // opens quite happily in a CI job with no console attached, and the read that
-// follows never returns — 16 minutes of a Windows e2e leg went that way before
+// follows never returns - 16 minutes of a Windows e2e leg went that way before
 // this was written. Ask the OS whether stdin IS a terminal, which is the real
 // question (openTerminal does, for every prompt plug has), and keep a backstop
 // deadline for any context neither of us thought of: an unanswered question
@@ -308,7 +321,7 @@ func askToStopOnTerminal(r *servedRecord) bool {
 	case a := <-answer:
 		return a == "" || a == "y" || a == "yes" || a == "o" || a == "oui"
 	case <-time.After(askToStopDeadline):
-		fmt.Fprintln(os.Stderr, "\n[plug] no answer — leaving that session alone")
+		fmt.Fprintln(os.Stderr, "\n[plug] no answer - leaving that session alone")
 		return false
 	}
 }
@@ -340,7 +353,7 @@ var (
 // stopHolder asks the holder to stop and waits for it to let the name go.
 //
 // SIGTERM, never SIGKILL: plug relays it to the command, then runs its teardown
-// — which is what releases the name AND restores whatever the session parked. A
+// - which is what releases the name AND restores whatever the session parked. A
 // killed session would leave both behind.
 func stopHolder(r *servedRecord) error {
 	// The record named a PID and the person said yes to it. Neither proves the

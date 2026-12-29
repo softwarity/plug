@@ -36,7 +36,7 @@ func TestPruneKeepsWhatAgentsRunAndDropsTheRest(t *testing.T) {
 }
 
 // An agent may run a version that is not cached here (never connected since its
-// update) — that must not confuse the decision, and a fully-active cache prunes
+// update) - that must not confuse the decision, and a fully-active cache prunes
 // nothing.
 func TestPruneWithNothingToDo(t *testing.T) {
 	victims, refusal := pruneVictims([]string{"2.8.0"}, map[string]bool{"2.8.0": true, "2.9.0": true})

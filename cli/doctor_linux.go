@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// doctorOS — the Linux-side checks. Linux needs far less: the datapath is
+// doctorOS - the Linux-side checks. Linux needs far less: the datapath is
 // per-launch (private mount namespace, private resolv.conf), so there is no
 // global daemon, no machine-wide resolver to go stale, and no service binary
 // to drift. What can break is the one-time privilege grant on the launcher.
@@ -27,12 +27,12 @@ func doctorOS(add func(check)) {
 		}
 	}
 	add(check{area: "local", name: "system resolver", status: stOK,
-		detail: "per-session resolv.conf (mount namespace) — nothing global to go stale"})
+		detail: "per-session resolv.conf (mount namespace) - nothing global to go stale"})
 
 	doctorDNSForwarding(add)
 }
 
-// doctorSessions — no global registry on Linux (each launch owns its private
+// doctorSessions - no global registry on Linux (each launch owns its private
 // datapath); nothing machine-wide to report.
 func doctorSessions(add func(check)) {
 	add(check{area: "local", name: "sessions", status: stOK,
@@ -41,7 +41,7 @@ func doctorSessions(add func(check)) {
 
 // resolverRestartRemedy: systemd-resolved on most distributions; on a machine
 // without it, the stub is libc reading /etc/resolv.conf and there is nothing to
-// restart — which the wording has to allow for.
+// restart - which the wording has to allow for.
 func resolverRestartRemedy() string {
 	return "sudo resolvectl flush-caches (or restart systemd-resolved); without systemd-resolved, check /etc/resolv.conf"
 }

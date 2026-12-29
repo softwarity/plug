@@ -17,9 +17,9 @@ import (
 //
 //	plug -s web:8080:PORT  npm run dev -- --port={PORT}
 //
-// PORT declares (bare — the third field of a -s can only ever be a port, so
+// PORT declares (bare - the third field of a -s can only ever be a port, so
 // there is nothing to disambiguate), {PORT} references it in the child's argv
-// (braced — argv is free text, and a bare PORT would also match
+// (braced - argv is free text, and a bare PORT would also match
 // --transport=PORTAL).
 //
 // The command line is the ONLY channel: nothing is exported to the child's
@@ -28,14 +28,14 @@ import (
 // overwriting whatever the application already kept under that name.
 //
 // So the two halves are required to match, both ways. A {TOKEN} nobody declared
-// is a typo — left alone the child receives the literal "{PROT}" and binds
+// is a typo - left alone the child receives the literal "{PROT}" and binds
 // something else. A declaration nobody references is the same bug seen from the
 // other end: plug would allocate a port the process never hears about, bind the
 // cluster name to it, and nothing would ever answer.
 
 // portVarName is the token accepted in a -s third field and inside {…}: a letter
 // or underscore, then letters, digits and underscores. Deliberately the shape of
-// an identifier — it reads as a name rather than as a mangled port, and it can't
+// an identifier - it reads as a name rather than as a mangled port, and it can't
 // collide with the digits it stands in for.
 var portVarName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -43,7 +43,7 @@ var portVarName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 var portVarRef = regexp.MustCompile(`\{[A-Za-z_][A-Za-z0-9_]*\}`)
 
 // freeLocalPort asks the OS for a port nobody is listening on. It is released
-// immediately and handed to the child, which binds it a moment later — a window
+// immediately and handed to the child, which binds it a moment later - a window
 // another process could theoretically win. In practice the ephemeral range is
 // wide and the kernel does not hand the same port out twice in a row, and the
 // alternative (holding the socket) can't work: the child needs to bind it
@@ -88,7 +88,7 @@ func resolvePortVars(specs []tunnel.ExposeSpec, cmdArgs []string) ([]tunnel.Expo
 		if s.PortVar == "" {
 			continue
 		}
-		// The same name twice means one port for both mappings — declaring
+		// The same name twice means one port for both mappings - declaring
 		// -s a:80:PORT -s b:81:PORT points two cluster names at one process.
 		port, seen := ports[s.PortVar]
 		if !seen {
@@ -107,13 +107,13 @@ func resolvePortVars(specs []tunnel.ExposeSpec, cmdArgs []string) ([]tunnel.Expo
 		return nil, nil, err
 	}
 	// A name that reached no reference is a port the child will never hear
-	// about — the mapping would be armed and simply never answer. Say so here,
+	// about - the mapping would be armed and simply never answer. Say so here,
 	// where the fix is obvious, rather than leave it to be debugged from the
 	// far end of the cluster.
 	for _, s := range out {
 		if s.PortVar != "" && !used[s.PortVar] {
 			return nil, nil, fmt.Errorf("-s %s:%s:%s names the local port, but {%s} appears nowhere "+
-				"in the command — plug would pick a port your process is never told about.\n"+
+				"in the command - plug would pick a port your process is never told about.\n"+
 				"Pass it: … --port={%s}   (or pin the number: -s %s:%s:<port>)",
 				s.Name, s.ClusterPort, s.PortVar, s.PortVar, s.PortVar, s.Name, s.ClusterPort)
 		}
@@ -124,7 +124,7 @@ func resolvePortVars(specs []tunnel.ExposeSpec, cmdArgs []string) ([]tunnel.Expo
 // substitutePortVars replaces every {NAME} in argv with its port, and reports
 // which names were actually referenced. An unknown {TOKEN} is an error, not a
 // literal: it is either a typo in a name that WAS declared, or a reference to a
-// -s that isn't there — both silent bugs if left to reach the child.
+// -s that isn't there - both silent bugs if left to reach the child.
 func substitutePortVars(cmdArgs []string, ports map[string]string) ([]string, map[string]bool, error) {
 	out := make([]string, len(cmdArgs))
 	used := make(map[string]bool, len(ports))
@@ -142,7 +142,7 @@ func substitutePortVars(cmdArgs []string, ports map[string]string) ([]string, ma
 			return ref
 		})
 		if bad != "" {
-			return nil, nil, fmt.Errorf("{%s} in %q references no -s mapping — declared: %s\n"+
+			return nil, nil, fmt.Errorf("{%s} in %q references no -s mapping - declared: %s\n"+
 				"declare it by naming the local port: -s <name>:<cluster-port>:%s",
 				bad, arg, declaredList(ports), bad)
 		}

@@ -10,7 +10,7 @@ import (
 )
 
 // Remedies are read by someone who already has a problem, and they are the most
-// trusted line plug prints — I followed one of my own for a whole evening while
+// trusted line plug prints - I followed one of my own for a whole evening while
 // it sent a user round in circles, because the docs said one thing and the
 // remedy said another and nothing compared them.
 //
@@ -48,7 +48,7 @@ func allRemedies(t *testing.T) map[string]string {
 		}
 	}
 	if len(out) < 5 {
-		t.Fatalf("only %d remedies found — the extraction is broken, not the code", len(out))
+		t.Fatalf("only %d remedies found - the extraction is broken, not the code", len(out))
 	}
 	return out
 }
@@ -66,10 +66,10 @@ func TestEveryRemedyNamesARealCommand(t *testing.T) {
 		verbs[m[1]] = true
 	}
 	if len(verbs) < 5 {
-		t.Fatalf("only %d verbs parsed from main.go — the extraction is broken", len(verbs))
+		t.Fatalf("only %d verbs parsed from main.go - the extraction is broken", len(verbs))
 	}
 	// "plug" must start a word (not softwarity/plug) and be followed by a VERB,
-	// not by a flag — `plug -p <name>` names an option, and matching it would
+	// not by a flag - `plug -p <name>` names an option, and matching it would
 	// report a defect that is not there. A test that cries wolf gets ignored,
 	// and then it protects nothing.
 	call := regexp.MustCompile("(^|[\\s`\"(])plug ([a-z][a-z-]*)")
@@ -83,7 +83,7 @@ func TestEveryRemedyNamesARealCommand(t *testing.T) {
 }
 
 // The advice that cost an evening: `plug down` as the way to pick up a new
-// version. It never was — closing every session lets the daemon stop by itself,
+// version. It never was - closing every session lets the daemon stop by itself,
 // and `plug down` strands whatever is still running.
 //
 // It is advised NOWHERE now, not even for the one state where stopping is the
@@ -101,13 +101,13 @@ func TestNoRemedyEverAdvisesPlugDown(t *testing.T) {
 	sort.Strings(offenders)
 	if len(offenders) > 0 {
 		t.Errorf("`plug down` is advised in %d remedy(ies); it belongs on the daemon line as a FACT, "+
-			"not as a cure — closing the sessions is what picks up a new version:\n  %s",
+			"not as a cure - closing the sessions is what picks up a new version:\n  %s",
 			len(offenders), strings.Join(offenders, "\n  "))
 	}
 }
 
 // A remedy that only names a state is not a remedy. Each one must contain
-// something to run or somewhere to go — this catches "your resolver is stale"
+// something to run or somewhere to go - this catches "your resolver is stale"
 // with no next step, which is the shape doctor's worst messages had.
 func TestEveryRemedyTellsYouWhatToDo(t *testing.T) {
 	for remedy, file := range allRemedies(t) {

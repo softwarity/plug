@@ -4,7 +4,6 @@ package tun
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
 	"runtime"
 	"syscall"
@@ -53,7 +52,7 @@ func NsShimMain(args []string) error {
 	}
 
 	// MS_PRIVATE on / first: without it the bind-mount could propagate back into
-	// the host mount namespace (systemd makes / shared by default) — the exact
+	// the host mount namespace (systemd makes / shared by default) - the exact
 	// global leak we're avoiding.
 	if err := syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("make mounts private: %w", err)
@@ -64,7 +63,7 @@ func NsShimMain(args []string) error {
 
 	// The launcher may have raised plug's capabilities into the AMBIENT set so
 	// they survive exec'ing a downloaded core (raiseAmbientCaps). The mounts above
-	// are done — drop the ambient set NOW so the USER's command below inherits no
+	// are done - drop the ambient set NOW so the USER's command below inherits no
 	// privilege from plug.
 	clearAmbientCaps()
 
@@ -72,7 +71,7 @@ func NsShimMain(args []string) error {
 	if err != nil {
 		bin = cmd[0]
 	}
-	return syscall.Exec(bin, cmd, os.Environ()) // replaces this process on success
+	return syscall.Exec(bin, cmd, CommandEnviron(nil)) // replaces this process on success
 }
 
 // clearAmbientCaps drops the ambient set, so nothing exec'd afterwards inherits

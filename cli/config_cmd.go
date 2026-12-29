@@ -9,7 +9,7 @@ import (
 
 // The update policy is a property of the CLUSTER, not of this machine: `auto`
 // updates the AGENT, and an agent is shared. You may well govern your own local
-// cluster and have no say at all over the shared one — so the setting lives in
+// cluster and have no say at all over the shared one - so the setting lives in
 // the profile, beside host and port, and is set per profile.
 const (
 	updateNone   = "none"
@@ -69,7 +69,7 @@ func cmdConfig(args []string) {
 	key, val, assigning := strings.Cut(setting, "=")
 	key, val = strings.TrimSpace(key), strings.TrimSpace(val)
 	if key != "update" {
-		fatal("unknown setting %q — plug config knows: update", key)
+		fatal("unknown setting %q - plug config knows: update", key)
 	}
 	if !assigning {
 		fmt.Println(cfg.updateMode)
@@ -91,11 +91,11 @@ func configTarget(profile string) string {
 	names := listProfiles()
 	switch len(names) {
 	case 0:
-		fatal("no profile configured — create one with 'plug init'")
+		fatal("no profile configured - create one with 'plug init'")
 	case 1:
 		return names[0]
 	default:
-		fatal("several profiles (%s) — name the cluster: plug config -p <name> …", strings.Join(names, ", "))
+		fatal("several profiles (%s) - name the cluster: plug config -p <name> …", strings.Join(names, ", "))
 	}
 	return ""
 }

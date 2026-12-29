@@ -46,7 +46,7 @@ func knownHostsFor(host string) string {
 // daemon, elsewhere each launch is autonomous.
 func dialTunnel(cfg config) (*tunnel.Transport, error) {
 	knownHosts := knownHostsFor(cfg.host)
-	// The pin file is written by the tunnel package, possibly with euid 0 — same
+	// The pin file is written by the tunnel package, possibly with euid 0 - same
 	// rule as every other write under the user's home (see guardUserPath).
 	// As values, not as fatals: this dial is made on somebody's behalf by the
 	// shared daemon, the SYSTEM service and the MCP server, and every caller
@@ -83,12 +83,32 @@ func dialTunnel(cfg config) (*tunnel.Transport, error) {
 	}
 	// The host key is pinned into knownHosts on first connect. Off localhost the
 	// dialer may be the setuid daemon (euid 0), which would leave the pin file
-	// root-owned under the user's ~/.plug — and the "key changed, remove the line"
+	// root-owned under the user's ~/.plug - and the "key changed, remove the line"
 	// hint would then point at a file they can't edit without sudo. Hand it back.
 	if err == nil && knownHosts != "" {
 		chownToUser(knownHosts)
 	}
 	return tr, explainRefusal(cfg, err)
+}
+
+// dialVerbs opens the tunnel account for a question to the agent outside a
+// session: the members, an update, doctor's probe, the check after a keygen.
+// The agent's host key is checked against the same file and by the same rule as
+// a session's tunnel (knownHostsFor). These connections named no file at all on
+// Linux and macOS, so nothing was checked: the one that accepts a newcomer's
+// key, or tells the agent which image to become, went to whoever answered.
+func dialVerbs(host, port string, keys [][]byte) (*tunnel.Transport, error) {
+	knownHosts := knownHostsFor(host)
+	if knownHosts != "" {
+		if err := userPathError(knownHosts); err != nil {
+			return nil, err
+		}
+		// Pinned on first sight, possibly with euid 0: handed back, like the
+		// session's own dial does.
+		defer chownToUser(knownHosts)
+	}
+	tunnel.SetKnownHostsOwner(realUID())
+	return tunnel.Dial(host, port, sshUser, keys, knownHosts, info)
 }
 
 // explainRefusal turns "key SHA256:… is not authorized" into something the
@@ -131,13 +151,13 @@ func explainRefusal(cfg config, err error) error {
 // How long startExposes insists on a name before calling it unreachable.
 //
 // The agent answers as soon as the signpost is CREATED, not once it carries
-// traffic — and the gap is not free to observe. A Swarm VIP whose task isn't
+// traffic - and the gap is not free to observe. A Swarm VIP whose task isn't
 // running yet, like a k8s Service with no endpoint, DROPS the SYN instead of
 // refusing it: an early probe can't fail fast, it hangs for its whole budget.
 //
 // Both numbers come from measuring the same cluster. Provisioning is wildly
-// variable — the same signpost service reached Running in 3s, 8s, 10s, 45s and
-// 56s on one Docker Desktop Swarm — so the two failure modes need separating:
+// variable - the same signpost service reached Running in 3s, 8s, 10s, 45s and
+// 56s on one Docker Desktop Swarm - so the two failure modes need separating:
 //
 //   - Probe LENGTH decides what a too-early probe costs. Spending the whole
 //     budget in one 10s block bought a single answer, and made even a 3s
@@ -145,7 +165,7 @@ func explainRefusal(cfg config, err error) error {
 //     catch the path within a beat of it opening.
 //   - Probe BUDGET decides what counts as never. It has to clear the slow end
 //     of that spread, or a session fails on a name that was merely still
-//     coming up — the old 44.5s total sat right in the middle of it, which is
+//     coming up - the old 44.5s total sat right in the middle of it, which is
 //     exactly when a wait turns into an intermittent error.
 //
 // The per-probe budget grows toward the ceiling: a name still silent after
@@ -162,7 +182,7 @@ var (
 	exposeVerifyNotify = 5 * time.Second        // say we're waiting past this…
 	exposeVerifyRenote = 15 * time.Second       // …and again this often
 	// The one synchronous probe. Sized to outlast a REJECTION (the cluster
-	// answering "that name resolves nowhere" — 75ms measured, and it is the
+	// answering "that name resolves nowhere" - 75ms measured, and it is the
 	// answer worth blocking for), not to outlast provisioning.
 	exposeVerifyUpfront = 1 * time.Second
 	// How long a re-provisioner waits for the rest of a name's mappings to
@@ -172,13 +192,13 @@ var (
 	rearmSettle = 300 * time.Millisecond
 )
 
-// pathVerifier is what verifyExposed needs of an armed mapping — *tunnel.Exposed
+// pathVerifier is what verifyExposed needs of an armed mapping - *tunnel.Exposed
 // in production, a counter in the test.
 type pathVerifier interface {
 	Verify(time.Duration) error
 }
 
-// errStopped ends a background check because the session is going away — not a
+// errStopped ends a background check because the session is going away - not a
 // verdict on the path, and nothing to report.
 var errStopped = errors.New("session ending")
 
@@ -199,7 +219,7 @@ func gaveUp(last error, attempts int) error {
 	}
 	// A bare "context deadline exceeded" reads as one unlucky probe, and sends
 	// the reader looking for a hiccup rather than for a name that never came up.
-	return fmt.Errorf("%w\n      (still failing after %s and %d attempts — the name never carried traffic)",
+	return fmt.Errorf("%w\n      (still failing after %s and %d attempts - the name never carried traffic)",
 		last, exposeVerifyBudget, attempts)
 }
 
@@ -213,7 +233,7 @@ func verifyExposed(ex pathVerifier, name string, stopped func() bool) error {
 	deadline := start.Add(exposeVerifyBudget)
 	budget := exposeVerifyFirst
 	// Waiting on someone else's scheduler can take a minute. Silence for that
-	// long reads as a hang, so say what is being waited on — and keep saying it,
+	// long reads as a hang, so say what is being waited on - and keep saying it,
 	// or the first line looks like the last thing that happened before a freeze.
 	nextNote := start.Add(exposeVerifyNotify)
 	var last error // the most recent failure, so giving up can still name a cause
@@ -223,12 +243,12 @@ func verifyExposed(ex pathVerifier, name string, stopped func() bool) error {
 		}
 		left := time.Until(deadline)
 		if left <= 0 {
-			// Never return nil for "ran out of time" — the caller turns a nil
+			// Never return nil for "ran out of time" - the caller turns a nil
 			// into a verified session.
 			return gaveUp(last, attempt-1)
 		}
 		if now := time.Now(); now.After(nextNote) {
-			info("%s: waiting for the cluster name to come up (%s so far) — the agent has provisioned it, "+
+			info("%s: waiting for the cluster name to come up (%s so far) - the agent has provisioned it, "+
 				"the cluster is still scheduling it", name, now.Sub(start).Round(time.Second))
 			nextNote = now.Add(exposeVerifyRenote)
 		}
@@ -245,26 +265,19 @@ func verifyExposed(ex pathVerifier, name string, stopped func() bool) error {
 	}
 }
 
-// startExposes arms the session's -s mappings (the reverse direction) on a
-// DEDICATED transport, so the listeners' lifetime is exactly this session's:
-// even on macOS/Windows where the forward datapath lives in a shared daemon.
+// finishExposes is the second half of arming the session's -s mappings (the
+// reverse direction), openExposes being the first: they run on a DEDICATED
+// transport, so the listeners' lifetime is exactly this session's, even on
+// macOS/Windows where the forward datapath lives in a shared daemon.
 //
-// Everything that can be decided AT ONCE is decided here, and fails the session:
-// an agent that cannot provision names at all, a port another instance already
-// exposes, a name the agent refuses, a workload it cannot park. Each mapping is
-// then proven end-to-end (through the cluster's own DNS) in the BACKGROUND: a
-// too-old agent image or a competing instance still gets said out loud, but the
-// wait for a cluster to schedule the name is not charged to the command the
-// user is launching.
+// Everything that can be decided AT ONCE is decided by the two, and fails the
+// session: an agent that cannot provision names at all, a port another instance
+// already exposes, a name the agent refuses, a workload it cannot park. Each
+// mapping is then proven end-to-end (through the cluster's own DNS) in the
+// BACKGROUND: a too-old agent image or a competing instance still gets said out
+// loud, but the wait for a cluster to schedule the name is not charged to the
+// command the user is launching.
 // Returns the transport teardown (a no-op when nothing is exposed).
-func startExposes(cfg config) (func(), error) {
-	s, err := openExposes(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return finishExposes(cfg, s)
-}
-
 func finishExposes(cfg config, s *exposeSession) (func(), error) {
 	// What the projections below record of the workload's files is forgotten
 	// with the session.
@@ -444,13 +457,13 @@ func (s *exposeSession) drop() {
 			// itself: there is nothing left to release from here.
 			info("%s: released by the cluster, which restores what this session parked", name)
 		case out == "ok reassigned":
-			info("%s went to another session while this one was running — left alone, "+
+			info("%s went to another session while this one was running - left alone, "+
 				"it belongs to that session now.", name)
 		case err != nil:
-			info("WARNING could not release %s (%v) — anything this session parked is STILL parked.\n"+
+			info("WARNING could not release %s (%v) - anything this session parked is STILL parked.\n"+
 				"      Re-run the session to restore it, or restart the agent (its boot gc restores).", name, err)
 		case strings.HasPrefix(out, "error:"):
-			info("WARNING releasing %s: %s — anything this session parked is STILL parked.",
+			info("WARNING releasing %s: %s - anything this session parked is STILL parked.",
 				name, strings.TrimSpace(strings.TrimPrefix(out, "error:")))
 		}
 	}
@@ -615,7 +628,7 @@ func (s *exposeSession) provision(name string) error {
 	s.dynamic = append(s.dynamic, name)
 	s.unmark = append(s.unmark, markServed(name, group[0].AgentPort(), os.Args[1:], s.servedAt(group)))
 	if parked {
-		info("took over %s — the deployed workload is parked for this session (restored on exit)", name)
+		info("took over %s - the deployed workload is parked for this session (restored on exit)", name)
 		if split {
 			// Said at the moment it bites, not left for doctor: a session
 			// where every second request reaches the old pod looks like a
@@ -676,8 +689,8 @@ func (s *exposeSession) prove(group []exposedMapping) {
 				return
 			}
 			info("WARNING %v\n"+
-				"      %s is armed but nothing ever reached it. The session keeps running — a name that "+
-				"comes up later still works — but as it stands the cluster cannot see this process.\n"+
+				"      %s is armed but nothing ever reached it. The session keeps running - a name that "+
+				"comes up later still works - but as it stands the cluster cannot see this process.\n"+
 				"      Check it cluster-side: docker service ps plug-sp-%s / kubectl get svc %s",
 				verr, spec.Name, spec.Name, spec.Name)
 		}()
@@ -724,7 +737,7 @@ func (s *exposeSession) armRearm(group []exposedMapping) {
 			m, err := s.tr.Exec(serveNameVerb(group))
 			switch {
 			case err != nil:
-				info("WARNING %s: re-provisioning after reconnect failed (%v) — the name may be unreachable", name, err)
+				info("WARNING %s: re-provisioning after reconnect failed (%v) - the name may be unreachable", name, err)
 				continue
 			case strings.HasPrefix(m, "error:"):
 				info("WARNING %s: agent refused to re-provision after reconnect: %s", name, strings.TrimSpace(strings.TrimPrefix(m, "error:")))

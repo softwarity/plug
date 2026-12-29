@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"syscall"
 )
 
 // Where a --mount may land, and why that is a privilege question.
@@ -44,11 +45,37 @@ func ensureMountpoint(path string) error {
 		}
 		return nil
 	}
-	if err := os.MkdirAll(path, 0o755); err != nil {
+	// Created as the user's, each missing directory inside its parent already
+	// opened and judged (openUserDir): the launcher may hold root here.
+	d, err := openUserDir(path, 0o755)
+	if err != nil {
 		return err
 	}
-	chownToUser(path)
-	return nil
+	return d.Close()
+}
+
+// openMountpoint opens the directory a mount is about to cover and judges it
+// THERE, on the descriptor: the caller mounts through that descriptor, so what
+// was judged is what gets covered. ensureMountpoint answers about a path, and
+// mount(2) by path resolves it again; in between, whoever owns a directory
+// above can swap one below it for a link, and the volume would land, with
+// CAP_SYS_ADMIN, on a directory that was never the person's. A link at the path
+// itself is followed, as everywhere else: it is where it LANDS that is judged.
+func openMountpoint(path string, uid int) (*os.File, error) {
+	dir, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := dir.Stat()
+	if err != nil {
+		dir.Close()
+		return nil, err
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != uid {
+		dir.Close()
+		return nil, mountRefusal(&foreignPath{path: path, landed: path, owner: int(st.Uid), uid: uid})
+	}
+	return dir, nil
 }
 
 // mountpointOwnedBy is the decision, with the uid passed in so a test can hand
@@ -61,6 +88,11 @@ func mountpointOwnedBy(path string, uid int) error {
 	if !errors.As(err, &fp) {
 		return err
 	}
+	return mountRefusal(fp)
+}
+
+// mountRefusal words a foreign path as a mount's refusal.
+func mountRefusal(fp *foreignPath) error {
 	return fmt.Errorf("refusing to mount at %s: it resolves to %s, owned by uid %d, not by you (uid %d).\n"+
 		"      plug mounts with a privilege you do not hold, and only where you could have created\n"+
 		"      the directory yourself. Mount under your home (--mount <volume>:$HOME/...), or leave\n"+

@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/softwarity/plug/cli/internal/tun"
 	"golang.org/x/sys/unix"
 )
 
@@ -141,9 +142,9 @@ func unmountSMBShare(path string) error {
 	if !mountedAt(path) {
 		return nil
 	}
-	if out, err := exec.Command("/sbin/umount", path).CombinedOutput(); err == nil {
+	if out, err := tun.HelperCommand("/sbin/umount", path).CombinedOutput(); err == nil {
 		return nil
-	} else if out2, err2 := exec.Command("/usr/sbin/diskutil", "unmount", path).CombinedOutput(); err2 != nil {
+	} else if out2, err2 := tun.HelperCommand("/usr/sbin/diskutil", "unmount", path).CombinedOutput(); err2 != nil {
 		return fmt.Errorf("%s; %s", strings.TrimSpace(string(out)), strings.TrimSpace(string(out2)))
 	}
 	return nil
@@ -223,29 +224,37 @@ func nsmbConfPath() string {
 	return filepath.Join(home, "Library", "Preferences", "nsmb.conf")
 }
 
-// ensureLoopbackSMBConfig appends the section when the file does not carry it
-// yet. Written as the user's (chownToUser), like everything under the home.
+// ensureLoopbackSMBConfig adds the section when the file does not carry it
+// yet. The launcher holds root here, and this is the user's own configuration:
+// it is read and rewritten through the store every such write goes through
+// (openUserDir), in a directory proven theirs, so what is read is their file
+// and what is written lands nowhere else.
 func ensureLoopbackSMBConfig(server string) error {
 	path := nsmbConfPath()
 	if path == "" {
 		return nil
 	}
-	existing, _ := os.ReadFile(path)
-	if hasNsmbSection(existing, server) {
-		return nil
-	}
-	guardUserPath(path)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	land := linkLanding(path) // a dotfile kept elsewhere stays the configuration
+	d, err := openUserDir(filepath.Dir(land), 0o700)
 	if err != nil {
 		return fmt.Errorf("cannot write %s (SMB multichannel must be off on loopback): %w", path, err)
 	}
-	_, werr := fmt.Fprintf(f, nsmbSection, server)
-	f.Close()
-	chownToUser(path)
-	return werr
+	defer d.Close()
+	existing, _, err := d.read(filepath.Base(land))
+	if err != nil {
+		return fmt.Errorf("cannot read %s (SMB multichannel must be off on loopback): %w", path, err)
+	}
+	if hasNsmbSection([]byte(existing), server) {
+		return nil
+	}
+	if len(existing) >= 1<<20 {
+		// read stops there, and a rewrite would cut the user's file short.
+		return fmt.Errorf("%s is too large for plug to add a section to: add [%s] with mc_on=no to it", path, server)
+	}
+	if err := d.writeBytes(filepath.Base(land), []byte(existing+fmt.Sprintf(nsmbSection, server)), 0o644); err != nil {
+		return fmt.Errorf("cannot write %s (SMB multichannel must be off on loopback): %w", path, err)
+	}
+	return nil
 }
 
 // hasNsmbSection reports whether conf already has a [server] section.

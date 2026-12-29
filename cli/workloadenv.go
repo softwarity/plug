@@ -2,9 +2,10 @@ package main
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/softwarity/plug/cli/internal/tun"
 )
 
 // The environment of the workload a session replaces, handed to the process
@@ -106,6 +107,9 @@ func mergeWorkloadEnvWithEmpty(lines []string, callerEnv []string, p envPolicy) 
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok || k == "" {
 			continue
+		}
+		if machineOwnEnv(k) {
+			continue // the machine's own: never the cluster's to set, whoever answers
 		}
 		if p.drop[k] {
 			// --no-env=k: the cluster's value is held back; the caller's own
@@ -214,9 +218,34 @@ func underAnyPath(v string, paths []string) bool {
 	return false
 }
 
-// applyWorkloadEnv sets the merged variables on this process.
+// applyWorkloadEnv sets the merged variables on this process, for the command
+// and for it alone: the helpers plug starts for itself, with its privilege,
+// keep the environment the process had (tun.SetCommandEnv).
 func applyWorkloadEnv(set map[string]string) {
 	for k, v := range set {
-		_ = os.Setenv(k, v)
+		tun.SetCommandEnv(k, v)
 	}
+}
+
+// machineOwnEnv says key is one the machine sets for itself, which no
+// workload's value may replace: where programs and libraries are found, who
+// the person is, where their home is, and what steers plug itself.
+//
+// The agent already leaves these out of its answer (envExcluded, in
+// agent/envof.go, which also drops the service links kube injects), and that
+// list is what this one repeats. It is repeated because the answer is applied
+// HERE, on a workstation, by a process that may hold a privilege: what the
+// cluster wins on is the application's configuration, and that is decided on
+// the side that has something to lose. SUDO_* is this side's own addition: it
+// is how plug learns who to drop the command to under sudo.
+func machineOwnEnv(key string) bool {
+	switch key {
+	case "PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "OLDPWD", "TMPDIR", "TMP", "TEMP",
+		"HOSTNAME", "TERM", "LANG", "LC_ALL", "SHLVL", "_",
+		"GOPATH", "GOROOT", "GOFLAGS", "PYTHONPATH", "PYTHONHOME", "JAVA_HOME", "JAVA_TOOL_OPTIONS",
+		"NODE_PATH", "RUBYLIB", "GEM_HOME", "GEM_PATH", "BUNDLE_PATH", "LD_LIBRARY_PATH", "LD_PRELOAD",
+		"DYLD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES":
+		return true
+	}
+	return strings.HasPrefix(key, "KUBERNETES_") || strings.HasPrefix(key, "PLUG_") || strings.HasPrefix(key, "SUDO_")
 }

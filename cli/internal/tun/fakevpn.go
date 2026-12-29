@@ -17,21 +17,21 @@ import (
 // What a VPN does to a machine, reduced to the part plug reads, is one thing: an
 // address carrying a resolver, announced to the OS as the one to use, that knows
 // names nothing else knows. That is fabricable on all three OSes through the very
-// door plug reads from — the adapter table on Windows, resolv.conf on Linux, the
-// primary service's DNS dict on macOS — so the probe exercises the real code
+// door plug reads from - the adapter table on Windows, resolv.conf on Linux, the
+// primary service's DNS dict on macOS - so the probe exercises the real code
 // rather than a mock of it.
 //
 // The assertion is a fact, not a config read: a name that ONLY the fabricated
 // resolver knows must resolve THROUGH plug's stub, to an address only it could
 // have returned. That is impossible unless plug actually moved. Then the "VPN"
-// goes away and the name must stop resolving — a probe that only tests the
+// goes away and the name must stop resolving - a probe that only tests the
 // arrival tests half of the bug.
 
 const (
 	// probeName is dotted (a single label would be minted as a cluster name and
 	// never reach an upstream) and lives under .test, which RFC 6761 reserves and
 	// no real resolver may answer. If it resolves before the fake VPN is up, this
-	// network answers wildcards and the probe cannot prove anything — so that is
+	// network answers wildcards and the probe cannot prove anything - so that is
 	// checked, and said, rather than silently passing.
 	probeName = "vpn-only.corp.test"
 	// probeIP is in TEST-NET-3 (RFC 5737): unroutable, and returned by nothing on
@@ -62,7 +62,7 @@ type probeResolver struct {
 //
 // port is 53 for the real probe and not negotiable there: the OS stores
 // nameservers as bare addresses, so 53 is what plug will dial. The unit tests
-// pass 0 — they drive upstreamDNS directly, where an address may carry a port,
+// pass 0 - they drive upstreamDNS directly, where an address may carry a port,
 // and so need neither a privileged port nor an address to fabricate.
 func listenProbeResolver(addr string, port int, name string, ip net.IP) (*probeResolver, error) {
 	bind := net.ParseIP(addr)
@@ -114,7 +114,7 @@ func (r *probeResolver) serve() {
 
 func (r *probeResolver) close() { _ = r.conn.Close() }
 
-// answerOne answers A name → ip, and NXDOMAIN to everything else — including
+// answerOne answers A name → ip, and NXDOMAIN to everything else - including
 // name's AAAA, so a client asking for both does not wait on a record that will
 // never come.
 func answerOne(q []byte, name string, ip net.IP) []byte {

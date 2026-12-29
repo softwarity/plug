@@ -5,7 +5,6 @@ package tun
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -24,12 +23,12 @@ func checkSystemResolver(name string, log logfn) error {
 		// caller happens to arrive with a reduced PATH: an invariant held by
 		// coincidence between two guards rather than by construction, which is
 		// the shape that breaks silently when one of them moves.
-		out, _ := exec.CommandContext(ctx, HelperPath("dscacheutil"), "-q", "host", "-a", "name", name).CombinedOutput()
+		out, _ := HelperCommandContext(ctx, HelperPath("dscacheutil"), "-q", "host", "-a", "name", name).CombinedOutput()
 		cancel()
 		for _, line := range strings.Split(string(out), "\n") {
 			if v, ok := strings.CutPrefix(strings.TrimSpace(line), "ip_address:"); ok {
 				if ip := strings.TrimSpace(v); strings.HasPrefix(ip, "198.18.") {
-					log.f("selftest: system resolver %s → %s — macOS getaddrinfo fix confirmed", name, ip)
+					log.f("selftest: system resolver %s → %s - macOS getaddrinfo fix confirmed", name, ip)
 					return nil
 				}
 			}

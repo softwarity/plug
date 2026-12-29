@@ -11,7 +11,7 @@ import (
 // The gap this closes, reproduced: verify a file, have it replaced at its path,
 // and run what was verified anyway.
 //
-// plug runs the cached core with the privilege it holds — ambient capabilities
+// plug runs the cached core with the privilege it holds - ambient capabilities
 // on Linux, root on macOS. If the check reads a PATH and the exec re-reads that
 // same path, whatever wins the race between them runs privileged, and what can
 // write into the cache is anything running as the user: the postinstall of the
@@ -36,7 +36,7 @@ func TestExecTargetRunsTheVerifiedBytesNotThePath(t *testing.T) {
 	}
 	defer f.Close()
 
-	// The swap, after the check and before the run — atomically, the way an
+	// The swap, after the check and before the run - atomically, the way an
 	// attacker would rather than by truncating in place.
 	other := filepath.Join(dir, "swapped")
 	if err := os.WriteFile(other, []byte("#!/bin/sh\necho SUBSTITUTED\n"), 0o755); err != nil {
@@ -54,7 +54,7 @@ func TestExecTargetRunsTheVerifiedBytesNotThePath(t *testing.T) {
 		t.Fatalf("running the verified descriptor failed: %v (%s)", err, out)
 	}
 	if got := strings.TrimSpace(string(out)); got != "VERIFIED" {
-		t.Fatalf("ran %q — the substituted file won the race, which is the whole defect", got)
+		t.Fatalf("ran %q - the substituted file won the race, which is the whole defect", got)
 	}
 
 	// And the counter-proof, so the test cannot pass for the wrong reason: by
@@ -65,6 +65,6 @@ func TestExecTargetRunsTheVerifiedBytesNotThePath(t *testing.T) {
 		t.Fatalf("running by path failed: %v (%s)", err, byPath)
 	}
 	if got := strings.TrimSpace(string(byPath)); got != "SUBSTITUTED" {
-		t.Fatalf("by path ran %q, want SUBSTITUTED — the swap did not happen, so this test proves nothing", got)
+		t.Fatalf("by path ran %q, want SUBSTITUTED - the swap did not happen, so this test proves nothing", got)
 	}
 }

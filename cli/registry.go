@@ -5,7 +5,7 @@ package main
 // checked tag to APPLY (`self-update apply <tag>`).
 //
 // Why from HERE: the agent's own lookup leaves the cluster through the Docker
-// Desktop VM, whose DNS follows the workstation's — which a plug session has
+// Desktop VM, whose DNS follows the workstation's - which a plug session has
 // plugged. Measured on such a workstation: ~31s per registry round-trip from
 // the VM, ~1s for the same listing from this process (dotted names ride the
 // stub straight to the saved upstream, not the tunnel). The agent-side path
@@ -29,7 +29,7 @@ import (
 )
 
 // releaseTagRe matches a tag that names a release rather than a stream: 2,
-// 2.3, 2.3.0 (a leading v tolerated). Anything else — latest, main, a branch —
+// 2.3, 2.3.0 (a leading v tolerated). Anything else - latest, main, a branch -
 // is a moving tag.
 var releaseTagRe = regexp.MustCompile(`^v?\d+(\.\d+){0,2}$`)
 
@@ -67,7 +67,7 @@ func newestOf(tags []string) string {
 }
 
 // parseImageRef splits name[:tag] into the registry API host, the repository
-// path as the v2 API wants it, and the tag — the same defaulting docker does.
+// path as the v2 API wants it, and the tag - the same defaulting docker does.
 func parseImageRef(ref string) (host, repo, tag string) {
 	if i := strings.Index(ref, "@"); i > 0 {
 		ref = ref[:i]
@@ -111,8 +111,8 @@ func registryTags(host, repo string) ([]string, error) {
 //
 // `plug update` uses 4s, aggressively short on purpose: there the lookup is an
 // OPTIMIZATION with a full fallback behind it (the agent does its own), and on
-// the machines it helps least — a workstation whose per-process routing or VPN
-// filters some paths — a generous budget just delays the fallback. Measured
+// the machines it helps least - a workstation whose per-process routing or VPN
+// filters some paths - a generous budget just delays the fallback. Measured
 // healthy: ~1s.
 //
 // The background check has NO fallback: a timeout there is not a slower path,
@@ -318,7 +318,7 @@ func tagHint(tags []string) string {
 // decideClient turns the listing into ONE of four outcomes for `plug update`:
 // a tag to hand the agent for a checked APPLY, a "current" verdict that ends
 // the command without touching the cluster at all, a fatal message, or a
-// delegation to the agent's own lookup (moving tags, dev builds — cases whose
+// delegation to the agent's own lookup (moving tags, dev builds - cases whose
 // truth lives cluster-side).
 func decideClient(img, before, want string, tags []string) (apply, current, errMsg string, delegate bool) {
 	_, repo, cur := parseImageRef(img)
@@ -338,7 +338,7 @@ func decideClient(img, before, want string, tags []string) (apply, current, errM
 			return "", "", "", true
 		}
 		if !releaseNewerThan(newest, before) {
-			return "", fmt.Sprintf("v%s — already the newest release published for %s (checked from this machine)", shortVersion(before), img), "", false
+			return "", fmt.Sprintf("v%s - already the newest release published for %s (checked from this machine)", shortVersion(before), img), "", false
 		}
 		return newest, "", "", false
 	case wantNewestReleaseCLI:
@@ -349,7 +349,7 @@ func decideClient(img, before, want string, tags []string) (apply, current, errM
 		return newest, "", "", false
 	default:
 		if !slices.Contains(tags, want) {
-			return "", "", fmt.Sprintf("%s has no tag %q — published: %s", repo, want, tagHint(tags)), false
+			return "", "", fmt.Sprintf("%s has no tag %q - published: %s", repo, want, tagHint(tags)), false
 		}
 		return want, "", "", false
 	}
@@ -371,7 +371,7 @@ func imageDigest(ref string) string {
 }
 
 // movingTagOf returns the tag a reference follows when that tag MOVES (latest,
-// main, a branch) — "" for a release pin, which a tag listing already answers,
+// main, a branch) - "" for a release pin, which a tag listing already answers,
 // and "" for a bare digest, which by definition cannot move.
 func movingTagOf(ref string) string {
 	if !imageHasTag(ref) {
@@ -384,7 +384,7 @@ func movingTagOf(ref string) string {
 	return tag
 }
 
-// registryDigestWithin resolves what a tag points to RIGHT NOW — the manifest
+// registryDigestWithin resolves what a tag points to RIGHT NOW - the manifest
 // digest, from the registry's own header.
 //
 // This is the question a tag listing cannot answer. "Is there a newer release?"

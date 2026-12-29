@@ -7,7 +7,7 @@ import (
 )
 
 // runSelfTest exercises the whole TUN data path on THIS OS with no agent and no
-// Docker — it loops traffic through a real device by name — and prints a stable
+// Docker - it loops traffic through a real device by name - and prints a stable
 // PASS/FAIL line. CI runs it on macOS/Windows/Linux runners as the native,
 // visible proof that the privileged path works on each platform.
 func runSelfTest() int {

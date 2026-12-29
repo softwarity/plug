@@ -7,7 +7,7 @@ import (
 
 // The -s grammar and its trip across the launcher→core exec boundary are an
 // INTER-VERSION protocol (an old launcher forwards the flags without
-// understanding them; the core strips them back) — lock the wire format down.
+// understanding them; the core strips them back) - lock the wire format down.
 
 func TestParseExpose(t *testing.T) {
 	ok := []struct{ in, name, cport, lport string }{
@@ -42,7 +42,7 @@ func TestParseArgsServe(t *testing.T) {
 	}
 
 	// Old-launcher contract: parseArgs STOPS at the first unknown flag and
-	// hands the whole tail to the core — that is how a pre--s launcher forwards
+	// hands the whole tail to the core - that is how a pre--s launcher forwards
 	// -s without understanding it. A launcher build must never break this.
 	oldTail := []string{"-s", "a:1:2", "npm", "start"}
 	o2, cmd2 := parseArgs(append([]string{"-p", "x", "--unknown-future-flag"}, oldTail...))
@@ -72,7 +72,7 @@ func TestStripLeadingExposes(t *testing.T) {
 	}
 
 	// No -s at the head: everything is the command (the normal case). An
-	// unknown flag — --takeover was one, briefly, pre-release — is NOT
+	// unknown flag - --takeover was one, briefly, pre-release - is NOT
 	// consumed: it heads the command and fails loud at exec, never silently.
 	lead, rest, err = stripLeadingAll([]string{"--takeover", "npm", "start"})
 	specs, client = lead.specs, lead.client
@@ -80,7 +80,7 @@ func TestStripLeadingExposes(t *testing.T) {
 		t.Fatalf("specs = %v client = %v rest = %v err = %v", specs, client, rest, err)
 	}
 
-	// Invalid value fails loud — never silently swallowed into the command.
+	// Invalid value fails loud - never silently swallowed into the command.
 	if _, _, err = stripLeadingAll([]string{"-s", "garbage", "npm"}); err == nil {
 		t.Fatal("invalid -s value should fail")
 	}

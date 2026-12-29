@@ -26,11 +26,11 @@ const probeAdapter = "plug-vpnprobe"
 // newVPNRig fakes a VPN on Windows the way a real one exists: a second WinTUN
 // adapter, carrying its own resolver, with a metric that puts it ahead of the
 // machine's Ethernet. That is what WireGuard and OpenVPN both do, and it is the
-// exact shape systemDNS has to read correctly — adapter table, interface metric
+// exact shape systemDNS has to read correctly - adapter table, interface metric
 // order, and the exclusion of plug's own adapter.
 //
 // Creating an adapter rather than editing the runner's own is also the safe
-// choice: nothing on the machine is modified, so nothing has to be put back —
+// choice: nothing on the machine is modified, so nothing has to be put back -
 // closing the device removes the adapter and everything it announced with it.
 func newVPNRig(_ []string, _ string, log logfn) (*vpnRig, error) {
 	dev, err := wgtun.CreateTUN(probeAdapter, mtu)
@@ -56,7 +56,7 @@ func newVPNRig(_ []string, _ string, log logfn) (*vpnRig, error) {
 	if err := luid.SetIPAddresses([]netip.Prefix{netip.PrefixFrom(addr, 32)}); err != nil {
 		return fail(fmt.Errorf("assign %s to %s: %w", probeResolverAddr, probeAdapter, err))
 	}
-	// Nothing routes through this adapter — the fake resolver's address is local
+	// Nothing routes through this adapter - the fake resolver's address is local
 	// to the machine, so those packets never leave the stack. But an adapter with
 	// no reader stays operationally down, and a down adapter's nameservers are
 	// (correctly) ignored: drain it so the OS reports it up, as a live VPN is.
@@ -81,7 +81,7 @@ func newVPNRig(_ []string, _ string, log logfn) (*vpnRig, error) {
 		row.UseAutomaticMetric = false
 		row.Metric = 1
 		if e := row.Set(); e != nil {
-			log.f("vpn probe: WARNING could not pin %s's metric — it may not outrank the machine's own: %v",
+			log.f("vpn probe: WARNING could not pin %s's metric - it may not outrank the machine's own: %v",
 				probeAdapter, e)
 		}
 	} else {
@@ -91,7 +91,7 @@ func newVPNRig(_ []string, _ string, log logfn) (*vpnRig, error) {
 	// Dropping the VPN means dropping its adapter, which is what a real one does
 	// and the only faithful way back here. Clearing the IPv4 server list is NOT
 	// enough: Windows puts its default IPv6 resolvers (fec0:0:0:ffff::1/2/3) on
-	// every adapter, so a lingering adapter keeps announcing THOSE — ranked by the
+	// every adapter, so a lingering adapter keeps announcing THOSE - ranked by the
 	// low metric pinned above, ahead of the machine's real resolver. Measured in
 	// CI: the machine came back to [fec0::1 fec0::2 fec0::3 168.63.129.16].
 	var once sync.Once

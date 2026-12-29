@@ -2,6 +2,71 @@
 
 ## NEXT RELEASE
 
+### Closing the terminal ends the session
+
+Close the tab or the window a session runs in and plug ends it as it does on
+Ctrl-C: the mounts are released, the name is given back to its workload, the
+record of the session is removed. Under `nohup` a session outlives its
+terminal, as it is asked to.
+
+### plug inside a plug session
+
+A `plug doctor`, a `plug -c` or any other plug command typed in a shell that
+plug started runs as it does anywhere else.
+
+### Names keep resolving when the tunnel goes quiet
+
+When the tunnel stops answering, a lookup is answered within three seconds. A
+name the cluster confirmed a moment earlier stays the cluster's while the tunnel
+comes back, and the names of your own network (`jira.corp`, `nas.lan`) stay
+your network's.
+
+### An agent that admits by approval keeps its identity
+
+With `PLUG_ADMISSION=invite` the agent keeps its host key where it keeps its
+members, so it answers with the same key after a restart or a redeploy: the key
+your machine pinned stays the right one, and `PLUG_STRICT_HOSTKEY=1` can stay
+on. Every command that talks to the agent (`members`, `accept`, `update`,
+`doctor`) checks that key, as a session does. A member's login is answered at
+once, whatever the number of keys waiting to be accepted.
+
+### The privilege plug holds stays where it is meant to be
+
+On macOS, what plug writes in your home (the records of sessions and mounts,
+keys, the update state, the SMB setting) is written as yours, in a directory
+checked as yours, whatever links sit on the way, and `plug update` grants the
+new launcher its privilege on the very file it has just written. On Linux a
+volume is mounted over the directory that was checked, with `nosuid` and
+`nodev`. On Windows the service's directory belongs to Administrators from
+`plug install-service` on.
+
+The environment of a workload reaches your command and never the system tools
+plug runs for itself, and the variables that belong to your machine (`PATH`,
+`HOME`, the loader's) are never taken from a cluster. What an agent answers
+about a mount is checked before it is used.
+
+### A steadier agent
+
+The agent's memory stays flat whatever the number of connections opened and
+closed on it, and a connection to a service is closed as soon as its session
+lets go of it. A moment without a free descriptor does not stop it. A workload
+whose receipt cannot be read does not keep the others from being put back, and
+a takeover that cannot undo itself leaves its receipt for the sweep. On Swarm
+the service a takeover parks is always one that shares a network with the
+agent. A reader pod stays for as long as it is read through, with the Role the
+manifest ships.
+
+### Less work per packet
+
+The reply path of the tunnel allocates about a quarter of what it did for each
+packet, and its queue toward the TUN device is eight times deeper, so a bulk
+transfer does not lose segments to it.
+
+### A cluster given by an IPv6 address, on macOS and Windows
+
+A cluster named by an IPv6 literal is reached through the shared datapath as it
+is on Linux.
+
 ---
 
 ## 3.1.1

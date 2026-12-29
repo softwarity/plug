@@ -25,6 +25,47 @@ func WireOutput(child *exec.Cmd) {
 	child.WaitDelay = outputGrace
 }
 
+// SessionSignals are the signals plug outlives while a command runs, so that a
+// session is ended and not abandoned: Ctrl-C, a targeted SIGTERM, and the
+// SIGHUP of a terminal that closes.
+//
+// SIGHUP was left to its default, which ends the process on the spot: closing
+// a terminal tab skipped the whole teardown, and what the session held stayed
+// held (a mount whose server is gone, the record of a served name, the
+// resolver on macOS until the daemon noticed). Like SIGINT it reaches the whole
+// foreground group, the command included, so it is not passed on: plug waits
+// for the command to end, as it does on Ctrl-C, then closes the session.
+//
+// Not under nohup. A process started with SIGHUP ignored is asking to outlive
+// its terminal, and catching the signal here would also hand the command the
+// default action in place of the ignore it was meant to inherit.
+func SessionSignals() []os.Signal {
+	s := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		s = append(s, syscall.SIGHUP)
+	}
+	return s
+}
+
+// CommandEnviron is the environment the person's command is given: env (nil
+// for this process's own) without PLUG_CORE, the switch that makes this binary
+// run as a core. Inherited, it made every plug started INSIDE a session a core
+// with no cluster to serve: a plug doctor typed in a shell opened by plug -c
+// answered with a core's usage error.
+func CommandEnviron(env []string) []string {
+	if env == nil {
+		env = os.Environ()
+	}
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if kv == "PLUG_CORE=1" {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
 // waitChild starts child on our stdio, relays a targeted SIGTERM to it, waits
 // for it and returns its exit code: 127 when it could not start, the child's
 // own code when it ran, 1 with the error for anything else. The per-OS
@@ -35,7 +76,7 @@ func waitChild(child *exec.Cmd) (int, error) {
 	WireOutput(child)
 
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(sigs, SessionSignals()...)
 	defer signal.Stop(sigs)
 
 	if err := child.Start(); err != nil {

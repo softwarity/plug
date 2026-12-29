@@ -1,7 +1,7 @@
 // Package tunnel implements the plug data path: an SSH transport to the agent
 // (this file). Every outbound flow (and DNS, over TCP) becomes an SSH
 // direct-tcpip channel, so sshd itself opens the real connection from inside
-// the cluster — no server code of ours, and no sshuttle/Python.
+// the cluster - no server code of ours, and no sshuttle/Python.
 //
 // The transport self-heals: a keepalive keeps the single SSH connection warm
 // and detects its death fast, and a dead connection is transparently re-dialed
@@ -73,13 +73,17 @@ type Transport struct {
 	dialing *dialAttempt
 
 	// resolveUnsupported remembers an agent that predates the `resolve` verb
-	// (it answered "unknown command") — asked once, then every later name
+	// (it answered "unknown command") - asked once, then every later name
 	// check skips the round-trip and falls back to minting.
 	resolveUnsupported atomic.Bool
 
+	// resolveMute is the connection that let a name question go unanswered,
+	// while it is still the current one: see ResolveInCluster.
+	resolveMute atomic.Pointer[ssh.Client]
+
 	// agentVer is the version the agent reported when this transport last
 	// looked. An update to the agent restarts it, every session reconnects by
-	// itself, and the version it answers afterwards is the new one — comparing
+	// itself, and the version it answers afterwards is the new one - comparing
 	// the two is how a running session finds out it is now the older side.
 	agentVer atomic.Value // string
 
@@ -485,8 +489,8 @@ func (t *Transport) runDial(a *dialAttempt, stale *ssh.Client) {
 
 // checkAgentVersion asks the agent what version it is now and says so when that
 // differs from what it answered before. The running core cannot become the new
-// version — the launcher picks it once, before exec, and this process is holding
-// the user's command at the end of its pipes — so the only useful thing to do
+// version - the launcher picks it once, before exec, and this process is holding
+// the user's command at the end of its pipes - so the only useful thing to do
 // with the news is to say it.
 //
 // Runs in its own goroutine, out of the reconnect path: runDial holds t.mu
@@ -500,7 +504,7 @@ func (t *Transport) checkAgentVersion() {
 	was, _ := t.agentVer.Load().(string)
 	t.agentVer.Store(now)
 	if was != "" && was != now {
-		t.note("the agent moved from v%s to v%s — this session keeps running the older core, "+
+		t.note("the agent moved from v%s to v%s - this session keeps running the older core, "+
 			"restart it to pick the new one", was, now)
 	}
 }
@@ -542,11 +546,11 @@ func (t *Transport) DialContext(ctx context.Context, network, addr string) (net.
 		return conn, nil
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err() // the caller gave up — not a dead transport
+		return nil, ctx.Err() // the caller gave up - not a dead transport
 	}
 	// A channel REJECTED by the agent (the cluster name doesn't resolve, the port is
 	// refused…) means the SSH connection is HEALTHY. Reconnecting on it is not only
-	// pointless — it closes the shared connection and tears down every other channel
+	// pointless - it closes the shared connection and tears down every other channel
 	// riding it. That turned Windows' constant WPAD/mDNS probes (bare names the agent
 	// rejects) into cascading reconnects that killed concurrent `plug` sessions. Surface
 	// a rejection as-is, without touching the connection.
@@ -613,7 +617,7 @@ func channelDial(ctx context.Context, cl *ssh.Client, addr string) (net.Conn, er
 	}()
 	select {
 	case <-ctx.Done():
-		// cl.Dial may still succeed AFTER we give up — reap that late channel, or
+		// cl.Dial may still succeed AFTER we give up - reap that late channel, or
 		// every timed-out dial leaks an open direct-tcpip channel on the shared SSH
 		// connection. During an outage those pile up and can starve the transport
 		// for good: dials then keep timing out even after the service comes back.
@@ -646,7 +650,7 @@ func (t *Transport) DialCluster(addr string) (net.Conn, error) {
 // datapath default. For probing a name that may not be up YET: a service whose
 // backend isn't ready drops the SYN rather than refusing it (a Swarm VIP with
 // no running task, a k8s Service with no endpoint), so an early probe cannot
-// fail fast — it costs the full timeout to learn nothing. A short budget,
+// fail fast - it costs the full timeout to learn nothing. A short budget,
 // retried, finds the moment the path opens instead of paying channelTimeout to
 // be told it hadn't opened yet. The datapath keeps the long one: there, a slow
 // open is a slow service, not a race with provisioning.
@@ -657,13 +661,13 @@ func (t *Transport) DialClusterTimeout(addr string, d time.Duration) (net.Conn, 
 }
 
 // keepalive keeps the single SSH connection warm and, crucially, detects a
-// DEAD-BUT-OPEN connection. After a laptop sleep — or a Docker Desktop VM that
-// suspends the agent behind its localhost:2222 proxy — the socket can stay
+// DEAD-BUT-OPEN connection. After a laptop sleep - or a Docker Desktop VM that
+// suspends the agent behind its localhost:2222 proxy - the socket can stay
 // ESTABLISHED while nothing crosses it end to end. A plain SendRequest then
 // BLOCKS FOREVER on a reply that never comes, wedging the keepalive and leaving
 // the tunnel a zombie (the bug this fixes). So each ping is bounded by
 // keepaliveTimeout; a hung reply is a miss, and keepaliveMisses in a row
-// triggers a reconnect — which re-dials the upward path AND re-arms every -s
+// triggers a reconnect - which re-dials the upward path AND re-arms every -s
 // forward riding this transport (their Accept() unblocks when the stale client
 // closes). One miss is tolerated so a brief blip causes no needless reconnect.
 // PLUG_KEEPALIVE_SECS overrides the cadence for the rare exotic link.
@@ -706,7 +710,7 @@ func (t *Transport) keepaliveOn(tick <-chan time.Time, ping func(*ssh.Client) bo
 			}
 			misses = 0
 			// Confirmed dead: close the zombie NOW (unblocks the hung ping and
-			// every channel/listener on it) and clear it — so if the re-dial
+			// every channel/listener on it) and clear it - so if the re-dial
 			// below fails, the next tick sees a nil client and stops pinging the
 			// zombie, instead of leaking a goroutine every tick for the whole
 			// outage. Then re-dial fresh.
@@ -721,7 +725,7 @@ func (t *Transport) keepaliveOn(tick <-chan time.Time, ping func(*ssh.Client) bo
 	}
 }
 
-// pinger is the slice of *ssh.Client keepalive needs — an interface so the
+// pinger is the slice of *ssh.Client keepalive needs - an interface so the
 // timeout logic is unit-testable without a live sshd.
 type pinger interface {
 	SendRequest(name string, wantReply bool, payload []byte) (bool, []byte, error)
@@ -742,7 +746,7 @@ func pingOK(p pinger, timeout time.Duration) bool {
 	case err := <-res:
 		return err == nil
 	case <-time.After(timeout):
-		return false // reply hung — the path is dead
+		return false // reply hung - the path is dead
 	}
 }
 
@@ -763,7 +767,7 @@ func (t *Transport) Resolver() *net.Resolver {
 // line of its combined output. Used by the -s provisioning verbs (serve-name /
 // unserve-name): the agent's ForceCommand answers the one-line protocol; an
 // OLD agent image runs the command through /bin/sh instead and answers
-// "sh: serve-name: not found" — anything off-protocol is an agent that cannot
+// "sh: serve-name: not found" - anything off-protocol is an agent that cannot
 // serve the verb, and the caller says so rather than guessing.
 func (t *Transport) Exec(cmd string) (string, error) {
 	out, err := t.execRaw(cmd)
@@ -805,7 +809,7 @@ func (t *Transport) execRaw(cmd string) (string, error) {
 	defer s.Close()
 	out, cerr := s.CombinedOutput(cmd)
 	// The agent answers its own errors as an "error: …" line and exits non-zero,
-	// so a non-empty answer IS the answer — cerr adds nothing. But an empty one
+	// so a non-empty answer IS the answer - cerr adds nothing. But an empty one
 	// with an error means the session died before the agent said anything (a
 	// teardown over a network that is already gone, typically): reporting that
 	// as ("", nil) makes a command that never ran indistinguishable from one
@@ -894,6 +898,15 @@ func tofuHostKey(path, addr string, note func(string, ...any)) ssh.HostKeyCallba
 		enc := key.Type() + " " + base64.StdEncoding.EncodeToString(key.Marshal())
 		data, err := readKnownHosts(path)
 		if err != nil {
+			// Unchecked is what a file that could not be read always meant
+			// here, and it is the opposite of what strict mode was turned on
+			// for: there, a pin that cannot be read is a refusal like a pin
+			// that does not match. It used to let the connection through, so
+			// making the file unreadable was enough to switch the check off.
+			if strictHostKey() {
+				return fmt.Errorf("the agent host key pinned for %s cannot be read (%v), and PLUG_STRICT_HOSTKEY is set: "+
+					"refusing to connect unchecked. Put %s right, or remove it to pin the key again", addr, err, path)
+			}
 			note("known_hosts left alone: %v (the agent host key is neither checked nor pinned this time)", err)
 			return nil
 		}
@@ -918,6 +931,12 @@ func tofuHostKey(path, addr string, note func(string, ...any)) ssh.HostKeyCallba
 		}
 		// First sight: pin it.
 		if err := writeKnownHosts(path, string(data)+addr+" "+enc+"\n"); err != nil {
+			// Same rule: a key that cannot be pinned is a key that will be
+			// "seen for the first time" at every connection.
+			if strictHostKey() {
+				return fmt.Errorf("the agent host key for %s cannot be pinned (%v), and PLUG_STRICT_HOSTKEY is set: "+
+					"refusing to connect to a host whose key would never be checked", addr, err)
+			}
 			note("could not pin the agent host key: %v", err)
 			return nil
 		}
@@ -1126,37 +1145,62 @@ func writeKnownHosts(path, content string) error {
 // asked THROUGH the agent (its resolver is where that truth lives): the CLI's
 // resolver calls this before minting a fake IP for a bare name, so an absent
 // name gets an honest NXDOMAIN instead of a fake that can only ever refuse the
-// connect. ok=false means the answer is unusable — an agent that predates the
-// verb — and the caller should mint as before (the degradation contract).
-// Transport hiccups fail OPEN (found=true, ok=true): a reconnecting tunnel
-// must never break name resolution.
+// connect. ok=false means the answer is unusable - an agent that predates the
+// verb - and the caller should mint as before (the degradation contract).
+//
+// A tunnel that cannot answer says so (ok=false) and says it within
+// resolveBudget. It used to answer "found" for the cluster: with no client, on
+// a session that would not open, past the deadline, on a garbled reply. That
+// was meant to keep a reconnecting tunnel from breaking resolution, and what
+// it did was vouch for every name asked meanwhile. The checker mints a dotted
+// name only on a cluster's yes, precisely because jira.corp or nas.lan may be
+// a name of the local network: a yes nobody gave handed those to plug's fake
+// range for the whole machine, for as long as the tunnel stayed mute. And the
+// deadline covered the answer alone, not the opening of the session, which is
+// what a frozen connection never completes: each question then waited on the
+// connection itself, well past what a resolver's client waits.
+//
+// "I do not know" is the answer the checker already has a rule for: a bare
+// name is minted as plug always did, a dotted one waits for a cluster's word.
 func (t *Transport) ResolveInCluster(name string) (found, ok bool) {
 	if t.resolveUnsupported.Load() {
 		return true, false
 	}
 	cl := t.current()
 	if cl == nil {
-		return true, true
+		return false, false
 	}
-	sess, err := cl.NewSession()
-	if err != nil {
-		return true, true
+	// A connection that already let one question go unanswered is not asked
+	// again while it is the current one: every name looked up meanwhile would
+	// wait the whole budget behind it, one after the other, and each would
+	// leave a goroutine parked on the same dead socket. The keepalive replaces
+	// the connection, or the late answer arrives, and questions resume.
+	if t.resolveMute.Load() == cl {
+		return false, false
 	}
-	defer sess.Close()
 	type res struct {
 		out []byte
 		err error
 	}
 	ch := make(chan res, 1)
 	go func() {
+		// The session is opened in here, inside the budget.
+		sess, err := cl.NewSession()
+		if err != nil {
+			ch <- res{nil, err}
+			return
+		}
+		defer sess.Close()
 		out, oerr := sess.Output("resolve " + name)
+		t.resolveMute.CompareAndSwap(cl, nil) // it answers again
 		ch <- res{out, oerr}
 	}()
 	var r res
 	select {
 	case r = <-ch:
-	case <-time.After(3 * time.Second):
-		return true, true // a wedged session must not stall DNS — fail open
+	case <-time.After(resolveBudget):
+		t.resolveMute.Store(cl)
+		return false, false
 	}
 	switch ans := strings.TrimSpace(string(r.out)); {
 	case ans == "found":
@@ -1164,9 +1208,13 @@ func (t *Transport) ResolveInCluster(name string) (found, ok bool) {
 	case ans == "nxdomain":
 		return false, true
 	case strings.Contains(ans, "unknown command"):
-		t.resolveUnsupported.Store(true) // pre-2.2 agent — remember, mint as before
+		t.resolveUnsupported.Store(true) // pre-2.2 agent - remember, mint as before
 		return true, false
 	default:
-		return true, true // garbled/error — fail open, retry next time
+		return false, false // no session, or an answer that is neither: not a yes
 	}
 }
+
+// resolveBudget is how long one question to the agent may take, the opening of
+// its session included. A var so a test can shorten it.
+var resolveBudget = 3 * time.Second

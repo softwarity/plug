@@ -178,10 +178,12 @@ func dockerProjectionFlags(set map[string]string, envFile string) (flags, env []
 			f.Close()
 			return nil, nil, fmt.Errorf("writing the container's environment file: %w", err)
 		}
+		if uid, gid, acting := dropTarget(); acting {
+			_ = chownFile(f, uid, gid) // on the descriptor: no path to swap before the chown
+		}
 		if err := f.Close(); err != nil {
 			return nil, nil, err
 		}
-		chownToUser(envFile)
 		flags = append(flags, "--env-file", envFile)
 	}
 	return flags, env, nil
@@ -850,7 +852,7 @@ func runDockerRun(cfg config, cmdArgs []string, exposes []string, client bool) i
 	// disk, the cifs volumes in the daemon. A targeted SIGTERM at plug alone is
 	// not group-delivered, so that one is passed on.
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(sigs, tun.SessionSignals()...) // a closed terminal included
 	defer signal.Stop(sigs)
 	if err = cmd.Start(); err == nil {
 		go func() {

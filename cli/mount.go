@@ -361,7 +361,76 @@ func parseMountReply(line string) (mountReply, error) {
 	if r.host == "" || r.port == "" || r.share == "" || r.user == "" {
 		return mountReply{}, fmt.Errorf("incomplete answer from the agent: %q", line)
 	}
+	if err := r.check(); err != nil {
+		return mountReply{}, fmt.Errorf("unexpected answer from the agent (%v): %q", err, line)
+	}
 	return r, nil
+}
+
+// check holds an answer to the shape the agent writes it in, before any of it
+// is used. These values are not shown, they are ACTED on, with the privilege
+// plug mounts with: the user goes into the option string of mount(2), where a
+// comma starts another option; the host and the share make a UNC path handed
+// to a command line on Windows; a cluster path is joined under the session's
+// directory, where a ".." walks out of it and the volume lands on a directory
+// of the person's that nobody named. The agent writes a name or an address, a
+// port, and two short tokens of its own making: anything else is not its
+// answer, whoever sent it.
+func (r mountReply) check() error {
+	if !mountToken(r.host, ".-_:", 253) {
+		return fmt.Errorf("host %q is not a name or an address", r.host)
+	}
+	if n, err := strconv.Atoi(r.port); err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("port %q is not a port", r.port)
+	}
+	if !mountToken(r.share, ".-_", 80) {
+		return fmt.Errorf("share %q is not a share name", r.share)
+	}
+	if !mountToken(r.user, ".-_", 80) {
+		return fmt.Errorf("user %q is not a user name", r.user)
+	}
+	for _, p := range append(append([]string{}, r.files...), r.volumes...) {
+		if !clusterPathOK(p) {
+			return fmt.Errorf("%q is not a path of the workload", p)
+		}
+	}
+	return nil
+}
+
+// mountToken says s is letters and digits, plus the given punctuation after
+// its first character, and no longer than max.
+func mountToken(s, punct string, max int) bool {
+	if s == "" || len(s) > max {
+		return false
+	}
+	for i, c := range s {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case i > 0 && strings.ContainsRune(punct, c):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// clusterPathOK says p is an absolute path that stays where it says: no ".."
+// element, nothing a terminal or a file name could not carry.
+func clusterPathOK(p string) bool {
+	if !strings.HasPrefix(p, "/") {
+		return false
+	}
+	for _, c := range p {
+		if c < 0x20 || c == 0x7f {
+			return false
+		}
+	}
+	for _, el := range strings.Split(p, "/") {
+		if el == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // mountForward is the local end the OS's SMB client dials: a listener on
@@ -647,7 +716,7 @@ func (s *mountSession) stop() {
 		m := s.mounts[i]
 		if m.mounted {
 			if err := unmountSMB(m.spec.path); err != nil {
-				info("could not unmount %s: %v — plug doctor --fix will", m.spec.path, err)
+				info("could not unmount %s: %v - plug doctor --fix will", m.spec.path, err)
 			} else {
 				info("unmounted %s", m.spec.path)
 			}
@@ -883,22 +952,23 @@ type mountRecord struct {
 // not a file name): one record per mountpoint.
 func markMounted(spec mountSpec, local, cluster string) func() {
 	file := filepath.Join(mountsDir(), recordName(spec.path))
-	guardUserPath(file)
-	if ensurePlugDir() != nil || os.MkdirAll(mountsDir(), 0o700) != nil {
-		return func() {}
-	}
 	auto := "no"
 	if spec.auto {
 		auto = "yes"
 	}
 	body := fmt.Sprintf("pid = %d\npath = %s\nspec = %s\nlocal = %s\ncluster = %s\nauto = %s\n",
 		os.Getpid(), spec.path, spec, local, cluster, auto)
-	if os.WriteFile(file, []byte(body), 0o600) != nil {
+	// The user's file, written and removed through the store every privileged
+	// write under the home goes through (openUserDir). A refusal there costs
+	// the record, not the mount.
+	if err := writeUserFile(file, []byte(body), 0o600); err != nil {
+		var foreign *foreignPath
+		if errors.As(err, &foreign) {
+			info("this mount is not recorded under %s, so plug doctor will not list it: %v", mountsDir(), err)
+		}
 		return func() {}
 	}
-	chownToUser(mountsDir())
-	chownToUser(file)
-	return func() { _ = os.Remove(file) }
+	return func() { _ = removeUserFile(file) }
 }
 
 func recordName(path string) string {

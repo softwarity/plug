@@ -12,8 +12,8 @@ import (
 	"github.com/softwarity/plug/cli/internal/tun"
 )
 
-// doctorOS — the Windows-side checks: the SYSTEM service (exists? which binary
-// does its ImagePath run, and WHICH VERSION — the one thing the per-cluster
+// doctorOS - the Windows-side checks: the SYSTEM service (exists? which binary
+// does its ImagePath run, and WHICH VERSION - the one thing the per-cluster
 // version mechanism does not refresh), and a stale NRPT rule with no live
 // session (the resolver-left-dirty state).
 func doctorOS(add func(check)) {
@@ -43,18 +43,18 @@ func doctorOS(add func(check)) {
 			detail = fmt.Sprintf("v%s (%s)", v, bin)
 			if v != version {
 				st = stWarn
-				detail += fmt.Sprintf(" — launcher is v%s", version)
+				detail += fmt.Sprintf(" - launcher is v%s", version)
 				remedy = "the service keeps its install-time binary: re-run install-windows to refresh it"
 			}
 		}
 		// Same rule as macOS: how to stop it is a FACT about a running service,
-		// stated on its line — not a remedy. As a remedy it reads as the fix for
+		// stated on its line - not a remedy. As a remedy it reads as the fix for
 		// whatever is wrong, and it almost never is.
-		detail += " — plug down stops it while it runs"
+		detail += " - plug down stops it while it runs"
 		add(check{area: "local", name: "service", status: st, detail: detail, remedy: remedy})
 	}
 
-	// A leftover NRPT rule while nothing runs = stale resolver state — but the
+	// A leftover NRPT rule while nothing runs = stale resolver state - but the
 	// service self-tears-down ~30s AFTER the last client, and during that
 	// window a present rule is legitimate. `sc query` is readable by
 	// Authenticated Users (the install ACL grants it).
@@ -87,7 +87,7 @@ func doctorOS(add func(check)) {
 			if doctorFix {
 				tun.ClearOrphanNRPT()
 				add(check{area: "local", name: "system resolver", status: stOK,
-					detail: "a plug NRPT rule was left behind by a service that is gone — removed"})
+					detail: "a plug NRPT rule was left behind by a service that is gone - removed"})
 			} else {
 				add(check{area: "local", name: "system resolver", status: stFail,
 					detail: "a plug NRPT rule remains with NO running service and no session (stale override)",
@@ -98,7 +98,7 @@ func doctorOS(add func(check)) {
 				detail: fmt.Sprintf("plugged (%d live client(s))", sessions)})
 		case running:
 			add(check{area: "local", name: "system resolver", status: stOK,
-				detail: "service running, no client — teardown pending (normal)"})
+				detail: "service running, no client - teardown pending (normal)"})
 		default:
 			add(check{area: "local", name: "system resolver", status: stOK, detail: "untouched"})
 		}

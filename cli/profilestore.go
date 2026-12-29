@@ -134,6 +134,15 @@ func (d *profileDir) read(file string) (string, bool, error) {
 // its descriptor, then renamed over the entry. The old file, whoever owns it,
 // is never opened. A failure leaves the old profile as it was.
 func (d *profileDir) write(file, text string) error {
+	return d.writeBytes(file, []byte(text), 0o600)
+}
+
+// writeBytes is write for any file plug keeps under the user's home, with the
+// mode it is to have: the same new file, handed over on its descriptor and
+// renamed over the entry. Whatever sat at the entry is replaced and never
+// opened, so a symlink put there, dangling or not, leads nowhere: the write
+// does not go through it.
+func (d *profileDir) writeBytes(file string, data []byte, mode fs.FileMode) error {
 	tmp := "." + file + ".tmp-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	f, err := d.root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -145,9 +154,15 @@ func (d *profileDir) write(file, text string) error {
 			_ = d.root.Remove(tmp)
 		}
 	}()
-	if _, err := f.WriteString(text); err != nil {
+	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return err
+	}
+	if mode != 0o600 {
+		if err := f.Chmod(mode); err != nil {
+			f.Close()
+			return err
+		}
 	}
 	if d.acting {
 		if err := d.chown(f, d.uid, d.gid); err != nil {
@@ -197,6 +212,135 @@ func ensurePlugDir() error {
 	}
 	chownToUser(dir)
 	return nil
+}
+
+// openUserDir opens a directory under the user's home for the other writes
+// plug makes there while it may hold root: the record of a served name or of a
+// mount, a key pair, the update state, a mountpoint. The rule and the means are
+// profileDir's, so there is one way to write as root in a home: in a directory
+// opened first, proven the user's on its descriptor, by replacing an entry.
+//
+// The guard on a PATH (guardUserPath) answered before the write and the write
+// then resolved the path again. A symlink at the entry whose target did not
+// exist yet passed it: nothing existed there to judge, the walk went up to the
+// user's own directory, and the write then CREATED the target as root, wherever
+// the link pointed. Here nothing is resolved twice and no entry is followed.
+//
+// mkdir is the mode a missing directory is created with, each one inside its
+// parent already opened and judged, and handed to the user; 0 creates nothing
+// and a missing directory is fs.ErrNotExist.
+func openUserDir(dir string, mkdir fs.FileMode) (*profileDir, error) {
+	uid, gid, acting := dropTarget()
+	return openUserDirAs(dir, mkdir, uid, gid, acting, fileOwner, chownFile)
+}
+
+func openUserDirAs(dir string, mkdir fs.FileMode, uid, gid int, acting bool,
+	owner func(fs.FileInfo) (int, uint64, bool), chown func(*os.File, int, int) error) (*profileDir, error) {
+	d, err := openProfileDirAs(dir, uid, gid, acting, owner, chown)
+	if mkdir == 0 || !errors.Is(err, fs.ErrNotExist) {
+		return d, err
+	}
+	parent := filepath.Dir(dir)
+	if parent == dir {
+		return nil, err
+	}
+	p, err := openUserDirAs(parent, mkdir, uid, gid, acting, owner, chown)
+	if err != nil {
+		return nil, err
+	}
+	defer p.Close()
+	return p.mkdir(filepath.Base(dir), mkdir)
+}
+
+// mkdir creates name in d and opens it. A directory this call made is handed
+// to the user on its descriptor; one that was already there (another session
+// got in first) is judged like any other, and never handed over: only what
+// plug created is plug's to give.
+func (d *profileDir) mkdir(name string, mode fs.FileMode) (*profileDir, error) {
+	err := d.root.Mkdir(name, mode)
+	created := err == nil
+	if err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	root, err := d.root.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	sub := &profileDir{root: root, name: filepath.Join(d.name, name), uid: d.uid, gid: d.gid,
+		acting: d.acting, owner: d.owner, chown: d.chown}
+	if !d.acting {
+		return sub, nil
+	}
+	f, err := root.Open(".")
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
+	defer f.Close()
+	if created {
+		if err := d.chown(f, d.uid, d.gid); err != nil {
+			root.Close()
+			return nil, err
+		}
+		return sub, nil
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
+	if o, _, ok := d.owner(fi); ok && o != d.uid {
+		root.Close()
+		return nil, &foreignPath{path: sub.name, landed: sub.name, owner: o, uid: d.uid}
+	}
+	return sub, nil
+}
+
+// writeUserFile writes data at path as the user's, the directories above it
+// created the same way when they are missing.
+func writeUserFile(path string, data []byte, mode fs.FileMode) error {
+	d, err := openUserDir(filepath.Dir(path), 0o700)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.writeBytes(filepath.Base(path), data, mode)
+}
+
+// removeUserFile unlinks the entry at path, in its directory opened and judged
+// again at that moment. A record is removed when its session ends, hours after
+// it was written, and the unlink goes out with the launcher's privilege: by
+// path, a directory swapped for a link in the meantime would have had plug
+// remove a file of that name from wherever the link pointed.
+func removeUserFile(path string) error {
+	d, err := openUserDir(filepath.Dir(path), 0)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.remove(filepath.Base(path))
+}
+
+// linkLanding follows the symlinks at path, the last component only, to the
+// name a write through them would create or replace. It is a path, so it
+// decides nothing: the directory it names is opened and judged before anything
+// is written there (openUserDir).
+func linkLanding(path string) string {
+	for hops := 0; hops < 40; hops++ {
+		fi, err := os.Lstat(path)
+		if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+			return path
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			return path
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(path), target)
+		}
+		path = target
+	}
+	return path
 }
 
 // profileFile is the entry name of a profile in ~/.plug, the name validated

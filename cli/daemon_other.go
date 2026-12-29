@@ -9,7 +9,7 @@ func daemonMain(_ []string) int { return 1 }
 
 // cmdDown is a no-op off macOS: there is no daemon (each launch is autonomous).
 func cmdDown(_ []string) {
-	info("plug has no daemon on this OS — each launch is autonomous")
+	info("plug has no daemon on this OS - each launch is autonomous")
 }
 
 // repairOrphanResolver is a no-op here: Linux never touches a global resolver

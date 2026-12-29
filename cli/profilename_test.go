@@ -8,11 +8,11 @@ import (
 
 // A profile name becomes a file name under ~/.plug, and plug acts on it while
 // holding root. filepath.Join RESOLVES "..", so anything that can carry a
-// separator escapes the directory — `plug rn mine ../../../etc/ssh/
+// separator escapes the directory - `plug rn mine ../../../etc/ssh/
 // sshd_config.d/x` would land a caller-written file in a root-only directory.
 func TestCheckProfileNameRejectsAnythingThatEscapesPlugDir(t *testing.T) {
 	// Names that WALK OUT of ~/.plug. Each is checked twice: rejected by the
-	// validator, and — belt and braces — actually escaping, so the test keeps
+	// validator, and - belt and braces - actually escaping, so the test keeps
 	// proving why the validator has to exist.
 	base := filepath.Join(string(filepath.Separator), "home", "me", ".plug")
 	for _, name := range []string{
@@ -27,7 +27,7 @@ func TestCheckProfileNameRejectsAnythingThatEscapesPlugDir(t *testing.T) {
 			t.Errorf("%q was expected to escape %s, Join stayed inside: %s", name, base, joined)
 		}
 	}
-	// Rejected without walking out: a leading "../" is what actually escapes —
+	// Rejected without walking out: a leading "../" is what actually escapes -
 	// ".." alone becomes "...conf", and Join re-roots "/etc/passwd" UNDER the
 	// directory. They are refused for being paths (or unusable names) at all.
 	for _, name := range []string{

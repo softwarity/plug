@@ -20,7 +20,7 @@ func query(name string, qtype uint16) []byte {
 	return b
 }
 
-// mask24 is the /24 network mask — each instance mints within 198.18.<N>.0/24.
+// mask24 is the /24 network mask - each instance mints within 198.18.<N>.0/24.
 const mask24 = 0xFFFFFF00
 
 func TestFaketabMintStableAndInRange(t *testing.T) {
@@ -199,7 +199,7 @@ func TestAnswerDNSMintsKubernetesLongNamesWhole(t *testing.T) {
 // Negative answers must carry a SOA bounding the client's negative cache (RFC
 // 2308): without one, macOS's mDNSResponder held an NXDOMAIN from the few
 // seconds a -s name was gone (agent restart, signpost re-provisioned) long
-// after the name was back — every lookup on the machine failing instantly
+// after the name was back - every lookup on the machine failing instantly
 // without ever reaching the stub again.
 func TestNegativeAnswersCarryShortSOA(t *testing.T) {
 	tab := newFaketab(fakeBase)
@@ -239,7 +239,7 @@ func TestNegativeAnswersCarryShortSOA(t *testing.T) {
 		min := r[len(r)-4:]
 		minimum := uint32(min[0])<<24 | uint32(min[1])<<16 | uint32(min[2])<<8 | uint32(min[3])
 		if ttl > 5 || minimum > 5 {
-			t.Errorf("%s: negative TTL %d/MINIMUM %d — must stay ≤5s", c.name, ttl, minimum)
+			t.Errorf("%s: negative TTL %d/MINIMUM %d - must stay ≤5s", c.name, ttl, minimum)
 		}
 	}
 }

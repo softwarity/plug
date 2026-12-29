@@ -6,7 +6,7 @@ import (
 )
 
 // One rule, every direction: the launcher matches the agent that `plug update`
-// was just aimed at. The old policy refused dev builds and downward moves —
+// was just aimed at. The old policy refused dev builds and downward moves -
 // which froze the launcher for good on any machine whose cluster follows the
 // main channel, while every other component kept moving.
 func TestLauncherFollowsTheAgentEveryDirection(t *testing.T) {
@@ -18,10 +18,10 @@ func TestLauncherFollowsTheAgentEveryDirection(t *testing.T) {
 		{"same release", "2.8.0", "2.8.0", false},
 		{"same dev build, full string", "dev+5b48380", "dev+5b48380", false},
 		{"release upgrade", "2.7.3", "2.8.0", true},
-		{"release DOWNGRADE — testing an earlier version is legitimate", "2.8.0", "2.7.3", true},
-		{"dev launcher, newer dev agent — the frozen-launcher case", "dev+38e1a0e", "dev+5b48380", true},
-		{"dev launcher, release agent — coming back to releases", "dev+5b48380", "2.9.0", true},
-		{"release launcher, dev agent — joining the main channel", "2.8.0", "dev+5b48380", true},
+		{"release DOWNGRADE - testing an earlier version is legitimate", "2.8.0", "2.7.3", true},
+		{"dev launcher, newer dev agent - the frozen-launcher case", "dev+38e1a0e", "dev+5b48380", true},
+		{"dev launcher, release agent - coming back to releases", "dev+5b48380", "2.9.0", true},
+		{"release launcher, dev agent - joining the main channel", "2.8.0", "dev+5b48380", true},
 		{"same x.y.z, different rev (tag rebuilt in place)", "2.8.0+aaa1111", "2.8.0+bbb2222", true},
 	}
 	for _, c := range cases {
@@ -35,7 +35,7 @@ func TestLauncherFollowsTheAgentEveryDirection(t *testing.T) {
 	}
 }
 
-// A downgrade is followed, not refused — but it must SAY it is going down and
+// A downgrade is followed, not refused - but it must SAY it is going down and
 // how to come back. Silent downgrades are how a stale cluster surprises you.
 func TestADowngradeSaysSoAndNamesTheWayBack(t *testing.T) {
 	replace, why := launcherFollow("2.8.0", "2.7.3")

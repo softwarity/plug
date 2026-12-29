@@ -9,8 +9,8 @@ import (
 
 // THE regression to hold, and it has already happened twice: telling someone to
 // run `plug down` in order to pick up a new version. It strands the running
-// sessions it is asking about — their datapath disappears while the processes
-// keep going — and it is never the answer, because the daemon stops by itself
+// sessions it is asking about - their datapath disappears while the processes
+// keep going - and it is never the answer, because the daemon stops by itself
 // 30s after the last session closes.
 //
 // Every user-facing wording produced on the update path is swept here, so a
@@ -54,14 +54,14 @@ func TestTheAdviceCarriesTheSessionCount(t *testing.T) {
 }
 
 // After an update, the message must say what to do (close them ALL) and why it
-// works on its own — not merely that something is out of date.
+// works on its own - not merely that something is out of date.
 func TestTheUpdateMessageSaysCloseThemAllAndThatItSelfResolves(t *testing.T) {
 	m := datapathLagMessage(2)
 	if !strings.Contains(m, "Close them ALL") {
 		t.Errorf("message = %q, want it to say to close them ALL", m)
 	}
 	if !strings.Contains(m, "30s") {
-		t.Errorf("message = %q, want the 30s window — it is why no command is needed", m)
+		t.Errorf("message = %q, want the 30s window - it is why no command is needed", m)
 	}
 }
 
@@ -89,7 +89,7 @@ func atoiTest(s string) int {
 }
 
 // The k8s failure this came from: the agent rolled, answered "I am 2.9.3" from
-// the new pod, and the NEXT connection timed out while the endpoint switched —
+// the new pod, and the NEXT connection timed out while the endpoint switched -
 // so `plug update` died at its last step with the cluster already migrated.
 // A transient failure followed by success must produce success.
 func TestADownloadThatFailsOnceStillSucceeds(t *testing.T) {
@@ -97,7 +97,7 @@ func TestADownloadThatFailsOnceStillSucceeds(t *testing.T) {
 	data, err := fetchWithRetry(func() ([]byte, error) {
 		calls++
 		if calls == 1 {
-			return nil, errors.New("dial tcp 100.78.249.127:2226: i/o timeout")
+			return nil, errors.New("dial tcp 192.0.2.10:2222: i/o timeout")
 		}
 		return []byte("binary"), nil
 	}, 3, func(int) time.Duration { return 0 })
@@ -109,7 +109,7 @@ func TestADownloadThatFailsOnceStillSucceeds(t *testing.T) {
 		t.Errorf("data = %q, want the payload of the successful try", data)
 	}
 	if calls != 2 {
-		t.Errorf("fetched %d times, want exactly 2 — it must stop at the first success", calls)
+		t.Errorf("fetched %d times, want exactly 2 - it must stop at the first success", calls)
 	}
 }
 
@@ -133,7 +133,7 @@ func TestADownloadThatKeepsFailingReportsTheLastError(t *testing.T) {
 	}
 }
 
-// A first try that works must not pay for the retry logic — no sleep, no extra
+// A first try that works must not pay for the retry logic - no sleep, no extra
 // call. This is the normal path for every user.
 func TestTheHappyPathFetchesOnce(t *testing.T) {
 	calls := 0

@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Windows coordination — the mirror of graft_darwin.go. The datapath lives in ONE
+// Windows coordination - the mirror of graft_darwin.go. The datapath lives in ONE
 // SYSTEM service (see daemon_windows.go), so there is no flock leader election: the
 // Service Control Manager already guarantees a single instance. graftDir is a
 // machine-wide ProgramData dir shared by the service (SYSTEM) and the non-elevated
@@ -32,19 +32,13 @@ func readyPath(key string) string { return filepath.Join(graftDir, ClusterHash(k
 
 // SharedKnownHosts is the machine-wide TOFU host-key file, in the ProgramData dir
 // the installer makes user-writable. The SYSTEM service (which opens the tunnels)
-// and the non-elevated launcher share it, and — unlike the service's own
-// %SystemProfile% home — a user can edit it to reset a changed key without admin.
+// and the non-elevated launcher share it, and - unlike the service's own
+// %SystemProfile% home - a user can edit it to reset a changed key without admin.
 func SharedKnownHosts() string { return filepath.Join(graftDir, "known_hosts") }
 
-// AcquireCluster is a no-op leader on Windows: the datapath is a single SCM service,
-// so the service manager is the one owner — no per-cluster flock needed.
-func AcquireCluster(_ string) (leader bool, release func(), err error) {
-	return true, func() {}, nil
-}
-
 // DaemonAlive reports whether the plug SYSTEM service is RUNNING (the Windows notion
-// of "a datapath is up"). Uses the least privilege a non-elevated user has —
-// SC_MANAGER_CONNECT + SERVICE_QUERY_STATUS — so the launcher can probe without admin.
+// of "a datapath is up"). Uses the least privilege a non-elevated user has -
+// SC_MANAGER_CONNECT + SERVICE_QUERY_STATUS - so the launcher can probe without admin.
 func DaemonAlive(_ string) bool {
 	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
 	if err != nil {

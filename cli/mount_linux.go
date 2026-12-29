@@ -36,7 +36,16 @@ func mountSMBShare(t mountTarget, path string) (string, error) {
 	// offers.
 	opts := fmt.Sprintf("ip=%s,port=%s,user=%s,pass=%s,uid=%d,gid=%d,file_mode=0664,dir_mode=0775,noperm,nobrl",
 		host, port, user, pass, uid, gid)
-	if err := unix.Mount("//"+host+"/"+share, path, "cifs", 0, opts); err != nil {
+	// Through the descriptor of the directory just judged (openMountpoint),
+	// which is what "the same directory" means to the kernel: /proc/self/fd/N
+	// is that inode, whatever the path names by now. nosuid and nodev because
+	// the volume is the cluster's: nothing in it gains a privilege here.
+	dir, err := openMountpoint(path, uid)
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	if err := unix.Mount("//"+host+"/"+share, fmt.Sprintf("/proc/self/fd/%d", dir.Fd()), "cifs", unix.MS_NOSUID|unix.MS_NODEV, opts); err != nil {
 		if errors.Is(err, unix.ENODEV) {
 			return "", errors.New("the cifs filesystem is not available in this kernel (modprobe cifs, or install the kernel's extra modules)")
 		}
@@ -52,10 +61,12 @@ func unmountSMBShare(path string) error {
 	if !mountedAt(path) {
 		return nil
 	}
-	if err := unix.Unmount(path, 0); err != nil {
+	// UMOUNT_NOFOLLOW: what is unmounted is what sits at the path, never
+	// something a link put there since points at.
+	if err := unix.Unmount(path, unix.UMOUNT_NOFOLLOW); err != nil {
 		// Busy: detach lazily, so the path is free now and the mount goes when
 		// its last user does.
-		if err2 := unix.Unmount(path, unix.MNT_DETACH); err2 != nil {
+		if err2 := unix.Unmount(path, unix.MNT_DETACH|unix.UMOUNT_NOFOLLOW); err2 != nil {
 			return fmt.Errorf("%v; lazy: %v", err, err2)
 		}
 	}

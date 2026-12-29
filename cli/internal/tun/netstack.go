@@ -51,14 +51,14 @@ func constDial(tr Dialer) dialFunc {
 
 // refusedLimiter throttles the "unattributable flow" log. While a cluster is
 // active the TUN also catches the machine's own bare-name probes (Windows WPAD,
-// mDNS…) that can't be attributed to any cluster — dozens of lines a second that
+// mDNS…) that can't be attributed to any cluster - dozens of lines a second that
 // otherwise drown the real datapath log. First sight of a name logs; repeats are
 // dropped for the window.
 var refusedLimiter = newLogLimiter(30 * time.Second)
 
 // connLimiter throttles the per-connection "→ target (by name)" line: the FIRST
 // flow to a target is worth seeing (proof the datapath works for that name), but
-// a chatty app opens hundreds — they drowned the child's own console output.
+// a chatty app opens hundreds - they drowned the child's own console output.
 var connLimiter = newLogLimiter(10 * time.Minute)
 
 // dialErrLimiter throttles per-target dial failures: a service that is down
@@ -67,7 +67,7 @@ var connLimiter = newLogLimiter(10 * time.Minute)
 var dialErrLimiter = newLogLimiter(30 * time.Second)
 
 // udpDropLimiter throttles the "udp dropped" line: plug carries TCP only (SSH
-// direct-tcpip is stream-only), so a named UDP flow goes nowhere — but the old
+// direct-tcpip is stream-only), so a named UDP flow goes nowhere - but the old
 // silent drop left the app hanging with no diagnostic at all. First sight of a
 // target names the drop; a chatty client stays quiet for the window.
 var udpDropLimiter = newLogLimiter(30 * time.Second)
@@ -124,7 +124,12 @@ func buildStack(tab *faketab, df dialFunc, upstream *upstreamDNS, check nameChec
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
-	ep := channel.New(512, mtu, "")
+	// The queue toward the TUN device. Full, the endpoint drops the packet and
+	// says nothing: at 512 a bulk flow lost a fraction of a percent of its
+	// segments to this alone (measured against a 4 MiB window), each loss a
+	// retransmission and a halved window. 4096 packets is six megabytes at
+	// the very most and was never seen to fill.
+	ep := channel.New(4096, mtu, "")
 	s.CreateNIC(nicID, ep)
 	s.SetPromiscuousMode(nicID, true)
 	s.SetSpoofing(nicID, true)
@@ -139,7 +144,7 @@ func buildStack(tab *faketab, df dialFunc, upstream *upstreamDNS, check nameChec
 
 	// DNS lives INSIDE the stack: the child (and, on macOS, the whole system
 	// resolver we repoint) sends queries to dnsIP:53; they arrive as IP packets
-	// and this UDP forwarder answers them. No loopback socket — so getaddrinfo on
+	// and this UDP forwarder answers them. No loopback socket - so getaddrinfo on
 	// macOS, which ignores /etc/resolv.conf, reaches us via the system resolver.
 	// The handler answers with "handled", which is what the forwarder's own
 	// HandlePacket returns to the stack. gvisor grew that return value; before it,
@@ -163,7 +168,7 @@ func handleTCP(r *tcp.ForwarderRequest, tab *faketab, df dialFunc, log logfn) {
 	fake := addrToU32(id.Local.Addr()) // Local = the original destination
 	name, ok := tab.lookup(fake)
 	if !ok {
-		r.Complete(true) // RST — we never minted this fake
+		r.Complete(true) // RST - we never minted this fake
 		return
 	}
 	// Pick the cluster this flow belongs to. Remote's port is the app's source
@@ -177,7 +182,7 @@ func handleTCP(r *tcp.ForwarderRequest, tab *faketab, df dialFunc, log logfn) {
 		if refusedLimiter.allow(name) {
 			log.f("tun: → %s: refused (unattributable flow; repeats hidden)", name)
 		}
-		r.Complete(true) // RST — flow can't be attributed to a cluster
+		r.Complete(true) // RST - flow can't be attributed to a cluster
 		return
 	}
 	via := ""
@@ -188,7 +193,7 @@ func handleTCP(r *tcp.ForwarderRequest, tab *faketab, df dialFunc, log logfn) {
 
 	// Dial the cluster BEFORE accepting the client's connection, off the forwarder
 	// goroutine. A failed dial then RSTs at once (Complete(true)) instead of
-	// half-opening a connection the client keeps retransmitting into — which
+	// half-opening a connection the client keeps retransmitting into - which
 	// spammed the log and raced the SSH channel. It also makes reachability honest:
 	// the client sees ESTABLISHED only once the flow is spliced end to end, so a
 	// name that isn't in this cluster is cleanly refused.
@@ -198,7 +203,7 @@ func handleTCP(r *tcp.ForwarderRequest, tab *faketab, df dialFunc, log logfn) {
 			if dialErrLimiter.allow(target) {
 				log.f("tun: %s%s: %v (repeats hidden 30s)", target, via, err)
 			}
-			r.Complete(true) // RST — unreachable in that cluster
+			r.Complete(true) // RST - unreachable in that cluster
 			return
 		}
 		var wq waiter.Queue
@@ -208,7 +213,7 @@ func handleTCP(r *tcp.ForwarderRequest, tab *faketab, df dialFunc, log logfn) {
 			r.Complete(true)
 			return
 		}
-		r.Complete(false) // accept — established end to end
+		r.Complete(false) // accept - established end to end
 		// Per cluster as well as per name: a name two clusters hold is two
 		// routes, and a flow that went to the other one must show in the log.
 		if connLimiter.allow(target + via) {
@@ -220,10 +225,10 @@ func handleTCP(r *tcp.ForwarderRequest, tab *faketab, df dialFunc, log logfn) {
 
 // handleDNS answers one DNS query that arrived at this instance's dnsIP:53
 // through the TUN. gVisor's UDP forwarder binds the endpoint to the packet's
-// destination (dnsIP), connects it to the source, and re-injects the query — so
+// destination (dnsIP), connects it to the source, and re-injects the query - so
 // Read yields the question and Write replies to the client. Any UDP flow that is
 // NOT our resolver is drained and dropped (CreateEndpoint+Close, so the cloned
-// packet is released) — LOUDLY when it targeted a minted name: plug serves only
+// packet is released) - LOUDLY when it targeted a minted name: plug serves only
 // DNS in-stack, and the app deserves to know why nothing answers.
 func handleDNS(r *udp.ForwarderRequest, tab *faketab, upstream *upstreamDNS, check nameChecker, log logfn) {
 	var wq waiter.Queue
@@ -234,7 +239,7 @@ func handleDNS(r *udp.ForwarderRequest, tab *faketab, upstream *upstreamDNS, che
 	id := r.ID()
 	if fake := addrToU32(id.Local.Addr()); fake != tab.dnsIP() || id.Local.Port() != 53 {
 		if name, ok := tab.lookup(fake); ok && udpDropLimiter.allow(name) {
-			log.f("tun: udp %s:%d dropped — plug tunnels TCP only (repeats hidden 30s)", name, id.Local.Port())
+			log.f("tun: udp %s:%d dropped - plug tunnels TCP only (repeats hidden 30s)", name, id.Local.Port())
 		}
 		ep.Close()
 		return
@@ -247,7 +252,7 @@ func handleDNS(r *udp.ForwarderRequest, tab *faketab, upstream *upstreamDNS, che
 		// question before it was ever parsed.
 		buf := make([]byte, maxRelayReply)
 		// A resolver (glibc getaddrinfo) sends A and AAAA from the SAME socket, so
-		// both land on THIS endpoint. Read in a loop and answer each — reading only
+		// both land on THIS endpoint. Read in a loop and answer each - reading only
 		// once loses the second query, and the client then stalls until its retry
 		// timeout (which e.g. blows pymongo's 5s serverSelectionTimeout).
 		for {
@@ -267,7 +272,7 @@ func handleDNS(r *udp.ForwarderRequest, tab *faketab, upstream *upstreamDNS, che
 }
 
 // closeWriter is the half-close capability shared by gonet.TCPConn, *net.TCPConn
-// and the SSH channel conn — used to propagate EOF in one direction.
+// and the SSH channel conn - used to propagate EOF in one direction.
 type closeWriter interface{ CloseWrite() error }
 
 // relay splices two connections, half-closing each side on EOF and tearing both

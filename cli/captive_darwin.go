@@ -2,7 +2,6 @@ package main
 
 import (
 	"net"
-	"os/exec"
 	"strings"
 
 	"github.com/softwarity/plug/cli/internal/tun"
@@ -35,7 +34,7 @@ func captiveCollect() captiveFacts {
 
 // defaultRoute returns the default gateway and the interface it leaves by.
 func defaultRoute() (gateway, iface string) {
-	out, err := exec.Command(tun.HelperPath("route"), "-n", "get", "default").Output()
+	out, err := tun.HelperCommand(tun.HelperPath("route"), "-n", "get", "default").Output()
 	if err != nil {
 		return "", ""
 	}
@@ -62,7 +61,7 @@ func defaultRoute() (gateway, iface string) {
 // scutil would not do here. It reports the resolvers in EFFECT, which are the
 // hand-set ones - the very thing being questioned.
 func dhcpResolvers(iface string) []string {
-	out, err := exec.Command(tun.HelperPath("ipconfig"), "getpacket", iface).Output()
+	out, err := tun.HelperCommand(tun.HelperPath("ipconfig"), "getpacket", iface).Output()
 	if err != nil {
 		return nil
 	}
@@ -114,7 +113,7 @@ func captiveRemedy(f captiveFacts) string {
 // always in English. Falls back to Wi-Fi, which is what it is on a train.
 func networkServiceFor(f captiveFacts) string {
 	_, iface := defaultRoute()
-	out, err := exec.Command(tun.HelperPath("networksetup"), "-listnetworkserviceorder").Output()
+	out, err := tun.HelperCommand(tun.HelperPath("networksetup"), "-listnetworkserviceorder").Output()
 	if err != nil || iface == "" {
 		return "Wi-Fi"
 	}

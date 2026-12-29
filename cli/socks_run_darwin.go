@@ -11,7 +11,7 @@ import (
 
 // coreRun on macOS: the datapath is held by ONE persistent GLOBAL daemon that
 // serves every cluster (macOS repoints DNS machine-wide, so a per-cluster daemon
-// can't coexist). A `plug -p X <cmd>` opens NO tunnel of its own — it registers as
+// can't coexist). A `plug -p X <cmd>` opens NO tunnel of its own - it registers as
 // a client of cluster X (the marker carries X's key), makes sure the daemon is up,
 // waits for the daemon to have opened X's tunnel, then runs the child. The child's
 // flows are attributed back to X by PID at connect. Restart your processes freely:
@@ -37,7 +37,7 @@ func coreRun(cfg config, cmdArgs []string) int {
 	if !tun.DaemonAlive(globalKey) {
 		// Two `plug` launched at once both try to start the daemon; only one wins
 		// the leader flock. If OUR attempt fails but a daemon is now up (the other
-		// won), that's fine — proceed to wait for our cluster's tunnel.
+		// won), that's fine - proceed to wait for our cluster's tunnel.
 		if err := startDaemonDetached(cfg); err != nil && !tun.DaemonAlive(globalKey) {
 			info("cannot start the plug daemon: %v", err)
 			return 1
@@ -53,7 +53,7 @@ func coreRun(cfg config, cmdArgs []string) int {
 	}
 	defer stopSession()
 	// The reverse direction is per-session, not per-cluster: it rides its own
-	// transport in THIS process, not the shared daemon — Ctrl-C closes the port.
+	// transport in THIS process, not the shared daemon - Ctrl-C closes the port.
 	stop, err := startSession(cfg, cmdArgs)
 	if err != nil {
 		info("%v", err)
@@ -67,9 +67,9 @@ func coreRun(cfg config, cmdArgs []string) int {
 // goResolverEnv is the child environment with GODEBUG=netdns=go appended. macOS
 // only: on a network without a usable default resolver, getaddrinfo stalls a
 // flat ~5s per single-label lookup (mDNSResponder tries .local before the search
-// domain — measured 5.02s while plug's own DNS answered in 20ms), which killed
+// domain - measured 5.02s while plug's own DNS answered in 20ms), which killed
 // every Go client with a 5s timeout. Go's PURE resolver reads the
-// /etc/resolv.conf plug writes and answered in ~0.2s in the same session — so
+// /etc/resolv.conf plug writes and answered in ~0.2s in the same session - so
 // put Go children on that proven path. Non-Go children ignore GODEBUG entirely;
 // an explicit user netdns choice is preserved.
 func goResolverEnv() []string {
@@ -77,7 +77,7 @@ func goResolverEnv() []string {
 	for i, kv := range env {
 		if v, ok := strings.CutPrefix(kv, "GODEBUG="); ok {
 			if strings.Contains(v, "netdns=") {
-				return env // the user already chose a resolver — keep it
+				return env // the user already chose a resolver - keep it
 			}
 			env[i] = kv + ",netdns=go"
 			return env

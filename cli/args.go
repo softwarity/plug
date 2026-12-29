@@ -11,19 +11,19 @@ import (
 	"github.com/softwarity/plug/cli/internal/tunnel"
 )
 
-// usage lists the everyday commands only — no implementation talk, and no rarely
-// needed ones (down: the background tears itself down — still works, just unlisted).
+// usage lists the everyday commands only - no implementation talk, and no rarely
+// needed ones (down: the background tears itself down - still works, just unlisted).
 func usage() string {
-	return `plug — run a local command as a member of your cluster.
+	return `plug - run a local command as a member of your cluster.
 
 Usage:
   plug [-p profile] -s <name>:<cluster-port>:<local-port> <command> [args...]
                                        run <command> as a named member of the
-                                       cluster — it answers to <name>, and
+                                       cluster - it answers to <name>, and
                                        reaches cluster services by name in return
   plug [-p profile] -c <command> [args...]
                                        run <command> as a pure client of the
-                                       cluster — reaches services by name, is
+                                       cluster - reaches services by name, is
                                        never called back (DB tools, scripts)
   plug [-p profile] {-s …|-c} --dockerrun docker run <image> [args...]
                                        same, but the member is a CONTAINER: your
@@ -41,7 +41,7 @@ Usage:
                                        offer to report problems as an issue
 ` + usageFor("update") + usageFor("keys") + `  plug rn <old> <new>                  rename a profile (alias: mv)
   plug rm <profile>                    remove a profile
-  plug version [-p profile]            this launcher's version — or, with a
+  plug version [-p profile]            this launcher's version - or, with a
                                        profile, that cluster agent's version
 ` + usageFor("versions") + `  plug prune                           delete the cached cores no cluster runs
                                        any more (asks each profile's agent)
@@ -62,26 +62,27 @@ Options:
                          service scaled to 0, k8s Service repointed) and
                          restored when the session ends.
                          Repeatable, and the options may come in any order.
-                         <local-port> may be a NAME instead of a number — plug
+                         <local-port> may be a NAME instead of a number - plug
                          then picks a free port for the session and writes it
                          into your command wherever {NAME} appears. Nothing to
                          pin, nothing to collide:
                            plug -s web:8080:PORT npm run dev -- --port={PORT}
-  -c, --client           this process only CONSUMES the cluster — nothing to
+  -c, --client           this process only CONSUMES the cluster - nothing to
                          name, no port reserved on the agent. For GUI DB tools
                          (DBeaver, Compass…), one-off scripts, batch consumers.
                          Mutually exclusive with -s.
       --no-env [A,B]     do NOT give the command the environment of the workload
                          it replaces. By default a -s that takes over a deployed
                          service hands its variables to your command, secrets
-                         included, your own variables winning; --no-env alone
-                         turns that off, --no-env A,B leaves out those keys.
+                         included, its values winning over the ones your shell
+                         had; --no-env alone turns that off, --no-env A,B keeps
+                         your own value for those keys.
       --env-of <name>    give the command the environment of THAT deployed
                          workload instead: a -c one-off script run with a
                          service's own credentials, or a -s that borrows the
                          variables of the service it talks to rather than of
                          the one it replaces. Same rules: secrets included,
-                         yours winning, --no-env A,B still leaving keys out.
+                         its values winning, --no-env A,B keeping yours.
       --mount <spec>     mount one of the workload's VOLUMES here, live, read-write,
                          for the session - a Docker volume, a bind, a PVC - through
                          the SMB client your OS already has (nothing to install):
@@ -153,11 +154,11 @@ Options:
 `
 }
 
-// cmdAbout explains the concept in a few lines — the "why", not the plumbing.
+// cmdAbout explains the concept in a few lines - the "why", not the plumbing.
 func cmdAbout() {
 	fmt.Print(`plug runs your local command as a full member of your cluster, in both
 directions: cluster service names resolve, and your process is itself reachable
-in the cluster under a name — no code change, no proxy config.
+in the cluster under a name - no code change, no proxy config.
 
 Set it up once per cluster (the install grants the privilege plug needs), then:
 
@@ -167,7 +168,7 @@ Your process now reaches cluster services by name and answers at my-app:8080.
 If a deployed service already owns that name, it is parked for the session and
 restored when you stop.
 Only consuming the cluster (a DB tool, a one-off script)? plug -c <command>.
-Several clusters? Just name one with -p — plug creates the profile on first run:
+Several clusters? Just name one with -p - plug creates the profile on first run:
 
   plug -p staging -s my-app:8080:3000 npm run start:dev
 
@@ -180,7 +181,7 @@ type options struct {
 	host    string
 	port    string
 	exposes []string // raw -s values; validated once, re-prefixed on the core exec
-	client  bool     // -c/--client: pure consumer — no name, nothing served
+	client  bool     // -c/--client: pure consumer - no name, nothing served
 	// dockerRun: put a CONTAINER in the cluster instead of a process. A different
 	// mode rather than a variation, and explicit rather than detected: see
 	// dockerrun.go for why prefixing docker with plug cannot work, and why
@@ -333,8 +334,8 @@ func flagValue(args []string, i *int) string {
 }
 
 // serveRequired enforces the invocation shape: a command either joins the
-// cluster AS a named member (-s — a running process in a cluster is a service,
-// and a service has a name) or declares itself a PURE CLIENT (-c — a GUI DB
+// cluster AS a named member (-s - a running process in a cluster is a service,
+// and a service has a name) or declares itself a PURE CLIENT (-c - a GUI DB
 // tool, a one-off script: nothing will ever call it, so there is nothing to
 // name and no port to reserve on the agent). One or the other, never both,
 // never neither. Run before connecting, so a wrong shape fails instantly.
@@ -347,9 +348,9 @@ func serveRequired(exposes []string, client bool) error {
 		return errors.New("tell plug what this process is to the cluster:\n" +
 			"  plug [-p profile] -s <name>:<cluster-port>:<local-port> <command> [args...]   # a service: the cluster can call it by name\n" +
 			"  plug [-p profile] -c <command> [args...]                                      # a pure client: DB tools, one-off scripts\n" +
-			"-s: a running process in a cluster is a service, and a service has a name — name it,\n" +
+			"-s: a running process in a cluster is a service, and a service has a name - name it,\n" +
 			"    even when nothing calls it back yet.\n" +
-			"-c: this process only consumes the cluster — nothing to name, no port reserved on the agent.")
+			"-c: this process only consumes the cluster - nothing to name, no port reserved on the agent.")
 	}
 	for _, r := range exposes {
 		if _, err := parseExpose(r); err != nil {
@@ -360,7 +361,7 @@ func serveRequired(exposes []string, client bool) error {
 }
 
 // hasServeFlag reports whether a -s / --serve token appears among the command's
-// args — used to give a precise hint when -s was placed after the command.
+// args - used to give a precise hint when -s was placed after the command.
 func hasServeFlag(args []string) bool {
 	for _, a := range args {
 		if a == "-s" || a == "--serve" || strings.HasPrefix(a, "--serve=") ||
@@ -376,7 +377,7 @@ func hasServeFlag(args []string) bool {
 // fails instantly, before connecting, with the same rule the agent enforces.
 var exposeName = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// parseExpose parses one -s value, <name>:<cluster-port>:<local-port> — the
+// parseExpose parses one -s value, <name>:<cluster-port>:<local-port> - the
 // reverse direction (see tunnel/expose.go).
 func parseExpose(s string) (tunnel.ExposeSpec, error) {
 	parts := strings.Split(s, ":")
@@ -384,10 +385,10 @@ func parseExpose(s string) (tunnel.ExposeSpec, error) {
 		return tunnel.ExposeSpec{}, fmt.Errorf("-s wants <name>:<cluster-port>:<local-port>, got %q", s)
 	}
 	if !exposeName.MatchString(parts[0]) {
-		return tunnel.ExposeSpec{}, fmt.Errorf("-s %s: %q is not a valid name — a cluster DNS name is a "+
+		return tunnel.ExposeSpec{}, fmt.Errorf("-s %s: %q is not a valid name - a cluster DNS name is a "+
 			"lowercase letter then letters, digits or hyphens (max 63), e.g. my-app", s, parts[0])
 	}
-	// The cluster port is what other workloads dial — it is agreed in advance,
+	// The cluster port is what other workloads dial - it is agreed in advance,
 	// so it is always a number.
 	if !validPort(parts[1]) {
 		return tunnel.ExposeSpec{}, fmt.Errorf("-s %s: %q is not a valid port", s, parts[1])
@@ -398,7 +399,7 @@ func parseExpose(s string) (tunnel.ExposeSpec, error) {
 		return tunnel.ExposeSpec{Name: parts[0], ClusterPort: parts[1], LocalPort: parts[2]}, nil
 	}
 	if !portVarName.MatchString(parts[2]) {
-		return tunnel.ExposeSpec{}, fmt.Errorf("-s %s: %q is neither a port nor a variable name — "+
+		return tunnel.ExposeSpec{}, fmt.Errorf("-s %s: %q is neither a port nor a variable name - "+
 			"give a number, or name it to have plug pick a free one (-s %s:%s:PORT, then {PORT} "+
 			"in your command)", s, parts[2], parts[0], parts[1])
 	}
@@ -410,7 +411,7 @@ func validPort(p string) bool {
 	return err == nil && n >= 1 && n <= 65535
 }
 
-// attachExposes parses the raw -s values for an in-process core run — the
+// attachExposes parses the raw -s values for an in-process core run - the
 // grammar here IS this binary's grammar, so failing now is legitimate. (The
 // exec path forwards them raw instead: the downloaded core owns the grammar.)
 func attachExposes(cfg *config, raw []string) {

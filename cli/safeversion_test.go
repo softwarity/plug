@@ -3,7 +3,7 @@ package main
 import "testing"
 
 // The agent's answer becomes a directory name under ~/.plug/versions, and then
-// an executable plug runs — as root on macOS. Only this charset gets through.
+// an executable plug runs - as root on macOS. Only this charset gets through.
 func TestSafeVersionRe(t *testing.T) {
 	for _, ok := range []string{"2.5.4", "dev", "dev+9f2a1c", "2.4.0+983761c", "v2.5.4", "2"} {
 		if !safeVersionRe.MatchString(ok) {

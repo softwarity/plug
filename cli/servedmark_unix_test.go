@@ -9,13 +9,13 @@ import (
 	"testing"
 )
 
-// A record whose process is gone is a leftover — a session killed with -9 never
+// A record whose process is gone is a leftover - a session killed with -9 never
 // ran its teardown. Pointing at it would be worse than saying nothing, since
 // PIDs get reused and the advice is "kill this".
 //
 // Unix-only: the liveness probe is signal 0. Windows has no equivalent and
 // os.FindProcess can still open a terminated process, so the record there is
-// explicitly a hint the command line confirms — there is no behaviour to assert.
+// explicitly a hint the command line confirms - there is no behaviour to assert.
 func TestServedHolderIgnoresARecordWhoseProcessIsGone(t *testing.T) {
 	sandboxHome(t)
 

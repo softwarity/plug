@@ -19,13 +19,13 @@ const defaultTUNName = "plug0"
 
 // Linux runs one datapath PER LAUNCH (one per simultaneous cluster), so each
 // needs its own device AND its own 198.18.<N>.0/24. The kernel arbitrates device
-// names, so the first free plug<N> IS the instance allocator — no lock file to
+// names, so the first free plug<N> IS the instance allocator - no lock file to
 // leak; N then feeds instanceNet(N).
 const maxInstances = 8
 
 func tunNameFor(n int) string { return fmt.Sprintf("plug%d", n) }
 
-// capNetAdmin is the CAP_NET_ADMIN bit — the marker capability the install grants
+// capNetAdmin is the CAP_NET_ADMIN bit - the marker capability the install grants
 // (alongside CAP_SYS_ADMIN + CAP_NET_BIND_SERVICE) so plug runs without sudo.
 const capNetAdmin = 12
 
@@ -33,7 +33,7 @@ func checkPriv() error {
 	if os.Geteuid() == 0 || hasEffCap(capNetAdmin) {
 		return nil
 	}
-	return fmt.Errorf("plug needs the privileged setup — re-run the cluster install (it grants file capabilities via sudo once), or run with sudo")
+	return fmt.Errorf("plug needs the privileged setup - re-run the cluster install (it grants file capabilities via sudo once), or run with sudo")
 }
 
 // hasEffCap reports whether the process holds capability `bit` in its effective
@@ -53,7 +53,7 @@ func hasEffCap(bit uint) bool {
 }
 
 // configure brings the TUN up, routes the instance's /24 into it, and points the
-// child's resolver at dnsIP (198.18.<N>.53) via a PRIVATE resolv.conf — runChild
+// child's resolver at dnsIP (198.18.<N>.53) via a PRIVATE resolv.conf - runChild
 // bind-mounts it over /etc/resolv.conf inside the child's OWN mount namespace, so
 // pointing the resolver at us is scoped to this launch: the global
 // /etc/resolv.conf is never modified and two `plug` runs never collide. Returns
@@ -98,7 +98,7 @@ func configure(_ any, n int, ifname, cidr, dnsIP string, up *upstreamDNS, log lo
 	stopWatch := make(chan struct{})
 	go watchUpstreams(up, resolvNameservers, upstreamPoll, log, stopWatch)
 
-	// A PRIVATE resolv.conf — bind-mounted over /etc/resolv.conf inside the child's
+	// A PRIVATE resolv.conf - bind-mounted over /etc/resolv.conf inside the child's
 	// mount namespace (see runChild), so the repoint is scoped to this launch.
 	privResolv := ""
 	if f, err := os.CreateTemp("", "plug-resolv-*.conf"); err == nil {
@@ -106,7 +106,7 @@ func configure(_ any, n int, ifname, cidr, dnsIP string, up *upstreamDNS, log lo
 		_ = f.Close()
 		privResolv = f.Name()
 	} else {
-		log.f("tun: warning: private resolv.conf: %v — cluster names may not resolve", err)
+		log.f("tun: warning: private resolv.conf: %v - cluster names may not resolve", err)
 	}
 
 	cleanup := func() {
@@ -120,7 +120,7 @@ func configure(_ any, n int, ifname, cidr, dnsIP string, up *upstreamDNS, log lo
 	return ups, privResolv, cleanup, nil
 }
 
-// resolvFile is the file plug follows on Linux — the one a VPN client writes its
+// resolvFile is the file plug follows on Linux - the one a VPN client writes its
 // servers into. Behind an accessor rather than a constant so the VPN probe can
 // point it at a temporary file: rewriting the machine's real resolver config
 // would break every later step of a CI job if the probe died between two of its

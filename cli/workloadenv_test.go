@@ -74,3 +74,30 @@ func TestEmptyValuesAreNamedBesideTheCount(t *testing.T) {
 		t.Fatalf("empty = %v", empty)
 	}
 }
+
+// The cluster wins on the application's configuration, and on nothing that is
+// the machine's own. The agent leaves these out of its answer; this side does
+// not take its word for it, because the answer is applied here, by a process
+// that may hold a privilege, and whoever answers as the agent would otherwise
+// choose the library the command loads, the directory its programs come from,
+// or who plug drops it to. Would have caught: set[k] = v for every key.
+func TestTheMachinesOwnVariablesAreNeverTheClustersToSet(t *testing.T) {
+	cluster := []string{
+		"APP_DB_HOST=odb", "NODE_OPTIONS=--max-old-space-size=512",
+		"PATH=/share/bin", "HOME=/share", "TMPDIR=/share/tmp",
+		"LD_PRELOAD=/share/evil.so", "LD_LIBRARY_PATH=/share", "DYLD_INSERT_LIBRARIES=/share/evil.dylib",
+		"PLUG_CORE=1", "PLUG_STRICT_HOSTKEY=0", "SUDO_UID=0", "SUDO_USER=root", "KUBERNETES_SERVICE_HOST=10.96.0.1",
+	}
+	set, kept, _ := mergeWorkloadEnvWithEmpty(cluster, []string{"PATH=/usr/bin", "HOME=/home/me"}, envPolicy{})
+	keys := make([]string, 0, len(set))
+	for k := range set {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	if !reflect.DeepEqual(keys, []string{"APP_DB_HOST", "NODE_OPTIONS"}) {
+		t.Fatalf("set = %v: only the application's own variables may come from the cluster", keys)
+	}
+	if len(kept) != 0 {
+		t.Fatalf("kept = %v: nothing was held back by --no-env here", kept)
+	}
+}

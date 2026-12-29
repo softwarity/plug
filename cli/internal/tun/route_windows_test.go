@@ -10,7 +10,7 @@ import (
 )
 
 // nrptWritable: these tests write HKLM, which needs elevation. Off a runner that
-// is a legitimate skip; ON one it is not — a GitHub Windows runner is elevated,
+// is a legitimate skip; ON one it is not - a GitHub Windows runner is elevated,
 // so a refusal there means the test never ran, and `go test` prints no skip
 // without -v. A security property nobody exercises is worth less than no test at
 // all, because it reads as covered.
@@ -28,9 +28,9 @@ func nrptWritable(t *testing.T, err error) {
 // Round-trip of the NRPT rule (the Windows equivalent of scutil/resolv.conf):
 // set writes the DnsPolicyConfig key with our server, clear reaps every rule
 // carrying that server. Uses a throwaway dnsIP so a live plug rule on the
-// machine is never touched. Needs elevation (HKLM) — skipped without it.
+// machine is never touched. Needs elevation (HKLM) - skipped without it.
 func TestNRPTRoundTrip(t *testing.T) {
-	const dnsIP = "198.18.77.53" // test-only — clear is keyed on this exact server
+	const dnsIP = "198.18.77.53" // test-only - clear is keyed on this exact server
 	nrptWritable(t, setSystemNRPT(dnsIP))
 	k, err := registry.OpenKey(registry.LOCAL_MACHINE, nrptConfigPath+`\`+nrptRuleName, registry.QUERY_VALUE)
 	if err != nil {
@@ -39,7 +39,7 @@ func TestNRPTRoundTrip(t *testing.T) {
 	servers, _, err := k.GetStringValue("GenericDNSServers")
 	k.Close()
 	if err != nil || servers != dnsIP {
-		t.Fatalf("GenericDNSServers = %q, %v — want %q", servers, err, dnsIP)
+		t.Fatalf("GenericDNSServers = %q, %v - want %q", servers, err, dnsIP)
 	}
 	clearSystemNRPT(dnsIP)
 	if k, err := registry.OpenKey(registry.LOCAL_MACHINE, nrptConfigPath+`\`+nrptRuleName, registry.QUERY_VALUE); err == nil {
@@ -50,15 +50,15 @@ func TestNRPTRoundTrip(t *testing.T) {
 
 // The rule plug must never touch: the one a corporate VPN client writes.
 //
-// On Windows a VPN client routes its own suffixes with NRPT rules of its own —
+// On Windows a VPN client routes its own suffixes with NRPT rules of its own -
 // `*.corp.example` to the resolver behind the tunnel. plug writes a rule too,
 // for its `.plug` suffix, and clears rules on the way out. If it cleared one of
 // theirs, the user would lose DNS to their whole intranet, with no reason on
 // earth to suspect plug: the failure is total, silent, and lands on someone who
 // only started a dev session.
 //
-// The protection exists — clearSystemNRPT is keyed on OUR server address, so a
-// rule pointing anywhere else does not match — but nothing proved it, and a
+// The protection exists - clearSystemNRPT is keyed on OUR server address, so a
+// rule pointing anywhere else does not match - but nothing proved it, and a
 // property that holds by accident holds until someone refactors.
 func TestNRPTLeavesAForeignRuleAlone(t *testing.T) {
 	const ours = "198.18.77.53"  // test-only, as above
@@ -79,7 +79,7 @@ func TestNRPTLeavesAForeignRuleAlone(t *testing.T) {
 		t.Helper()
 		k, err := registry.OpenKey(registry.LOCAL_MACHINE, nrptConfigPath+`\`+foreignRule, registry.QUERY_VALUE)
 		if err != nil {
-			t.Fatalf("%s: the foreign NRPT rule is GONE — plug deleted a policy that is not its own: %v", when, err)
+			t.Fatalf("%s: the foreign NRPT rule is GONE - plug deleted a policy that is not its own: %v", when, err)
 		}
 		defer k.Close()
 		if got, _, _ := k.GetStringValue("GenericDNSServers"); got != theirs {
@@ -90,7 +90,7 @@ func TestNRPTLeavesAForeignRuleAlone(t *testing.T) {
 		}
 	}
 
-	// setSystemNRPT clears before it writes — the first place a foreign rule
+	// setSystemNRPT clears before it writes - the first place a foreign rule
 	// could be swept away.
 	nrptWritable(t, setSystemNRPT(ours))
 	intact("after plug installed its own rule")
@@ -100,6 +100,6 @@ func TestNRPTLeavesAForeignRuleAlone(t *testing.T) {
 
 	if k, err := registry.OpenKey(registry.LOCAL_MACHINE, nrptConfigPath+`\`+nrptRuleName, registry.QUERY_VALUE); err == nil {
 		k.Close()
-		t.Fatal("plug's own rule survived its own clear — it must take its rule and only its rule")
+		t.Fatal("plug's own rule survived its own clear - it must take its rule and only its rule")
 	}
 }

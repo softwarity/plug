@@ -18,8 +18,8 @@ import (
 // human user so `plug <cmd>` never runs your command as root.
 //
 // On macOS plug is installed as a setuid-root helper (`chown root` + `chmod u+s`,
-// posted once at install). Launching it gives the process euid 0 — enough to create
-// the utun and repoint the system resolver — while the REAL uid stays the user's.
+// posted once at install). Launching it gives the process euid 0 - enough to create
+// the utun and repoint the system resolver - while the REAL uid stays the user's.
 // Unlike Linux file capabilities, which are dropped for free because they don't
 // survive an exec, a setuid-root euid IS inherited across exec: without an explicit
 // drop, the child (`npm run …`, your app) would run as root. That would wreck file
@@ -51,7 +51,7 @@ func applyPrivDrop(cmd *exec.Cmd) {
 // ids and sudo's record of the invoker. ok is false when there is nothing to drop:
 //   - euid != 0        → unprivileged (Linux caps path); leave the child untouched.
 //   - real uid is 0    → launched as genuine root with no SUDO_UID; don't guess a
-//     user to become — run the child as root, as the user explicitly asked.
+//     user to become - run the child as root, as the user explicitly asked.
 //
 // The two privileged-but-droppable cases both yield ok == true:
 //   - setuid-root (euid 0, real uid = the user) → drop to the real uid (macOS).
@@ -94,7 +94,7 @@ func supplementaryGroups(uid int) []uint32 {
 
 // capGroups limits the supplementary group list to what the OS's setgroups(2)
 // accepts. macOS caps it at NGROUPS_MAX = 16; passing more makes the child's exec
-// fail with EINVAL ("fork/exec …: invalid argument") — and a user in >16 groups is
+// fail with EINVAL ("fork/exec …: invalid argument") - and a user in >16 groups is
 // common (a CI runner, a corporate Mac). Keep the first 16; macOS resolves the rest
 // dynamically via memberd for access checks anyway. Linux allows far more, so it is
 // left untouched.
@@ -107,8 +107,8 @@ func capGroups(groups []uint32, goos string) []uint32 {
 }
 
 // chownToUser gives path back to the human user when plug runs as the macOS
-// setuid helper (euid 0). Files plug writes under the user's ~/.plug — the version
-// cache, a pinned known_hosts — would otherwise land root-owned, so the user could
+// setuid helper (euid 0). Files plug writes under the user's ~/.plug - the version
+// cache, a pinned known_hosts - would otherwise land root-owned, so the user could
 // neither clean nor update them without sudo. No-op when unprivileged (see
 // resolveDropTarget), so the Linux caps path is untouched.
 func chownToUser(path string) {
@@ -118,7 +118,7 @@ func chownToUser(path string) {
 		return
 	}
 	// Lchown, not Chown: on a symlink, Chown follows it and would hand the
-	// TARGET to the user — with euid 0 and a caller-controlled $HOME, that is
+	// TARGET to the user - with euid 0 and a caller-controlled $HOME, that is
 	// an arbitrary chown. Lchown retargets the link itself, which is harmless.
 	_ = os.Lchown(path, uid, gid)
 }
@@ -134,7 +134,7 @@ func atoiOr(s string, def int) int {
 // invoking user does not own.
 //
 // The macOS launcher is setuid root and keeps euid 0 for its whole life (only
-// the CHILD is dropped, see applyPrivDrop) — deliberately: root once at
+// the CHILD is dropped, see applyPrivDrop) - deliberately: root once at
 // install, never a prompt afterwards. But every path it writes under the user's
 // home is derived from $HOME, which the caller controls. Left unchecked, a
 // `HOME=/tmp/x` with `/tmp/x/.plug` symlinked to a root-owned directory turns
@@ -142,7 +142,7 @@ func atoiOr(s string, def int) int {
 //
 // The check is deliberately NOT "reject symlinks": people symlink their dotfiles
 // (~/.plug -> ~/Dropbox/config/plug) and that must keep working. What matters is
-// where the path LANDS — os.Stat resolves the whole chain, so a dotfile symlink
+// where the path LANDS - os.Stat resolves the whole chain, so a dotfile symlink
 // into the user's own tree passes, while one into /etc does not. In other words:
 // plug as root only writes where the user could have written unprivileged.
 //
@@ -208,7 +208,7 @@ func pathOwnedBy(path string, uid int) error {
 	// Walk up to the deepest component that exists: writing creates the rest,
 	// and the ancestor's ownership is what decides whether we may.
 	p := path
-	for {
+	for hops := 0; ; {
 		fi, err := os.Stat(p) // follows the chain on purpose, see guardUserPath
 		if err == nil {
 			st, okStat := fi.Sys().(*syscall.Stat_t)
@@ -216,6 +216,23 @@ func pathOwnedBy(path string, uid int) error {
 				return &foreignPath{path: path, landed: p, owner: int(st.Uid), uid: uid}
 			}
 			return nil
+		}
+		// A symlink whose target is not there is not "nothing here": a write
+		// through it CREATES the target, wherever the link points. Going up to
+		// the link's own directory judged the user's tree and let the write
+		// land outside it, as root. So the walk goes on from where the link
+		// points, and the deepest thing that exists THERE decides.
+		if li, lerr := os.Lstat(p); lerr == nil && li.Mode()&os.ModeSymlink != 0 {
+			if hops++; hops > 40 {
+				return fmt.Errorf("refusing to write %s as root: too many symbolic links on the way to it", path)
+			}
+			if target, rerr := os.Readlink(p); rerr == nil {
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(p), target)
+				}
+				p = target
+				continue
+			}
 		}
 		parent := filepath.Dir(p)
 		if parent == p {

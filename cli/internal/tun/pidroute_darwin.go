@@ -3,7 +3,6 @@
 package tun
 
 import (
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -78,7 +77,7 @@ func ppidOf(pid int) (int, bool) {
 // router, and the wrong owner in the single-cluster check. Reading the kernel's
 // table cannot produce that answer, because a port with no live PCB has no row.
 func pidForFlow(f flow) (int, bool) {
-	out, err := exec.Command(HelperPath("netstat"), "-anv", "-p", "tcp").Output()
+	out, err := HelperCommand(HelperPath("netstat"), "-anv", "-p", "tcp").Output()
 	if err != nil {
 		return 0, false
 	}

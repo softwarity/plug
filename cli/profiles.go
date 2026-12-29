@@ -20,7 +20,7 @@ func resolveConfig(o options) config {
 	var cfg config
 	switch {
 	case o.profile != "" && o.host != "":
-		// -p X -H host [--port p]: (re)define profile X from these, then use it —
+		// -p X -H host [--port p]: (re)define profile X from these, then use it -
 		// "set it and run" in one line, no wizard.
 		port := o.port
 		if port == "" {
@@ -33,7 +33,7 @@ func resolveConfig(o options) config {
 		// An unknown -p profile isn't an error: offer the wizard to create it, so
 		// reaching a new cluster is just `plug -p <newname> <cmd>` (no re-install).
 		if _, err := os.Stat(profilePath(o.profile)); err != nil {
-			info("profile %q doesn't exist yet — let's create it", o.profile)
+			info("profile %q doesn't exist yet - let's create it", o.profile)
 			cfg = loadProfile(wizard(o.profile, false))
 		} else {
 			cfg = loadProfile(o.profile)
@@ -42,7 +42,7 @@ func resolveConfig(o options) config {
 		names := listProfiles()
 		switch len(names) {
 		case 0:
-			info("no profile in %s — let's create one", plugDir())
+			info("no profile in %s - let's create one", plugDir())
 			cfg = loadProfile(wizard("default", false))
 		case 1:
 			info("using profile %q", names[0])
@@ -261,20 +261,34 @@ func editProfile(name string, create bool, edit func(string) string) {
 // kept elsewhere (~/.plug/prod.conf -> ~/dotfiles/plug/prod.conf). Replacing
 // the entry would turn the link into a copy and the dotfile would stop being
 // the profile, so the write goes THROUGH the link, where it lands, and only
-// where the user owns that landing (guardUserPath), as profiles always were.
+// where the user owns that landing, as profiles always were. Where it lands is
+// a directory like any other: opened, judged on its descriptor, and the file
+// replaced in it (openUserDir), so the dotfile stays the profile and nothing
+// read or written here can be a file the link was swapped onto meanwhile.
 func editThroughLink(path string, create bool, edit func(string) string, missing func()) {
-	guardUserPath(path)
-	data, err := os.ReadFile(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist) && !create:
+	land := linkLanding(path)
+	mkdir := fs.FileMode(0)
+	if create {
+		mkdir = 0o700
+	}
+	d, err := openUserDir(filepath.Dir(land), mkdir)
+	if errors.Is(err, fs.ErrNotExist) {
 		missing()
-	case err != nil && !errors.Is(err, fs.ErrNotExist):
-		fatal("cannot read %s: %v", path, err)
 	}
-	if err := os.WriteFile(path, []byte(edit(string(data))), 0o600); err != nil {
-		fatal("cannot write %s: %v", path, err)
+	if err != nil {
+		fatal("%v", err)
 	}
-	chownToUser(path)
+	defer d.Close()
+	text, exists, err := d.read(filepath.Base(land))
+	if err != nil {
+		fatal("cannot read %s: %v", land, err)
+	}
+	if !exists && !create {
+		missing()
+	}
+	if err := d.write(filepath.Base(land), edit(text)); err != nil {
+		fatal("cannot write %s: %v", land, err)
+	}
 }
 
 // upsertProfileKeys rewrites the given keys in a profile's text, in place: the

@@ -4,7 +4,6 @@ package tun
 
 import (
 	"fmt"
-	"os/exec"
 	"strings"
 )
 
@@ -19,7 +18,7 @@ import (
 // store behind the readers (poisonedKeys, PoisonedViews) and describe the
 // machine it wants instead of reading the one it runs on.
 var scutil = func(script string) (string, error) {
-	cmd := exec.Command(HelperPath("scutil"))
+	cmd := HelperCommand(HelperPath("scutil"))
 	cmd.Stdin = strings.NewReader(script)
 	out, err := cmd.CombinedOutput()
 	return string(out), err

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/softwarity/plug/cli/internal/tun"
 )
 
 // The workload's paths that a FILE writes, where no variable and no argument
@@ -822,7 +824,7 @@ func applyHardPlan(cfg config, cwd string, args []string, plan hardPlan) []strin
 			}
 			continue
 		}
-		_ = os.Setenv(o.key, o.value)
+		tun.SetCommandEnv(o.key, o.value)
 		info("%s names %s through %s: %s is set to %s", at, strings.Join(o.paths, ", "), o.through, o.key, o.value)
 	}
 	out, copied := args, false
@@ -841,7 +843,7 @@ func applyHardPlan(cfg config, cwd string, args []string, plan hardPlan) []strin
 				}
 			}
 			for _, k := range c.env {
-				_ = os.Setenv(k, c.to)
+				tun.SetCommandEnv(k, c.to)
 			}
 			info("%s names %s (line %s): your command is given a copy with %s repointed, %s",
 				showFile(cwd, c.file), strings.Join(uniq(c.paths), ", "), joinInts(c.lines), plural(len(c.paths), "that path", "those paths"), c.to)

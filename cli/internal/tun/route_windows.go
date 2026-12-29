@@ -29,7 +29,7 @@ func tunNameFor(int) string { return defaultTUNName }
 func checkPriv() error { return nil }
 
 // configure programs the WinTUN adapter through its LUID via the IP Helper API
-// (winipcfg) — NOT netsh. netsh returns success but does not actually assign an
+// (winipcfg) - NOT netsh. netsh returns success but does not actually assign an
 // address to a WinTUN adapter, which left it with no source IP (route present,
 // dial "unreachable"); wireguard-windows uses winipcfg for exactly this reason.
 // It assigns the adapter IP, routes the instance's /24 on-link, and sets the
@@ -51,7 +51,7 @@ func configure(dev any, _ int, _, cidr, dnsIP string, up *upstreamDNS, log logfn
 	}
 	// Advertise the search suffix on plug0 too: Windows won't DNS-query a BARE
 	// single-label name (LLMNR/NetBIOS only), so getaddrinfo must be nudged to try
-	// "my-service.<suffix>" — that's what turns it into a real DNS query.
+	// "my-service.<suffix>" - that's what turns it into a real DNS query.
 	if dns, err := netip.ParseAddr(dnsIP); err == nil {
 		if e := luid.SetDNS(v4, []netip.Addr{dns}, []string{searchSuffix}); e != nil {
 			log.f("tun[win]: set DNS: %v", e)
@@ -59,12 +59,12 @@ func configure(dev any, _ int, _, cidr, dnsIP string, up *upstreamDNS, log logfn
 	}
 	// Route that suffix to our resolver via NRPT (the Windows counterpart of the
 	// macOS scutil repoint; the same mechanism Tailscale/WireGuard use). ".<suffix>"
-	// is surgical — only "*.<suffix>" goes in-stack, real internet DNS is untouched —
+	// is surgical - only "*.<suffix>" goes in-stack, real internet DNS is untouched -
 	// and answerDNS strips the suffix back to the bare cluster name.
 	if err := setSystemNRPT(dnsIP); err != nil {
-		log.f("tun[win]: NRPT repoint failed — single-label names may not resolve: %v", err)
+		log.f("tun[win]: NRPT repoint failed - single-label names may not resolve: %v", err)
 	} else {
-		log.f("tun[win]: system DNS repointed — *.%s → %s (NRPT)", searchSuffix, dnsIP)
+		log.f("tun[win]: system DNS repointed - *.%s → %s (NRPT)", searchSuffix, dnsIP)
 	}
 
 	// A corporate VPN's own names. Its client pushes NRPT rules - "*.corp.example
@@ -100,11 +100,11 @@ func configure(dev any, _ int, _, cidr, dnsIP string, up *upstreamDNS, log logfn
 	// It is not only the .plug suffix that reaches us: plug0 carries a resolver
 	// address of its own, and Windows queries every interface's resolver at once
 	// (smart multi-homed name resolution). Dotted names land here too, and
-	// whichever answer comes back first wins — so answering them badly, or
+	// whichever answer comes back first wins - so answering them badly, or
 	// quickly with NXDOMAIN, is worse than not answering at all.
 	ups, skipped := systemDNSTraced(luid)
 	if len(ups) == 0 {
-		log.f("tun[win]: no system nameserver found — dotted names will go to a public resolver")
+		log.f("tun[win]: no system nameserver found - dotted names will go to a public resolver")
 	} else {
 		log.f("tun[win]: forwarding dotted names to %v", ups)
 	}
@@ -112,14 +112,14 @@ func configure(dev any, _ int, _, cidr, dnsIP string, up *upstreamDNS, log logfn
 	// family, and the only way to learn it was wrong on some network is for the
 	// person on that network to see this line and tell us.
 	if len(skipped) > 0 {
-		log.f("tun[win]: ignoring %v — IPv6 site-local (RFC 3879), which Windows puts on every adapter "+
+		log.f("tun[win]: ignoring %v - IPv6 site-local (RFC 3879), which Windows puts on every adapter "+
 			"without DNS and which never answers. If one of these IS your resolver, say so: they are being skipped.", skipped)
 	}
 	return ups, "", cleanup, nil
 }
 
 // systemDNS lists the machine's nameservers, best interface first, EXCLUDING
-// our own adapter — self is the one entry that must never come back, since
+// our own adapter - self is the one entry that must never come back, since
 // forwarding to ourselves is an unbounded loop rather than an error.
 //
 // Read here, at configure time, from the adapter table rather than from any
@@ -131,7 +131,7 @@ func systemDNS(self winipcfg.LUID) []string {
 }
 
 // systemDNSTraced is systemDNS, also returning the site-local IPv6 resolvers it
-// dropped — see pickUpstreamsTraced. Windows puts fec0:0:0:ffff::1/2/3 on every
+// dropped - see pickUpstreamsTraced. Windows puts fec0:0:0:ffff::1/2/3 on every
 // adapter that has no DNS of its own, so this is not an exotic case: it is most
 // machines, and they cost a full timeout each once the real resolver goes quiet.
 func systemDNSTraced(self winipcfg.LUID) (out, dropped []string) {
@@ -160,7 +160,7 @@ func systemDNSTraced(self winipcfg.LUID) (out, dropped []string) {
 
 // NRPT rules live under this policy key, one subkey (a GUID) per rule. plug writes
 // its own directly rather than via the Add-DnsClientNrptRule cmdlet: the cmdlet costs
-// ~1.5 s just to start PowerShell, and it was run twice on every datapath bring-up —
+// ~1.5 s just to start PowerShell, and it was run twice on every datapath bring-up -
 // the bulk of the Windows cold-start latency.
 const nrptConfigPath = `SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig`
 const nrptRuleName = `{6F3B2A1C-4D5E-6F70-8A9B-0C1D2E3F4A5B}` // stable id for plug's rule
@@ -206,7 +206,7 @@ func writeNRPTRule(guid string, names []string, server string) error {
 
 // clearSystemNRPT removes every DnsPolicyConfig rule whose DNS server is dnsIP (ours)
 // and flushes the cache. Keyed on the server IP so it also reaps stale rules from an
-// older run — including the pre-registry PowerShell ones — and tolerant of none.
+// older run - including the pre-registry PowerShell ones - and tolerant of none.
 func clearSystemNRPT(dnsIP string) {
 	base, err := registry.OpenKey(registry.LOCAL_MACHINE, nrptConfigPath, registry.READ|registry.WRITE)
 	if err != nil {
@@ -262,18 +262,18 @@ func scopedResolversNRPT(own string) []scopedUpstream {
 	return out
 }
 
-// flushDNS clears the resolver cache via dnsapi.dll — no external process.
+// flushDNS clears the resolver cache via dnsapi.dll - no external process.
 func flushDNS() {
 	_, _, _ = windows.NewLazySystemDLL("dnsapi.dll").NewProc("DnsFlushResolverCache").Call()
 }
 
 // ClearOrphanNRPT removes a plug NRPT rule left behind by a datapath that died
-// without tidying up — the Windows counterpart of RestoreOrphanDNS. Without it
+// without tidying up - the Windows counterpart of RestoreOrphanDNS. Without it
 // Windows keeps routing the ".plug" suffix to an address nothing answers on.
 //
 // Every instance's resolver address is tried: the rule records which one it
 // pointed at, and the caller cannot know which instance died. Removing a rule
-// that is not there is a no-op, so this is safe to call at any time — but never
+// that is not there is a no-op, so this is safe to call at any time - but never
 // while a datapath is up, or it would strip a LIVE session's rule.
 func ClearOrphanNRPT() {
 	for n := 0; n < maxInstances; n++ {

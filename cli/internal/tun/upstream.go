@@ -14,7 +14,7 @@ import (
 // so the rules are one testable function on every OS rather than three.
 type dnsCandidate struct {
 	addr     string // the nameserver, no port
-	metric   uint32 // interface metric — lower is the one the OS prefers
+	metric   uint32 // interface metric - lower is the one the OS prefers
 	own      bool   // it is OUR adapter's: forwarding here would loop
 	up       bool   // the interface is operational
 	loopback bool
@@ -25,7 +25,7 @@ type dnsCandidate struct {
 const fakeMask15 = 0xFFFE0000
 
 // inFakeRange reports whether an address belongs to the range plug hands out.
-// A nameserver inside it is either this instance or another plug — forwarding
+// A nameserver inside it is either this instance or another plug - forwarding
 // there is a loop, and the loop is silent: the query comes back to us and we
 // forward it again.
 func inFakeRange(addr string) bool {
@@ -41,7 +41,7 @@ func inFakeRange(addr string) bool {
 	return u&fakeMask15 == fakeBase&fakeMask15
 }
 
-// siteLocalV6 reports whether addr is in fec0::/10 — the IPv6 site-local range,
+// siteLocalV6 reports whether addr is in fec0::/10 - the IPv6 site-local range,
 // deprecated by RFC 3879 in 2004. Windows hands fec0:0:0:ffff::1/2/3 to any
 // adapter with no DNS of its own, so they turn up in the adapter table of most
 // machines, and they never answer.
@@ -62,7 +62,7 @@ func siteLocalV6(addr string) bool {
 //
 // Dropping them is a judgement: it declares a whole address family "not a real
 // resolver", and one day, on a network nobody here imagined, that will be wrong.
-// Saying it out loud is what makes the judgement reversible — whoever hits it
+// Saying it out loud is what makes the judgement reversible - whoever hits it
 // sees the line, and we learn we were wrong instead of guessing. Silence would
 // turn a working resolver into an unexplainable failure.
 func pickUpstreamsTraced(cands []dnsCandidate) (out, dropped []string) {
@@ -76,7 +76,7 @@ func pickUpstreamsTraced(cands []dnsCandidate) (out, dropped []string) {
 		case siteLocalV6(c.addr):
 			// Kept out of the forwarding list AND named: they never answer, and
 			// relay() spends its whole per-server budget on each before moving on
-			// — three dead servers cost three timeouts on every SRV/MX/PTR lookup
+			// - three dead servers cost three timeouts on every SRV/MX/PTR lookup
 			// once the real resolver goes quiet.
 			dropped = append(dropped, c.addr)
 			continue
@@ -84,7 +84,7 @@ func pickUpstreamsTraced(cands []dnsCandidate) (out, dropped []string) {
 		keep = append(keep, c)
 	}
 	// Stable, so two interfaces sharing a metric keep the order the OS listed
-	// them in — that order is itself meaningful, and reshuffling it would make
+	// them in - that order is itself meaningful, and reshuffling it would make
 	// which resolver plug uses vary between runs on the same machine.
 	sort.SliceStable(keep, func(i, j int) bool { return keep[i].metric < keep[j].metric })
 
@@ -117,7 +117,7 @@ func dedupe(in []string) []string {
 
 // systemServers filters what the OS just published on a key plug also writes to.
 // Reading such a key is the only way to see the machine's real resolvers on a
-// platform where plug overwrites them — but the read comes back holding OUR
+// platform where plug overwrites them - but the read comes back holding OUR
 // address on every tick that follows our own write, and could hold another plug
 // instance's. Adopting either points the relay at a stub that forwards to the
 // stub that forwarded to it: not an error, a silent unbounded loop.
@@ -143,14 +143,14 @@ func systemServers(servers []string, own string) []string {
 
 // upstreamPoll is how often the platforms that can re-read their source check it.
 // A VPN coming up or down is a human-scale event, and the read is a local syscall
-// or a small file. A var only so the VPN probe can shorten it — it is set once,
+// or a small file. A var only so the VPN probe can shorten it - it is set once,
 // before any watcher starts, and never while one is running.
 var upstreamPoll = 10 * time.Second
 
 // watchUpstreams re-reads the system nameservers every tick and moves the
 // forwarder when they changed. Used where plug does NOT overwrite the source it
-// reads — the adapter table on Windows, the untouched /etc/resolv.conf on Linux
-// — so a re-read always tells the truth. macOS is different: plug overwrites the
+// reads - the adapter table on Windows, the untouched /etc/resolv.conf on Linux
+// - so a re-read always tells the truth. macOS is different: plug overwrites the
 // primary service's DNS dict, so a re-read there returns plug's own address;
 // that platform hooks its existing watchdog instead, at the one moment the new
 // servers are still visible.
@@ -167,17 +167,17 @@ func watchUpstreams(u *upstreamDNS, read func() []string, every time.Duration, l
 		case <-t.C:
 			servers := read()
 			if len(servers) == 0 || u.same(servers) {
-				continue // nothing readable, or nothing new — say nothing
+				continue // nothing readable, or nothing new - say nothing
 			}
 			u.set(servers)
-			log.f("tun: the system nameservers changed — forwarding dotted names to %v", servers)
+			log.f("tun: the system nameservers changed - forwarding dotted names to %v", servers)
 		}
 	}
 }
 
 // upstreamsFile is where the running datapath publishes the servers it forwards
 // to, so `plug doctor` can report what is ACTUALLY in use rather than re-reading
-// the system and guessing. Those two answers differ exactly when it matters —
+// the system and guessing. Those two answers differ exactly when it matters -
 // a stale capture is invisible from the outside otherwise.
 //
 // Written best-effort next to the other datapath state, world-readable: doctor
@@ -193,7 +193,7 @@ func publishUpstreams(addrs []string) {
 	_ = os.WriteFile(upstreamsFile(), []byte(strings.Join(addrs, "\n")+"\n"), 0o644)
 }
 
-// CurrentUpstreams is what the running datapath last published — the servers
+// CurrentUpstreams is what the running datapath last published - the servers
 // dotted names are being forwarded to right now. Empty when nothing is running,
 // or on a platform that keeps no shared state.
 func CurrentUpstreams() []string {
@@ -210,6 +210,6 @@ func CurrentUpstreams() []string {
 	return out
 }
 
-// ClearUpstreams drops the published record — the datapath is going away, and a
+// ClearUpstreams drops the published record - the datapath is going away, and a
 // leftover list would read as live.
 func ClearUpstreams() { _ = os.Remove(upstreamsFile()) }

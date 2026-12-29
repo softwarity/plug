@@ -11,7 +11,7 @@ import (
 
 // The measurement that shipped as a false positive: 3.03s, then 198.18.0.5, on a
 // perfectly current datapath. doctor blamed the version and offered a remedy
-// ("relaunch, the new core takes over") that cannot work — the datapath WAS the
+// ("relaunch, the new core takes over") that cannot work - the datapath WAS the
 // new core. It has to name the timeout, and the loop that causes it.
 func TestASlowMintIsTheExistenceCheckTimingOut(t *testing.T) {
 	c := nxdomainVerdict("198.18.0.5", nil, 3030*time.Millisecond, 1)
@@ -23,13 +23,13 @@ func TestASlowMintIsTheExistenceCheckTimingOut(t *testing.T) {
 		t.Errorf("detail = %q, want it to name the timeout", c.detail)
 	}
 	if !strings.Contains(c.detail, "3s") {
-		t.Errorf("detail = %q, want the measured duration — it IS the diagnosis", c.detail)
+		t.Errorf("detail = %q, want the measured duration - it IS the diagnosis", c.detail)
 	}
 	if !strings.Contains(c.remedy, "Docker Engine") || !strings.Contains(c.remedy, "dns") {
 		t.Errorf("remedy = %q, want the Docker Desktop DNS pin", c.remedy)
 	}
 	// The bug in one assertion: never blame the version on this evidence again.
-	for _, wrong := range []string{"predates", "relaunch — the new core"} {
+	for _, wrong := range []string{"predates", "relaunch - the new core"} {
 		if strings.Contains(c.detail+c.remedy, wrong) {
 			t.Errorf("still blaming the version (%q) on a timeout: %q / %q", wrong, c.detail, c.remedy)
 		}
@@ -37,7 +37,7 @@ func TestASlowMintIsTheExistenceCheckTimingOut(t *testing.T) {
 }
 
 // An IMMEDIATE mint is the other cause: the datapath never checked. The remedy
-// is to close EVERY session — the daemon stops on its own 30s later and the next
+// is to close EVERY session - the daemon stops on its own 30s later and the next
 // launch takes the current core. Not `plug down`, which strands them instead.
 func TestAnImmediateMintTellsYouToCloseYourSessions(t *testing.T) {
 	c := nxdomainVerdict("198.18.0.5", nil, 12*time.Millisecond, 2)
@@ -46,15 +46,15 @@ func TestAnImmediateMintTellsYouToCloseYourSessions(t *testing.T) {
 		t.Errorf("status = %v, want a warning", c.status)
 	}
 	// NOT `plug down`: it strands the very sessions it asks about. Closing them
-	// is the whole fix — the daemon stops on its own 30s later.
+	// is the whole fix - the daemon stops on its own 30s later.
 	if strings.Contains(c.remedy, "plug down") {
-		t.Errorf("remedy = %q — plug down strands running sessions; closing them is the fix", c.remedy)
+		t.Errorf("remedy = %q - plug down strands running sessions; closing them is the fix", c.remedy)
 	}
 	if !strings.Contains(c.remedy, "close ALL") {
 		t.Errorf("remedy = %q, want it to say close ALL sessions", c.remedy)
 	}
 	if !strings.Contains(c.remedy, "2 still open") {
-		t.Errorf("remedy = %q, want the session COUNT — not knowing one was left open is the whole trap", c.remedy)
+		t.Errorf("remedy = %q, want the session COUNT - not knowing one was left open is the whole trap", c.remedy)
 	}
 	if strings.Contains(c.remedy, "Docker Engine") {
 		t.Errorf("remedy = %q, that is the timeout's remedy, not this one", c.remedy)
@@ -67,14 +67,14 @@ func TestTheTwoCausesGiveDifferentRemedies(t *testing.T) {
 	slow := nxdomainVerdict("198.18.0.5", nil, 3*time.Second, 1)
 	fast := nxdomainVerdict("198.18.0.5", nil, time.Millisecond, 1)
 	if slow.remedy == fast.remedy {
-		t.Errorf("both causes advise %q — the measurement is being ignored", slow.remedy)
+		t.Errorf("both causes advise %q - the measurement is being ignored", slow.remedy)
 	}
 }
 
 func TestACleanNXDOMAINIsHealthy(t *testing.T) {
 	c := nxdomainVerdict("", errors.New("no such host"), 8*time.Millisecond, 1)
 	if c.status != stOK {
-		t.Errorf("status = %v (%s), want OK — this is the working case", c.status, c.detail)
+		t.Errorf("status = %v (%s), want OK - this is the working case", c.status, c.detail)
 	}
 }
 
@@ -92,11 +92,11 @@ func TestASlowFailureIsNotHealth(t *testing.T) {
 }
 
 // A wildcard resolver, or a machine where that name genuinely exists, proves
-// nothing either way — and must not be reported as a plug fault.
+// nothing either way - and must not be reported as a plug fault.
 func TestAnAnswerThatIsNotOursProvesNothing(t *testing.T) {
 	c := nxdomainVerdict("93.184.216.34", nil, 5*time.Millisecond, 1)
 	if c.status != stOK {
-		t.Errorf("status = %v, want OK — the address is not in plug's range: %s", c.status, c.detail)
+		t.Errorf("status = %v, want OK - the address is not in plug's range: %s", c.status, c.detail)
 	}
 	if !strings.Contains(c.detail, "not conclusive") {
 		t.Errorf("detail = %q, want it to say the probe is inconclusive", c.detail)
@@ -107,10 +107,10 @@ func TestAnAnswerThatIsNotOursProvesNothing(t *testing.T) {
 // answer, or one of the two causes gets diagnosed as the other.
 func TestTheStallThresholdSitsBetweenTheTwoCases(t *testing.T) {
 	if probeStall >= 3*time.Second {
-		t.Errorf("probeStall = %s, but the CLI gives up at 3s — a timeout would read as an immediate mint", probeStall)
+		t.Errorf("probeStall = %s, but the CLI gives up at 3s - a timeout would read as an immediate mint", probeStall)
 	}
 	if probeStall < 500*time.Millisecond {
-		t.Errorf("probeStall = %s — a merely slow answer would read as a timeout", probeStall)
+		t.Errorf("probeStall = %s - a merely slow answer would read as a timeout", probeStall)
 	}
 }
 

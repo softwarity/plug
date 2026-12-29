@@ -12,7 +12,7 @@ import (
 const ttyDevice = "/dev/tty"
 
 // processAlive reports whether pid is a live process. Signal 0 performs the
-// permission and existence checks without delivering anything — the standard
+// permission and existence checks without delivering anything - the standard
 // probe. EPERM would mean "alive but not ours", which cannot happen for a
 // record this user wrote.
 func processAlive(pid int) bool {

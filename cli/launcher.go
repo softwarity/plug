@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+
+	"github.com/softwarity/plug/cli/internal/tun"
 )
 
 // ---- launcher ----
@@ -15,7 +17,7 @@ import (
 // matching core binary (downloading it once if needed).
 func launcherRun(args []string) {
 	opts, cmdArgs := parseArgs(args)
-	// `plug -p X update` reads as naturally as `plug update -p X` — accept both
+	// `plug -p X update` reads as naturally as `plug update -p X` - accept both
 	// (same for doctor and version). Re-route the pre-parsed flags to the
 	// subcommand.
 	if redispatchSubcommand(opts, cmdArgs) {
@@ -26,10 +28,10 @@ func launcherRun(args []string) {
 		// With -H/--port too it's written non-interactively (scriptable); otherwise
 		// the wizard asks. Bare `plug` with no -p still just shows usage.
 		if len(opts.exposes) > 0 {
-			fatal("-s serves a local port for the lifetime of a session — give plug a command to run")
+			fatal("-s serves a local port for the lifetime of a session - give plug a command to run")
 		}
 		if opts.client {
-			fatal("-c runs a command as a pure client of the cluster — give plug a command to run")
+			fatal("-c runs a command as a pure client of the cluster - give plug a command to run")
 		}
 		if opts.profile != "" {
 			name := opts.profile
@@ -51,7 +53,7 @@ func launcherRun(args []string) {
 		hint := ""
 		if hasServeFlag(cmdArgs) {
 			// A -s after the command word was passed TO the command (plug stops
-			// parsing its own flags at the first operand) — the likely mistake.
+			// parsing its own flags at the first operand) - the likely mistake.
 			hint = "\n\nnote: a -s/-c AFTER the command goes to the command; plug's flags must come BEFORE it:\n" +
 				"  plug -s <name>:<cluster-port>:<local-port> " + strings.Join(cmdArgs, " ") + "\n" +
 				"  plug -c " + strings.Join(cmdArgs, " ")
@@ -109,26 +111,26 @@ func launcherRun(args []string) {
 	announceUpdate(cfg, remote) // what a previous session found, said before the core takes over
 	core, err := ensureVersion(remote, cfg)
 	if err != nil {
-		info("cannot fetch v%s (%v) — falling back to this launcher (v%s)", remote, err, version)
+		info("cannot fetch v%s (%v) - falling back to this launcher (v%s)", remote, err, version)
 		runCore(finalizeInProcess(cfg, opts), cmdArgs)
 		return
 	}
 	info("using cluster version v%s", shortVersion(remote))
 	// Linux: file capabilities do not survive exec'ing the downloaded core, so
-	// they are re-raised as AMBIENT ones, which do. Both halves of that —
-	// capset() and PR_CAP_AMBIENT_RAISE — apply to the calling THREAD, not the
+	// they are re-raised as AMBIENT ones, which do. Both halves of that -
+	// capset() and PR_CAP_AMBIENT_RAISE - apply to the calling THREAD, not the
 	// process, while Go moves goroutines between OS threads at any scheduling
 	// point. Unpinned, the fork in execCore can leave from a thread that never got
 	// them, and the core starts unprivileged: "plug needs the privileged setup",
 	// on a machine where the install did grant it.
 	//
 	// So pin the goroutine to the thread being granted, and keep it pinned
-	// through the fork — os/exec clones from the calling thread. Never unlocked:
+	// through the fork - os/exec clones from the calling thread. Never unlocked:
 	// this goroutine's remaining job is to wait for the child.
 	//
 	// It has always been a race; it became a likely one when the SIGINT handling
 	// in execCore added a Notify and a goroutine start between the raise and the fork.
-	// It cost a red CI leg on Linux only, intermittently — the shape of a
+	// It cost a red CI leg on Linux only, intermittently - the shape of a
 	// per-thread state leak.
 	runtime.LockOSThread()
 	raiseAmbientCaps()
@@ -174,7 +176,7 @@ func redispatchSubcommand(opts options, cmdArgs []string) bool {
 		}
 		return true
 	}
-	if sub != "doctor" { // doctor has no host flags — profiles only
+	if sub != "doctor" { // doctor has no host flags - profiles only
 		if opts.port != "" {
 			rest = append([]string{"--port", opts.port}, rest...)
 		}
@@ -223,7 +225,7 @@ func checkAgentCompat(remote string, opts options) {
 		fatal("the cluster agent reports v%s, which predates -s (needs plug ≥ 2.0.0).\n"+
 			"Upgrade the agent (redeploy the softwarity/plug image), then run again.", remote)
 	}
-	// -c is a 2.2 feature — an older released core would exec "-c" as the command.
+	// -c is a 2.2 feature - an older released core would exec "-c" as the command.
 	if opts.client && versionBefore(remote, 2, 2) {
 		fatal("the cluster agent reports v%s, which predates -c (needs plug ≥ 2.2).\n"+
 			"Upgrade the agent (redeploy the softwarity/plug image), then run again.", remote)
@@ -251,7 +253,7 @@ func checkAgentCompat(remote string, opts options) {
 	if versionBefore(remote, 2, 4) {
 		for _, r := range opts.exposes {
 			if spec, err := parseExpose(r); err == nil && spec.PortVar != "" {
-				fatal("-s %s names its local port, which needs plug ≥ 2.4 — the cluster agent reports v%s.\n"+
+				fatal("-s %s names its local port, which needs plug ≥ 2.4 - the cluster agent reports v%s.\n"+
 					"Upgrade the agent (redeploy the softwarity/plug image), or pin the port for now "+
 					"(-s %s:%s:<number>).", r, remote, spec.Name, spec.ClusterPort)
 			}
@@ -264,9 +266,9 @@ func checkAgentCompat(remote string, opts options) {
 // that parser's symmetric half, and the two must agree on every flag.
 func encodeCoreArgv(opts options, cmdArgs []string) []string {
 	// -s mappings cross the exec RAW, as leading argv: the downloaded core owns
-	// the grammar (validation included) — this launcher must not veto values a
+	// the grammar (validation included) - this launcher must not veto values a
 	// newer core understands. coreMain strips them back. An old launcher doesn't
-	// know -s and already forwards them in cmdArgs untouched — same wire format
+	// know -s and already forwards them in cmdArgs untouched - same wire format
 	// both ways; an old core fails loudly on "-s" instead of silently not
 	// exposing.
 	for i := len(opts.exposes) - 1; i >= 0; i-- {
@@ -319,7 +321,7 @@ func encodeCoreArgv(opts options, cmdArgs []string) []string {
 // targeted SIGTERM while the terminal's SIGINT reaches the core by itself. It
 // returns once the core has exited cleanly; otherwise it exits with its status.
 func execCore(core *os.File, argv, env []string, remote string) {
-	// Named through the descriptor we verified, not through its path — see
+	// Named through the descriptor we verified, not through its path - see
 	// execTarget. The descriptor stays open until the child is started; the child
 	// inherits it as fd 3, which is what it is then executed from.
 	target, extra := execTarget(core)
@@ -329,22 +331,24 @@ func execCore(core *os.File, argv, env []string, remote string) {
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	child.Env = env
 	// The launcher is the process the SHELL waits on. A terminal Ctrl-C is
-	// delivered to the whole foreground group — launcher, core, the user's dev
-	// server — and with no handler here the launcher died on the spot, handing
+	// delivered to the whole foreground group - launcher, core, the user's dev
+	// server - and with no handler here the launcher died on the spot, handing
 	// the prompt back while the rest of the group was still shutting down. The
 	// dev server then restored the raw-mode terminal it owns AFTER readline had
 	// already configured it, and arrow keys echoed ^[[A until the next Enter.
 	// The race is timing-dependent, which is why it comes and goes with
 	// unrelated teardown changes (f1e988f removed one trigger, not the race).
 	//
-	// So: survive SIGINT and keep waiting — the prompt returns only once the
+	// So: survive SIGINT and keep waiting - the prompt returns only once the
 	// core, its teardown and the child's own exit are all done. Same contract as
 	// runChildEnv one level down: the child got the kernel's copy, never relay
-	// INT (a second one is "force quit NOW" to dev servers — the f1e988f bug);
+	// INT (a second one is "force quit NOW" to dev servers - the f1e988f bug);
 	// a targeted SIGTERM at the launcher alone is not group-delivered, so that
 	// one is passed on.
+	// SIGHUP too (tun.SessionSignals): a closed terminal must not take the
+	// launcher away while the core is still ending the session.
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(sigs, tun.SessionSignals()...)
 	defer signal.Stop(sigs)
 	go func() {
 		for s := range sigs {

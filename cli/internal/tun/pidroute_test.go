@@ -60,7 +60,7 @@ func TestWalkToClusterCycle(t *testing.T) {
 }
 
 // TestWalkToClusterRecycledPID: an ancestor that started AFTER its child is a
-// recycled PID, not a real parent — even though it (now) resolves to a cluster,
+// recycled PID, not a real parent - even though it (now) resolves to a cluster,
 // the walk must refuse rather than misroute the flow to that stranger's cluster.
 func TestWalkToClusterRecycledPID(t *testing.T) {
 	parents := map[int]int{100: 42, 42: 7, 7: 1}
@@ -76,6 +76,6 @@ func TestWalkToClusterRecycledPID(t *testing.T) {
 		return "", false
 	}
 	if key, ok := walkToCluster(100, ppidOf, startOf, clusterForPID); ok {
-		t.Fatalf("recycled ancestor must refuse, got %q — a misroute", key)
+		t.Fatalf("recycled ancestor must refuse, got %q - a misroute", key)
 	}
 }

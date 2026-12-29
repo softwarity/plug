@@ -51,7 +51,7 @@ func TestVerifyExposedRetriesUntilThePathOpens(t *testing.T) {
 	if len(f.budgets) != 4 {
 		t.Fatalf("attempts = %d, want 4", len(f.budgets))
 	}
-	// Cheap probes first, then growing — an early failure must not cost what a
+	// Cheap probes first, then growing - an early failure must not cost what a
 	// late one does.
 	if f.budgets[0] != exposeVerifyFirst {
 		t.Errorf("first budget = %v, want %v", f.budgets[0], exposeVerifyFirst)
@@ -61,15 +61,15 @@ func TestVerifyExposedRetriesUntilThePathOpens(t *testing.T) {
 			t.Errorf("budget %d (%v) did not grow past %d (%v)", i, f.budgets[i], i-1, f.budgets[i-1])
 		}
 	}
-	// 8+2+16+2+32+2 ≈ 62ms of probing — the point of the fix is that reaching
+	// 8+2+16+2+32+2 ≈ 62ms of probing - the point of the fix is that reaching
 	// the 4th attempt costs a fraction of the overall budget, not one timeout.
 	if elapsed := time.Since(start); elapsed > exposeVerifyBudget/2 {
-		t.Errorf("took %v to catch a path that opened on attempt 4 — over half the %v budget",
+		t.Errorf("took %v to catch a path that opened on attempt 4 - over half the %v budget",
 			elapsed, exposeVerifyBudget)
 	}
 }
 
-// A path that never opens must fail — bounded by the budget, and saying it kept
+// A path that never opens must fail - bounded by the budget, and saying it kept
 // trying, so the message isn't read as one unlucky probe.
 func TestVerifyExposedGivesUpWithinBudget(t *testing.T) {
 	shortVerifyBudget(t)
@@ -117,7 +117,7 @@ func TestVerifyExposedStopsWhenSessionEnds(t *testing.T) {
 	}
 	// It must give up on the stop, not ride out the budget.
 	if elapsed := time.Since(start); elapsed > exposeVerifyBudget/2 {
-		t.Errorf("took %v — did not stop promptly", elapsed)
+		t.Errorf("took %v - did not stop promptly", elapsed)
 	}
 }
 
@@ -162,7 +162,7 @@ func TestGivingUpAlwaysNamesTheCause(t *testing.T) {
 // whole budget, so the first attempt fails inside the budget (bottom path not
 // taken), the pause then runs the clock out, and the next iteration gives up at
 // the top holding the previous error. Without that error being carried, the
-// message says it retried and not at what — which is what Windows printed the
+// message says it retried and not at what - which is what Windows printed the
 // day coverage instrumentation shifted which path won.
 //
 // If the timing ever slips, it slips to the OTHER exit, which now carries the

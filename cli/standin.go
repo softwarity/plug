@@ -468,7 +468,11 @@ func (s *standin) shareReply() (mountReply, error) {
 	if len(r.files)+len(r.volumes) == 0 {
 		return mountReply{}, errShareNone
 	}
-	return mountReply{host: r.shareHost, port: r.sharePort, share: r.share, user: shareUser(s.id.pass), files: r.files, volumes: r.volumes}, nil
+	m := mountReply{host: r.shareHost, port: r.sharePort, share: r.share, user: shareUser(s.id.pass), files: r.files, volumes: r.volumes}
+	if err := m.check(); err != nil {
+		return mountReply{}, fmt.Errorf("unexpected answer from the agent about the share of %s: %v", s.name, err)
+	}
+	return m, nil
 }
 
 // takeStandin puts a stand-in in name's place, or says why not. It returns

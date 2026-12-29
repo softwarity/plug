@@ -64,7 +64,7 @@ func TestVersionsFromCorePathParsing(t *testing.T) {
 
 // `plug down` has exactly one legitimate trigger, and doctor is the only thing
 // that can spot it: a daemon that is alive but whose netstack has stopped
-// answering. Nothing else reaches that state — the reaper counts sessions, not
+// answering. Nothing else reaches that state - the reaper counts sessions, not
 // health, so it keeps a corpse running as long as one client is registered.
 //
 // Without this check the command would have no entry point at all, which is
@@ -75,10 +75,10 @@ func TestAWedgedDatapathIsTheOneThingFixMayStop(t *testing.T) {
 		t.Fatal("an alive-but-mute datapath must be reported")
 	}
 	if c.status != stFail {
-		t.Errorf("status = %v, want a failure — cluster names cannot resolve in this state", c.status)
+		t.Errorf("status = %v, want a failure - cluster names cannot resolve in this state", c.status)
 	}
 	if !strings.Contains(c.remedy, "doctor --fix") {
-		t.Errorf("remedy = %q — --fix stops it, no separate command to run", c.remedy)
+		t.Errorf("remedy = %q - --fix stops it, no separate command to run", c.remedy)
 	}
 	if !strings.Contains(c.detail, "will not stop on its own") {
 		t.Errorf("detail = %q, want it to say why waiting does not help", c.detail)
@@ -121,7 +121,7 @@ func TestAStoppedWedgedDatapathReportsWhatWasDone(t *testing.T) {
 
 // The rule that came out of fifteen fruitless `plug down` invocations: how to
 // stop the daemon is a FACT, printed on the line that says it is running. A
-// remedy reads as "do this to fix your problem" — and stopping the daemon
+// remedy reads as "do this to fix your problem" - and stopping the daemon
 // almost never is: closing the sessions lets it stop by itself.
 //
 // This asserts the shape rather than the wording: no check may carry that
@@ -134,7 +134,7 @@ func TestPlugDownIsStatedNeverPrescribed(t *testing.T) {
 	}
 	for _, c := range []check{
 		{detail: "running (pid 123, plug down stops it)"},
-		{detail: "C:\\x\\plug.exe — plug down stops it while it runs"},
+		{detail: "C:\\x\\plug.exe - plug down stops it while it runs"},
 	} {
 		if c.remedy != "" {
 			t.Errorf("the daemon line must state, not prescribe: remedy = %q", c.remedy)
@@ -146,7 +146,7 @@ func TestPlugDownIsStatedNeverPrescribed(t *testing.T) {
 }
 
 // The check that was missing the afternoon plug's stub answered in 15ms, every
-// program on the machine was blind, and doctor printed "no problems" — then
+// program on the machine was blind, and doctor printed "no problems" - then
 // pointed at Docker Desktop, because its one canned remedy for slowness lives
 // there.
 //
@@ -179,7 +179,7 @@ func TestResolutionVerdict(t *testing.T) {
 				return
 			}
 			if got.remedy == "" {
-				t.Fatal("a warning with no remedy — the reader is left with a symptom")
+				t.Fatal("a warning with no remedy - the reader is left with a symptom")
 			}
 			// The whole point: this is NOT a Docker problem, and saying so sent a
 			// user to the wrong settings page for an afternoon.

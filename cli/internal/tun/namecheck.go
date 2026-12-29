@@ -9,36 +9,47 @@ import (
 // clusterNameResolver is the optional facet of a Dialer that can ask its agent
 // whether a bare name exists in that cluster (tunnel.Transport implements it).
 // ok=false means the transport cannot answer (an agent that predates the
-// `resolve` verb) — the checker then falls back to minting, the pre-check
+// `resolve` verb) - the checker then falls back to minting, the pre-check
 // behaviour.
 type clusterNameResolver interface {
 	ResolveInCluster(name string) (found, ok bool)
 }
 
-// nameChecker answers "should this bare name be minted?" — false turns the DNS
+// nameChecker answers "should this bare name be minted?" - false turns the DNS
 // reply into an honest NXDOMAIN.
 type nameChecker func(name string) bool
 
-// nxLimiter throttles the NXDOMAIN log line — the very leak this check exists
+// nxLimiter throttles the NXDOMAIN log line - the very leak this check exists
 // for (a Docker Desktop VM forwarding its containers' unknown lookups here)
 // can ask in bursts.
 var nxLimiter = newLogLimiter(30 * time.Second)
 
-// checkTTL bounds how long a verdict — found or absent — may be repeated
+// checkTTL bounds how long a verdict - found or absent - may be repeated
 // without asking the agent again. It used to be five MINUTES for a positive,
 // and that number was the enabler of a real poisoning: kill a session
 // (Ctrl-C), and for the rest of those five minutes the stub kept telling
 // whoever asked that the name existed, minting a fake for it. On a plugged
-// workstation running Docker Desktop, "whoever asked" includes the VM — the
+// workstation running Docker Desktop, "whoever asked" includes the VM - the
 // embedded DNS forwards names absent from the cluster upstream, which lands
-// here — so a GATEWAY INSIDE THE CLUSTER cached a 198.18.x address that only
+// here - so a GATEWAY INSIDE THE CLUSTER cached a 198.18.x address that only
 // means something on this machine, and stayed broken until restarted.
 //
 // Five seconds, same as the negative-SOA MINIMUM: plug's answers are honest
 // within five seconds, in both directions. The load stays bounded by the OS
-// resolver's own cache in front of us — one query per name per TTL — and each
+// resolver's own cache in front of us - one query per name per TTL - and each
 // re-check is one exec on an SSH connection that is already open.
 const checkTTL = 5 * time.Second
+
+// staleYes is how long a cluster's yes outlives checkTTL while that cluster is
+// attached and cannot be asked: a tunnel reconnecting, a connection gone mute.
+// Nobody can say the name is gone, and the process that was using it a moment
+// ago is still using it: without this, a dotted name of the cluster turned into
+// NXDOMAIN at every blip, and a resolver keeps a "no" for seconds after the
+// tunnel is back. It is the serve-stale of a DNS cache, and it is bounded for
+// the reason checkTTL is short: one minute, the time a reconnection takes,
+// never the life of a daemon. A cluster that ANSWERS no ends it at once, and
+// with no cluster attached at all (the session is over) nothing is kept.
+const staleYes = time.Minute
 
 // newNameChecker builds the pre-mint existence check: ask every current
 // transport, present in ANY cluster means mint. When nobody can answer (no
@@ -133,12 +144,19 @@ func (c *nameCache) check(name string) bool {
 	found, answered := askEveryCluster(resolvers, name)
 	took := c.now().Sub(started)
 
-	// Nobody could answer (no transport yet, an agent too old): mint a bare
-	// name, as plug always did, but not a dotted one (newNameChecker), and do
-	// NOT cache a verdict we never got.
+	// Nobody could answer (no transport yet, an agent too old, a tunnel gone
+	// mute): mint a bare name, as plug always did, but not a dotted one
+	// (newNameChecker), and do NOT cache a verdict we never got. A name some
+	// cluster vouched for a moment ago stays its own while a cluster is still
+	// attached and silent (staleYes).
 	result := !strings.Contains(name, ".")
 	c.mu.Lock()
 	delete(c.inflight, name)
+	if !answered && len(resolvers) > 0 {
+		if v, hit := c.cache[name]; hit && v.found && c.now().Before(v.until.Add(staleYes)) {
+			result = true
+		}
+	}
 	if answered {
 		result = found
 		if len(c.cache) >= verdictCacheMax {

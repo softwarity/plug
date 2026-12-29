@@ -12,7 +12,7 @@ import (
 
 // A named local port (-s web:8080:PORT) is user-facing grammar: the third field
 // of a -s and the {PORT} references in the command are one contract, and the
-// command line is the only channel — nothing is exported to the environment.
+// command line is the only channel - nothing is exported to the environment.
 // Lock it down: a regression here is silent (the child binds a port the cluster
 // isn't forwarding to, and simply never receives traffic).
 
@@ -31,7 +31,7 @@ func TestParseExposePortVar(t *testing.T) {
 		if spec.Name != c.name || spec.ClusterPort != c.cport || spec.PortVar != c.pvar {
 			t.Fatalf("parseExpose(%q) = %+v", c.in, spec)
 		}
-		// Unresolved until resolvePortVars runs — a spec must never be armed
+		// Unresolved until resolvePortVars runs - a spec must never be armed
 		// with an empty LocalPort silently filled in as ":0" downstream.
 		if spec.LocalPort != "" {
 			t.Fatalf("parseExpose(%q): LocalPort = %q, want empty until resolved", c.in, spec.LocalPort)
@@ -44,7 +44,7 @@ func TestParseExposePortVar(t *testing.T) {
 		t.Fatalf("pinned port: spec = %+v, err = %v", spec, err)
 	}
 
-	// The CLUSTER port is agreed in advance — naming it is meaningless, and
+	// The CLUSTER port is agreed in advance - naming it is meaningless, and
 	// accepting it would make the two fields look interchangeable.
 	if _, err := parseExpose("web:PORT:3000"); err == nil {
 		t.Fatal("a named cluster port must be rejected")
@@ -53,7 +53,7 @@ func TestParseExposePortVar(t *testing.T) {
 	for _, bad := range []string{
 		"web:8080:9PORT",  // not a valid env var name (leading digit)
 		"web:8080:MY-VAR", // hyphen: valid nowhere as a shell variable
-		"web:8080:{PORT}", // the REFERENCE form — braces belong in the command
+		"web:8080:{PORT}", // the REFERENCE form - braces belong in the command
 		"web:8080:my var", // space
 		"web:8080:0",      // still a number, still out of range
 		"web:8080:65536",
@@ -65,7 +65,7 @@ func TestParseExposePortVar(t *testing.T) {
 	}
 }
 
-// The error for a bad third field must offer the way out, not just say no —
+// The error for a bad third field must offer the way out, not just say no -
 // this is the field where someone typing a name for the first time lands.
 func TestParseExposePortVarErrorMentionsBothForms(t *testing.T) {
 	_, err := parseExpose("web:8080:9PORT")
@@ -92,7 +92,7 @@ func TestResolvePortVars(t *testing.T) {
 	if !validPort(port) {
 		t.Fatalf("LocalPort = %q, want an allocated port", port)
 	}
-	// The mapping and the command must agree — that IS the feature.
+	// The mapping and the command must agree - that IS the feature.
 	if want := "--port=" + port; args[4] != want {
 		t.Fatalf("args = %v, want the last arg %q", args, want)
 	}
@@ -101,10 +101,10 @@ func TestResolvePortVars(t *testing.T) {
 		t.Fatalf("args = %v", args)
 	}
 	// The command line is the ONLY channel. Exporting the name as well would be
-	// a second way to carry one number — and would silently overwrite whatever
+	// a second way to carry one number - and would silently overwrite whatever
 	// the application already kept under that name.
 	if v, ok := os.LookupEnv("PORT"); ok {
-		t.Fatalf("$PORT was exported as %q — nothing must be injected into the child's environment", v)
+		t.Fatalf("$PORT was exported as %q - nothing must be injected into the child's environment", v)
 	}
 }
 
@@ -126,7 +126,7 @@ func TestResolvePortVarsDeclaredButUnused(t *testing.T) {
 }
 
 // Two mappings, two names: two DIFFERENT ports. One process serving two cluster
-// names on one local port is a different intent — see the next test.
+// names on one local port is a different intent - see the next test.
 func TestResolvePortVarsDistinct(t *testing.T) {
 	specs := []tunnel.ExposeSpec{
 		{Name: "web", ClusterPort: "8080", PortVar: "WEB"},
@@ -137,7 +137,7 @@ func TestResolvePortVarsDistinct(t *testing.T) {
 		t.Fatalf("resolvePortVars: %v", err)
 	}
 	if got[0].LocalPort == got[1].LocalPort {
-		t.Fatalf("both mappings got port %s — they must be independent", got[0].LocalPort)
+		t.Fatalf("both mappings got port %s - they must be independent", got[0].LocalPort)
 	}
 	if args[1] != "--web="+got[0].LocalPort || args[2] != "--api="+got[1].LocalPort {
 		t.Fatalf("args = %v, specs = %+v", args, got)
@@ -155,9 +155,9 @@ func TestResolvePortVarsSharedName(t *testing.T) {
 		t.Fatalf("resolvePortVars: %v", err)
 	}
 	if got[0].LocalPort != got[1].LocalPort {
-		t.Fatalf("shared name got %s and %s — one name is one port", got[0].LocalPort, got[1].LocalPort)
+		t.Fatalf("shared name got %s and %s - one name is one port", got[0].LocalPort, got[1].LocalPort)
 	}
-	// One reference satisfies both declarations — they are the same name.
+	// One reference satisfies both declarations - they are the same name.
 	if args[1] != "--listen="+got[0].LocalPort {
 		t.Fatalf("args = %v, specs = %+v", args, got)
 	}
@@ -177,7 +177,7 @@ func TestResolvePortVarsPinnedUntouched(t *testing.T) {
 }
 
 // A typo'd reference must fail at startup. Left alone it reaches the child as a
-// literal "{PROT}", which either crashes it or — worse — makes it fall back to
+// literal "{PROT}", which either crashes it or - worse - makes it fall back to
 // a default port the cluster mapping doesn't point at.
 func TestResolvePortVarsUnknownReference(t *testing.T) {
 	specs := []tunnel.ExposeSpec{{Name: "web", ClusterPort: "8080", PortVar: "PORT"}}
@@ -185,7 +185,7 @@ func TestResolvePortVarsUnknownReference(t *testing.T) {
 	if err == nil {
 		t.Fatal("an undeclared {PROT} must be rejected")
 	}
-	// The message has to name the typo AND what was actually declared —
+	// The message has to name the typo AND what was actually declared -
 	// otherwise the fix is a guess.
 	for _, want := range []string{"PROT", "{PORT}"} {
 		if !strings.Contains(err.Error(), want) {
@@ -209,7 +209,7 @@ func TestResolvePortVarsIgnoresBracesWhenUnused(t *testing.T) {
 	}
 }
 
-// A bare name is NOT substituted — only {…} is. Otherwise every argument
+// A bare name is NOT substituted - only {…} is. Otherwise every argument
 // containing the word would be rewritten (--transport=PORTAL).
 func TestSubstitutePortVarsOnlyBraced(t *testing.T) {
 	args, used, err := substitutePortVars(
@@ -223,7 +223,7 @@ func TestSubstitutePortVarsOnlyBraced(t *testing.T) {
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("args = %v, want %v", args, want)
 	}
-	// The bare occurrences must not count as references either — otherwise
+	// The bare occurrences must not count as references either - otherwise
 	// `--transport=PORTAL` alone would satisfy a declaration.
 	if !used["PORT"] || len(used) != 1 {
 		t.Fatalf("used = %v, want only the braced reference to count", used)
@@ -231,7 +231,7 @@ func TestSubstitutePortVarsOnlyBraced(t *testing.T) {
 }
 
 // Several references in one argument, and the command word itself, are all fair
-// game — substitution is positional-agnostic.
+// game - substitution is positional-agnostic.
 func TestSubstitutePortVarsRepeated(t *testing.T) {
 	args, _, err := substitutePortVars(
 		[]string{"--url=http://localhost:{PORT}/{PORT}"},
@@ -254,7 +254,7 @@ func TestFreeLocalPort(t *testing.T) {
 	if err != nil || n < 1 || n > 65535 {
 		t.Fatalf("freeLocalPort = %q, want a port number", a)
 	}
-	// Consecutive calls must not hand out the same port — two -s in one command
+	// Consecutive calls must not hand out the same port - two -s in one command
 	// would otherwise collide.
 	b, err := freeLocalPort()
 	if err != nil {

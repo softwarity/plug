@@ -14,7 +14,7 @@ import (
 	"testing"
 )
 
-// A cached version binary must be used as-is — no download — and carry the
+// A cached version binary must be used as-is - no download - and carry the
 // .exe extension on Windows (Windows won't exec a versioned binary without
 // it). The fake HOME keeps the real ~/.plug cache untouched.
 func TestEnsureVersionCacheHit(t *testing.T) {
@@ -47,12 +47,12 @@ func TestEnsureVersionCacheHit(t *testing.T) {
 	}
 	bin := filepath.Join(dir, name)
 	// ensureVersion trusts a cached file only above 1 MiB (a truncated download
-	// must not be reused) — write 2 MiB.
+	// must not be reused) - write 2 MiB.
 	if err := os.WriteFile(bin, make([]byte, 2<<20), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	// The cached core is verified against what the agent says it must hash to —
+	// The cached core is verified against what the agent says it must hash to -
 	// it is executed with privilege, so "it is already there" is not enough.
 	sum, err := fileSHA256(bin)
 	if err != nil {
@@ -73,7 +73,7 @@ func TestEnsureVersionCacheHit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a cache hit that MATCHES must not error: %v", err)
 	}
-	// It hands back the DESCRIPTOR it verified, not a path — that is what the
+	// It hands back the DESCRIPTOR it verified, not a path - that is what the
 	// launcher then executes, so that nothing can be swapped in between.
 	if got.Name() != bin {
 		t.Fatalf("ensureVersion = %q, want the cached %q", got.Name(), bin)
@@ -90,12 +90,12 @@ func TestEnsureVersionCacheHit(t *testing.T) {
 		t.Fatal("a cached core whose hash does not match was accepted")
 	}
 	if _, serr := os.Stat(bin); serr == nil {
-		t.Error("the mismatching cached core is still on disk — it must be removed, not left to be run")
+		t.Error("the mismatching cached core is still on disk - it must be removed, not left to be run")
 	}
 }
 
 // A too-small cached file must NOT be trusted: ensureVersion falls through to
-// the download path, which fails fast here (unreachable host) — proving the
+// the download path, which fails fast here (unreachable host) - proving the
 // truncated cache was rejected.
 // A truncated download left in the store must never be executed, and the guard
 // that refuses it is a size floor: below a megabyte, a cached file is not a cache
@@ -158,14 +158,14 @@ func TestEnsureVersionRejectsTruncatedCache(t *testing.T) {
 	}
 }
 
-// The launcher is replaced on a NUMBER, which is all launcherFollow can see —
+// The launcher is replaced on a NUMBER, which is all launcherFollow can see -
 // but it is a thin thing (pick a version, verify a digest, exec the core) and
 // goes untouched across most releases. Replacing it then costs a 9MB download
 // and swaps a setuid ROOT binary for an identical one.
 //
 // The agent already publishes what each build must hash to, so compare before
 // replacing. Here the digest matches this very test binary: updateLauncher must
-// return before reaching the network — a config pointing nowhere would fatal()
+// return before reaching the network - a config pointing nowhere would fatal()
 // and take the test process with it if it did not.
 func TestTheLauncherIsNotReplacedByAnIdenticalBuild(t *testing.T) {
 	self, err := os.Executable()
@@ -232,7 +232,7 @@ func TestTheLauncherIsReplacedOnlyWithADigestAndASignature(t *testing.T) {
 		att, derr := c.att, c.derr
 		fetchDigest = func(config, string) (coreAttestation, error) { return att, derr }
 		replaced := false
-		replaceBinary = func(_ string, data []byte, _ func(string)) error {
+		replaceBinary = func(_ string, data []byte, _ func(*os.File)) error {
 			replaced = true
 			if !bytes.Equal(data, served) {
 				t.Errorf("%s: replaceBinary was handed bytes other than the ones admitted", c.name)

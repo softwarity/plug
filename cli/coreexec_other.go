@@ -8,8 +8,8 @@ import "os"
 //
 // Linux has a way to name a file by the descriptor already opened on it, which
 // is what its own execTarget uses. macOS dropped that call and Windows never
-// had the shape, so this side reaches the same property differently — through
-// where the store lives and who may write to it — and that work is tracked
+// had the shape, so this side reaches the same property differently - through
+// where the store lives and who may write to it - and that work is tracked
 // separately.
 //
 // What holds on every platform, and is not weakened by this, is that the cached

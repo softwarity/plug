@@ -3,7 +3,7 @@ package main
 import "testing"
 
 // The invocation shape: a command either serves a name (-s) or declares itself
-// a pure client (-c) — one or the other, never both, never neither. Subcommands
+// a pure client (-c) - one or the other, never both, never neither. Subcommands
 // (ls/test/…) bypass launcherRun, so this rule only ever gates the run path.
 func TestServeRequired(t *testing.T) {
 	for _, empty := range [][]string{nil, {}} {
@@ -25,7 +25,7 @@ func TestServeRequired(t *testing.T) {
 	}
 }
 
-// The cluster name must be a valid DNS label (RFC 1035, leading letter) — the
+// The cluster name must be a valid DNS label (RFC 1035, leading letter) - the
 // same rule the agent enforces, checked client-side so a typo fails instantly.
 func TestParseExposeName(t *testing.T) {
 	good := []string{"my-app:8080:3000", "a:1:2", "web1:80:80", "svc-2-x:5000:5000"}
@@ -35,7 +35,7 @@ func TestParseExposeName(t *testing.T) {
 		}
 	}
 	bad := []string{
-		"my_app:8080:3000", // underscore — the exact CI trap
+		"my_app:8080:3000", // underscore - the exact CI trap
 		"1web:80:80",       // leading digit (k8s rejects)
 		"-web:80:80",       // leading hyphen
 		"web-:80:80",       // trailing hyphen

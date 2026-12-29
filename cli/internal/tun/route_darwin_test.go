@@ -95,21 +95,21 @@ func TestDNSBackupRoundTrip(t *testing.T) {
 
 // TestFlushGate covers the DNS-flush debounce: the first effective divergence
 // flushes immediately, a storm inside the window collapses into one deferred
-// flush, and a quiet gate never fires. The live symptom this guards against — a
-// configd event loop restarting mDNSResponder all day — can't run in CI.
+// flush, and a quiet gate never fires. The live symptom this guards against - a
+// configd event loop restarting mDNSResponder all day - can't run in CI.
 func TestFlushGate(t *testing.T) {
 	t0 := time.Now()
 	g := flushGate{window: 30 * time.Second}
 
 	if g.due(t0) {
-		t.Fatal("no request yet — nothing due")
+		t.Fatal("no request yet - nothing due")
 	}
 	g.request()
 	if !g.due(t0) {
 		t.Fatal("first request after a quiet period must fire immediately")
 	}
 	if g.due(t0) {
-		t.Fatal("released — nothing pending anymore")
+		t.Fatal("released - nothing pending anymore")
 	}
 
 	// A storm inside the window: requests accumulate, nothing fires...
@@ -119,7 +119,7 @@ func TestFlushGate(t *testing.T) {
 			t.Fatalf("request at +%ds fired inside the 30s window", i)
 		}
 	}
-	// ...until the window passes — then exactly ONE deferred flush.
+	// ...until the window passes - then exactly ONE deferred flush.
 	if !g.due(t0.Add(31 * time.Second)) {
 		t.Fatal("pending flush must fire once the window passed")
 	}

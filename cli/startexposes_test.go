@@ -11,6 +11,17 @@ import (
 	"github.com/softwarity/plug/cli/internal/tunnel"
 )
 
+// startExposes is the two steps the product takes one after the other
+// (openExposes, then finishExposes, with the stand-ins and the mounts in
+// between), as one call: what these tests exercise is the pair.
+func startExposes(cfg config) (func(), error) {
+	s, err := openExposes(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return finishExposes(cfg, s)
+}
+
 // startExposes is the heart of -s: it arms the forwards, asks the agent for
 // the names, offers to stop a session of ours that holds one, re-provisions
 // after a reconnect and releases everything on teardown. These tests drive

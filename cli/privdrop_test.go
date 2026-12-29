@@ -63,7 +63,7 @@ func TestCapGroups(t *testing.T) {
 	if got := capGroups(many, "darwin"); len(got) != 16 {
 		t.Errorf("darwin: want 16 groups, got %d", len(got))
 	}
-	// Linux allows far more — leave the list intact.
+	// Linux allows far more - leave the list intact.
 	if got := capGroups(many, "linux"); len(got) != 30 {
 		t.Errorf("linux: want 30 groups, got %d", len(got))
 	}

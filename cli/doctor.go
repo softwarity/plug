@@ -1,13 +1,13 @@
 package main
 
-// plug doctor — read-only health checks for everything plug touches: the
+// plug doctor - read-only health checks for everything plug touches: the
 // binaries (launcher, cached cores, the privileged service/daemon and ITS
-// version — the one thing the per-cluster version mechanism does not refresh),
+// version - the one thing the per-cluster version mechanism does not refresh),
 // the system state (a resolver still pointed at plug with no session alive),
 // and each profile's cluster (agent reachable, version, dynamic-`-s` backend,
 // NXDOMAIN-era agent or not). Every finding carries its remedy. When problems
 // are found on an interactive terminal, doctor offers to open a pre-filled
-// GitHub issue — the browser is the auth AND the review step (the repo is
+// GitHub issue - the browser is the auth AND the review step (the repo is
 // public: hostnames/IPs are redacted from the report first).
 
 import (
@@ -132,12 +132,12 @@ func cmdDoctor(args []string) {
 	}
 }
 
-// doctorFix — --fix applies the SAFE repairs while checking: purge a truncated
+// doctorFix - --fix applies the SAFE repairs while checking: purge a truncated
 // cached core (it re-downloads on next use), restore a resolver left stale by a
 // datapath that died, and stop a datapath that is alive but no longer answering.
 //
 // That last one touches the user's sessions, which the others deliberately do
-// not — the exception holds because in THAT state the sessions are already
+// not - the exception holds because in THAT state the sessions are already
 // broken: their resolver is mute, cluster names do not resolve, and nothing will
 // free them (the reaper counts sessions, not health). Preserving them preserves
 // nothing. The diagnosis is confirmed twice before acting, so a probe that times
@@ -148,7 +148,7 @@ var doctorFix bool
 
 // datapathVerdict is the ONE place `plug down` is the right answer: a daemon
 // that is alive but whose netstack has stopped answering. Nothing else reaches
-// it — the reaper only counts clients, so it will keep this corpse running for
+// it - the reaper only counts clients, so it will keep this corpse running for
 // as long as one session is registered, and closing the sessions frees it only
 // after the fact.
 //
@@ -165,10 +165,10 @@ func datapathVerdict(alive, responsive, stopped bool) (check, bool) {
 			detail: "the running datapath answers its own resolver"}, true
 	case stopped:
 		return check{area: "local", name: name, status: stOK,
-			detail: "the daemon was alive but no longer answering — stopped it; relaunch your sessions"}, true
+			detail: "the daemon was alive but no longer answering - stopped it; relaunch your sessions"}, true
 	default:
 		return check{area: "local", name: name, status: stFail,
-			detail: "the daemon is alive but its resolver stopped answering — cluster names cannot resolve, " +
+			detail: "the daemon is alive but its resolver stopped answering - cluster names cannot resolve, " +
 				"and it will not stop on its own (the reaper only counts sessions)",
 			remedy: "plug doctor --fix (stops it), then relaunch your sessions"}, true
 	}
@@ -209,10 +209,10 @@ func doctorLocal(add func(check)) {
 				for _, v := range broken {
 					_ = os.RemoveAll(filepath.Join(versionsDir(), v))
 				}
-				detail += " — purged truncated: " + strings.Join(broken, ", ") + " (re-downloads on next use)"
+				detail += " - purged truncated: " + strings.Join(broken, ", ") + " (re-downloads on next use)"
 			} else {
 				st = stWarn
-				detail += " — broken: " + strings.Join(broken, ", ")
+				detail += " - broken: " + strings.Join(broken, ", ")
 				remedy = "rm -r " + versionsDir() + "/<broken> (it will re-download; or: plug doctor --fix)"
 			}
 		}
@@ -220,7 +220,7 @@ func doctorLocal(add func(check)) {
 	}
 
 	// Leftovers where the store used to live. prune clears them; doctor's job is
-	// to say they are there, since nothing else will — the current store is
+	// to say they are there, since nothing else will - the current store is
 	// somewhere else and a `cached cores` line about it would look like the whole
 	// truth.
 	if old := legacyVersionsDir(); old != "" {
@@ -247,8 +247,8 @@ func doctorLocal(add func(check)) {
 	doctorMounts(add)
 }
 
-// resolveProbeHost is a name plug itself needs — the registry it asks about
-// updates — rather than an arbitrary third party picked to have something to
+// resolveProbeHost is a name plug itself needs - the registry it asks about
+// updates - rather than an arbitrary third party picked to have something to
 // look up.
 const resolveProbeHost = "registry-1.docker.io"
 
@@ -262,7 +262,7 @@ const resolveStall = 2 * time.Second
 //
 // Everything else probes plug's own stub, and the stub is rarely the thing that
 // breaks. It cost an afternoon: the stub answered in 15ms, `getaddrinfo`
-// failed after 30 seconds, nothing on the machine could resolve anything — and
+// failed after 30 seconds, nothing on the machine could resolve anything - and
 // doctor printed "no problems", then pointed at Docker Desktop because its one
 // canned remedy for slowness lives there.
 //
@@ -277,7 +277,7 @@ func doctorResolution(add func(check)) {
 	add(resolutionVerdict(err, took))
 }
 
-// resolutionVerdict turns ONE measurement into a check — split from the probe
+// resolutionVerdict turns ONE measurement into a check - split from the probe
 // so the reasoning is testable without a network, the same way nxdomainVerdict
 // is. That split is not a formality here: the verdict is what was wrong, not
 // the measurement.
@@ -286,13 +286,13 @@ func resolutionVerdict(err error, took time.Duration) check {
 	switch {
 	case err != nil:
 		return check{area: "local", name: name, status: stWarn,
-			detail: fmt.Sprintf("%s did not resolve (%s) — through getaddrinfo, the path your programs use. "+
+			detail: fmt.Sprintf("%s did not resolve (%s) - through getaddrinfo, the path your programs use. "+
 				"plug's own resolver may well be answering; this says the system one is not passing it on",
 				resolveProbeHost, took.Round(100*time.Millisecond)),
 			remedy: resolverRestartRemedy()}
 	case took >= resolveStall:
 		return check{area: "local", name: name, status: stWarn,
-			detail: fmt.Sprintf("%s resolved, but took %s — something on the system resolver path is retrying rather than answering",
+			detail: fmt.Sprintf("%s resolved, but took %s - something on the system resolver path is retrying rather than answering",
 				resolveProbeHost, took.Round(100*time.Millisecond)),
 			remedy: resolverRestartRemedy()}
 	default:
@@ -302,7 +302,7 @@ func resolutionVerdict(err error, took time.Duration) check {
 }
 
 // doctorProfile checks one cluster: reachability + agent version over the get
-// user, then — through the real tunnel — the agent's own `info` (which dynamic
+// user, then - through the real tunnel - the agent's own `info` (which dynamic
 // -s backend this deployment has) and the `resolve` probe (a pre-2.2 agent has
 // neither, which also means no honest-NXDOMAIN and no -c support).
 func doctorProfile(name string, add func(check)) {
@@ -345,10 +345,10 @@ func doctorProfile(name string, add func(check)) {
 			detail: err.Error(), remedy: "plug keygen -p " + name + ", or remove the key line from the profile"})
 		return
 	}
-	tr, err := tunnel.Dial(host, port, sshUser, keys, tun.SharedKnownHosts(), nil)
+	tr, err := dialVerbs(host, port, keys)
 	if err != nil {
 		add(check{area: name, name: "tunnel user", status: stFail,
-			detail: err.Error(), remedy: "the agent image may be too old — redeploy softwarity/plug"})
+			detail: err.Error(), remedy: "the agent image may be too old - redeploy softwarity/plug"})
 		return
 	}
 	probe = tr
@@ -514,7 +514,7 @@ func doctorInfo(name, out string, add func(check)) {
 	}
 }
 
-// readProfileSoft reads a profile without loadProfile's fatal — doctor reports
+// readProfileSoft reads a profile without loadProfile's fatal - doctor reports
 // a broken profile as a finding, it must not die on it. Same parser as
 // loadProfile (parseProfile), so every key the launcher honours is reported
 // here too; the port defaults because the callers (doctor, versions, prune,
@@ -547,12 +547,12 @@ func readProfileSoft(name string) (config, error) {
 
 // offerIssue proposes opening a pre-filled issue when doctor found something
 // and stdin is a terminal. The BROWSER is both the auth and the review step:
-// the user sees (and can edit) exactly what would be posted — important, since
+// the user sees (and can edit) exactly what would be posted - important, since
 // the repo is public and the report describes their infrastructure. Hostnames
 // and IPs are redacted from the body beforehand.
 func offerIssue(checks []check) {
 	if fi, err := os.Stdin.Stat(); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
-		return // not interactive — never block a script
+		return // not interactive - never block a script
 	}
 	fmt.Print("report this to github.com/softwarity/plug as an issue? [y/N] ")
 	var ans string
@@ -566,11 +566,11 @@ func offerIssue(checks []check) {
 	openBrowser(u)
 }
 
-// issueURL builds the pre-filled new-issue URL: a summary, not a dump — only
+// issueURL builds the pre-filled new-issue URL: a summary, not a dump - only
 // the warn/fail lines, hostnames/IPs redacted, plus the environment header.
 func issueURL(checks []check) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "`plug doctor` report — plug v%s, %s/%s\n\n", version, runtime.GOOS, runtime.GOARCH)
+	fmt.Fprintf(&b, "`plug doctor` report - plug v%s, %s/%s\n\n", version, runtime.GOOS, runtime.GOARCH)
 	b.WriteString("```\n")
 	seq := map[string]int{}
 	for _, c := range checks {
@@ -624,7 +624,7 @@ func fileExists(p string) bool {
 	return err == nil
 }
 
-// looksLikeVersion tells "v2.1.0"/"2.1.0" apart from a hostname — versions are
+// looksLikeVersion tells "v2.1.0"/"2.1.0" apart from a hostname - versions are
 // dots and digits only (an optional leading v), and must stay readable in the
 // issue body.
 func looksLikeVersion(s string) bool {
@@ -651,7 +651,7 @@ func openBrowser(u string) {
 		c = exec.Command("xdg-open", u)
 	}
 	if err := c.Start(); err != nil {
-		fmt.Println("(could not open a browser — copy the URL above)")
+		fmt.Println("(could not open a browser - copy the URL above)")
 	}
 }
 

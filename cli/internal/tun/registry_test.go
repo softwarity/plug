@@ -51,7 +51,7 @@ func TestRegistryClusterForPID(t *testing.T) {
 	defer un()
 	got, ok := clusterForPID(os.Getpid())
 	if !ok || got != key {
-		t.Fatalf("clusterForPID = %q,%v — want %q,true", got, ok, key)
+		t.Fatalf("clusterForPID = %q,%v - want %q,true", got, ok, key)
 	}
 	if _, ok := clusterForPID(1); ok {
 		t.Fatal("an unregistered PID must not map to a cluster")

@@ -40,7 +40,7 @@ func daemonMain(_ []string) int {
 	}
 
 	// Crash net, first: repair a DNS a crashed daemon may have left pointing at a
-	// dead resolver — else even resolving an agent host below would fail.
+	// dead resolver - else even resolving an agent host below would fail.
 	tun.RestoreOrphanDNS(globalKey)
 
 	ct := tun.NewClusterTransports()
@@ -71,7 +71,7 @@ func daemonMain(_ []string) int {
 	dp.Wait()
 	close(stop)
 	dp.Stop()    // idempotent
-	<-reconciled // a tick in flight still writes to `tunnels` — let it finish
+	<-reconciled // a tick in flight still writes to `tunnels` - let it finish
 	closeAll(ct, tunnels)
 	tun.ClearDNSBackup(globalKey)
 	dinfo("daemon: global datapath down")
@@ -131,7 +131,7 @@ func startDaemonDetached(_ config) error {
 		}
 		return err
 	}
-	w.Close() // parent drops its copy — only the daemon holds the write-end
+	w.Close() // parent drops its copy - only the daemon holds the write-end
 	if logf != nil {
 		logf.Close()
 	}
@@ -147,8 +147,8 @@ func startDaemonDetached(_ config) error {
 	return fmt.Errorf("daemon did not come up (see %s)", logPath)
 }
 
-// lastLogLine returns the last non-empty line of the daemon log — its failure
-// reason — stripped of the "[plug] " prefix.
+// lastLogLine returns the last non-empty line of the daemon log - its failure
+// reason - stripped of the "[plug] " prefix.
 func lastLogLine(path string) string {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -159,13 +159,13 @@ func lastLogLine(path string) string {
 }
 
 // repairOrphanResolver puts the machine's DNS back when a daemon died without
-// tidying up — the resolver still points at plug, nothing answers there, and
+// tidying up - the resolver still points at plug, nothing answers there, and
 // NOTHING resolves system-wide until someone notices.
 //
 // Done here, silently and on the spot, because `plug update` is exactly when a
 // user is already looking: telling them to run another command to repair a
 // state they did not cause is how `plug down` ended up being treated as routine
-// maintenance. Repairing is safe — it only restores what plug itself saved.
+// maintenance. Repairing is safe - it only restores what plug itself saved.
 func repairOrphanResolver() {
 	if tun.DaemonAlive(globalKey) {
 		return // a live daemon owns the override legitimately
@@ -175,7 +175,7 @@ func repairOrphanResolver() {
 		return // not pointed at us: nothing to undo
 	}
 	tun.RestoreOrphanDNS(globalKey)
-	info("the system resolver was still pointed at plug by a daemon that is gone — restored")
+	info("the system resolver was still pointed at plug by a daemon that is gone - restored")
 }
 
 // cmdDown stops the running global datapath daemon (`plug down`).
@@ -188,7 +188,7 @@ func cmdDown(_ []string) {
 	// What it costs, BEFORE doing it. Killing the daemon pulls the datapath out
 	// from under every running session: their connections drop and cluster names
 	// stop resolving, while the processes themselves keep running as if nothing
-	// happened. Nothing restarts them — there is no watcher. Said plainly here
+	// happened. Nothing restarts them - there is no watcher. Said plainly here
 	// because this command was routinely handed out as an update step, and the
 	// sessions it stranded were the reason it "did nothing".
 	if m := downStrandsSessions(liveSessions()); m != "" {
@@ -203,7 +203,7 @@ func cmdDown(_ []string) {
 
 // stopDaemon sends the daemon its stop signal. Shared by `plug down` and by
 // `plug doctor --fix` when it finds one wedged, so both take exactly the same
-// path — a repair that differed from the documented command would be its own
+// path - a repair that differed from the documented command would be its own
 // kind of surprise. Reports whether there was a pid to signal.
 func stopDaemon() bool {
 	pid := tun.DaemonPID(globalKey)

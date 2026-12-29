@@ -182,3 +182,42 @@ func TestStrictModeRefusesAChangedKey(t *testing.T) {
 		t.Fatalf("without strict mode a changed key must re-pin: %v", err)
 	}
 }
+
+// Strict mode holds when the pin cannot be read, too. A known_hosts that is
+// not a regular file is left alone, which used to mean "connect unchecked":
+// with PLUG_STRICT_HOSTKEY set, replacing the file by a link was enough to
+// switch the check off. Without strict mode the connection still goes ahead,
+// with the note, as before. Would have caught: return nil on a read error
+// before strictHostKey was asked.
+func TestStrictModeRefusesWhenThePinCannotBeRead(t *testing.T) {
+	dir := t.TempDir()
+	elsewhere := filepath.Join(dir, "elsewhere")
+	if err := os.WriteFile(elsewhere, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "known_hosts")
+	if err := os.Symlink(elsewhere, path); err != nil {
+		t.Skipf("no symlink here: %v", err)
+	}
+	var notes []string
+	cb := tofuHostKey(path, testAddr, func(f string, a ...any) { notes = append(notes, f) })
+	key := genHostKey(t)
+
+	if err := cb(testAddr, dummyAddr{}, key); err != nil {
+		t.Fatalf("without strict mode an unreadable pin is a note, not a refusal: %v", err)
+	}
+	if len(notes) == 0 {
+		t.Fatal("the connection went ahead unchecked and nothing said so")
+	}
+
+	t.Setenv("PLUG_STRICT_HOSTKEY", "1")
+	err := cb(testAddr, dummyAddr{}, key)
+	if err == nil {
+		t.Fatal("strict mode let a connection through although the pinned key could not be read")
+	}
+	for _, want := range []string{"PLUG_STRICT_HOSTKEY", testAddr, path} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal does not mention %q: %v", want, err)
+		}
+	}
+}

@@ -102,18 +102,7 @@ func (c *ClusterTransports) Remove(key string) (Dialer, bool) {
 	return d, ok
 }
 
-// Keys returns the cluster keys currently held.
-func (c *ClusterTransports) Keys() []string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	ks := make([]string, 0, len(c.m))
-	for k := range c.m {
-		ks = append(ks, k)
-	}
-	return ks
-}
-
-// All snapshots the current dialers — the name checker asks each of them
+// All snapshots the current dialers - the name checker asks each of them
 // whether a bare name exists somewhere before minting a fake IP for it.
 func (c *ClusterTransports) All() []Dialer {
 	c.mu.Lock()

@@ -25,7 +25,7 @@ func resolvBackupPath(key string) string {
 }
 
 // setupBackupPath is the per-cluster snapshot of the MANUAL DNS dict
-// (Setup:/Network/Service/<svc>/DNS) — Setup: is persistent, so a crashed daemon
+// (Setup:/Network/Service/<svc>/DNS) - Setup: is persistent, so a crashed daemon
 // must never leave the user's manual DNS pointing at a dead resolver.
 func setupBackupPath(key string) string {
 	return filepath.Join(graftDir, ClusterHash(key)+".setup.bak")
@@ -74,7 +74,7 @@ func DaemonAlive(key string) bool {
 	if e := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
 		return true // held → a daemon owns the datapath
 	}
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) // we're not the owner — release at once
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) // we're not the owner - release at once
 	return false
 }
 

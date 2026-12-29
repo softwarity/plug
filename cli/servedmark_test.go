@@ -10,7 +10,7 @@ import (
 )
 
 // sandboxHome points plugDir() at a temp directory. UserHomeDir reads $HOME on
-// unix and %USERPROFILE% on Windows — set both rather than assume the platform.
+// unix and %USERPROFILE% on Windows - set both rather than assume the platform.
 func sandboxHome(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
@@ -19,7 +19,7 @@ func sandboxHome(t *testing.T) {
 }
 
 // The record exists so a session refused on a taken name can point at the
-// process holding it — with enough on screen for a human to recognise it before
+// process holding it - with enough on screen for a human to recognise it before
 // killing anything.
 func TestMarkServedThenHolderNamesThisProcess(t *testing.T) {
 	sandboxHome(t)
@@ -33,7 +33,7 @@ func TestMarkServedThenHolderNamesThisProcess(t *testing.T) {
 		t.Errorf("record names PID %d, want this process (%d)", h.pid, os.Getpid())
 	}
 	// The port is what proves this record IS the holder rather than a leftover
-	// naming a recycled PID — without it we could offer to kill an innocent one.
+	// naming a recycled PID - without it we could offer to kill an innocent one.
 	if h.port != "40001" {
 		t.Errorf("record port = %q, want 40001", h.port)
 	}

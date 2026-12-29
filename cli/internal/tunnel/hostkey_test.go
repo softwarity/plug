@@ -13,7 +13,7 @@ import (
 )
 
 // A regenerated agent host key (the agent runs ssh-keygen -A every start) must
-// NOT block the connection — the client re-pins it and carries on. This locks
+// NOT block the connection - the client re-pins it and carries on. This locks
 // that behaviour: the old code returned an error and made the user hand-edit
 // known_hosts after every restart.
 func TestTofuRepinsOnChange(t *testing.T) {

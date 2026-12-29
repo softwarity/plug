@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	// 198.18.0.0/15 — the RFC 2544 benchmarking range: nothing routes it for
+	// 198.18.0.0/15 - the RFC 2544 benchmarking range: nothing routes it for
 	// real, and unlike class-E 240/4 the Windows TCP/IP stack actually routes it
 	// (Windows rejects 240/4 as a martian at connect(), which left the TUN
 	// unreachable there). plug carves this range into per-instance /24s: instance
@@ -24,7 +24,7 @@ const (
 
 // searchSuffix is the DNS search suffix plug0 advertises on Windows so the OS
 // actually issues a DNS query for a single-label cluster name. Windows resolves a
-// BARE name (my-service) via LLMNR/NetBIOS, never DNS — so getaddrinfo never reaches
+// BARE name (my-service) via LLMNR/NetBIOS, never DNS - so getaddrinfo never reaches
 // our resolver. With this suffix in the search list, getaddrinfo tries
 // "my-service.plug"; an NRPT rule routes ".plug" to our resolver, and answerDNS
 // strips it back to the bare name. No effect on macOS/Linux (nothing appends it).
@@ -67,7 +67,7 @@ func clusterLongName(name string) (string, bool) {
 // In-process, shared, mutex-guarded.
 type faketab struct {
 	mu   sync.Mutex
-	base uint32 // 198.18.<N>.0 — this instance's subnet
+	base uint32 // 198.18.<N>.0 - this instance's subnet
 	byIP map[uint32]string
 	seen map[uint32]time.Time // last time each fake was minted or dialled
 	next uint32               // next host byte to hand out (1..254)
@@ -106,14 +106,14 @@ func (t *faketab) mint(name string) uint32 {
 	if t.next > 254 {
 		// The subnet was a one-way street: 254 names and every later one got
 		// NXDOMAIN for ever, even after the tunnel came back. On a daemon that
-		// lives for days that is not exotic — macOS routes EVERY single-label
+		// lives for days that is not exotic - macOS routes EVERY single-label
 		// lookup here, and a browser's anti-hijack probes alone are three random
 		// names per network change. Recycle the coldest fake instead, but only
 		// one nobody has touched in a while: reassigning an address a client
 		// still has cached would send its traffic to another service.
 		ip := t.coldest(now)
 		if ip == 0 {
-			return 0 // every fake is in recent use — refusing is the honest answer
+			return 0 // every fake is in recent use - refusing is the honest answer
 		}
 		delete(t.byIP, ip)
 		t.byIP[ip] = name
@@ -140,7 +140,7 @@ func (t *faketab) coldest(now time.Time) uint32 {
 	return pick
 }
 
-// lookup resolves a fake back to its name — called on every connect to it, so
+// lookup resolves a fake back to its name - called on every connect to it, so
 // it is also what marks the entry as still in use.
 func (t *faketab) lookup(ip uint32) (string, bool) {
 	t.mu.Lock()
@@ -153,7 +153,7 @@ func (t *faketab) lookup(ip uint32) (string, bool) {
 }
 
 // upstreamDNS is the child's ORIGINAL nameservers, kept in the two forms this
-// package needs: a resolver for the A path — which builds its own answer — and
+// package needs: a resolver for the A path - which builds its own answer - and
 // the raw server list for the relay path, which forwards a query verbatim and
 // so cannot go through net.Resolver at all.
 //
@@ -161,7 +161,7 @@ func (t *faketab) lookup(ip uint32) (string, bool) {
 // so our own lookups don't loop.
 //
 // With none captured it falls back to a public resolver, which keeps dotted
-// names working but sends them somewhere the user did not choose — the caller
+// names working but sends them somewhere the user did not choose - the caller
 // warns when that happens. All three platforms capture the system servers now,
 // so this is the last resort it was meant to be rather than the Windows norm.
 // The address list is MUTABLE and read under a lock, because the machine's
@@ -198,7 +198,7 @@ type scopedUpstream struct {
 func newUpstream(servers []string) *upstreamDNS {
 	u := &upstreamDNS{
 		// Long enough for a slow corporate resolver, short enough to answer before
-		// the client's own patience runs out — the A path above uses the same 4s.
+		// the client's own patience runs out - the A path above uses the same 4s.
 		timeout: 4 * time.Second,
 	}
 	u.set(servers)
@@ -267,7 +267,7 @@ func pickScoped(name string, scoped []scopedUpstream, def []string) []string {
 }
 
 // set replaces the servers plug forwards to. Empty falls back to a public
-// resolver — which keeps dotted names working but sends them somewhere the user
+// resolver - which keeps dotted names working but sends them somewhere the user
 // did not choose, so the caller announces it.
 func (u *upstreamDNS) set(servers []string) {
 	addrs := dialable(servers)
@@ -312,7 +312,7 @@ func (u *upstreamDNS) primary() string {
 }
 
 // all is every server, in order. A VPN typically pushes two or three, and the
-// OS moves to the next when one stops answering — so must the relay, or a
+// OS moves to the next when one stops answering - so must the relay, or a
 // single sick resolver takes every non-address lookup down with it.
 func (u *upstreamDNS) all() []string {
 	u.mu.RLock()
@@ -320,7 +320,7 @@ func (u *upstreamDNS) all() []string {
 	return append([]string(nil), u.addrs...)
 }
 
-// same reports whether servers would change nothing — so a refresh that found
+// same reports whether servers would change nothing - so a refresh that found
 // the usual answer stays silent instead of logging every tick.
 func (u *upstreamDNS) same(servers []string) bool {
 	probe := dialable(servers)
@@ -342,7 +342,7 @@ func (u *upstreamDNS) same(servers []string) bool {
 // everything else stay whatever the upstream said, with no record type this
 // package has to learn how to parse or rebuild.
 //
-// Returns nil if the upstream said nothing in time — the caller turns that into
+// Returns nil if the upstream said nothing in time - the caller turns that into
 // SERVFAIL rather than an invented empty answer.
 func (u *upstreamDNS) relay(name string, q []byte) []byte {
 	// Every server in turn, not just the first. A VPN pushes several precisely
@@ -452,7 +452,7 @@ func (u *upstreamDNS) ask(addr string, q []byte) []byte {
 		return nil
 	}
 	buf := make([]byte, 4096)
-	// The socket is connected, so only the upstream's packets arrive — but an
+	// The socket is connected, so only the upstream's packets arrive - but an
 	// off-path spoof still has to guess the id, and dropping mismatches is one
 	// line. Keep reading until the deadline rather than trusting the first.
 	for time.Now().Before(deadline) {
@@ -518,7 +518,7 @@ func answerDNS(q []byte, tab *faketab, upstream *upstreamDNS, check nameChecker)
 	case qtype != 1:
 		// Everything that is not an address: SRV, MX, PTR, TXT, NS… On macOS this
 		// stub is the resolver for the WHOLE machine, so answering NODATA broke
-		// them host-wide for the length of a session — AD clients, MongoDB
+		// them host-wide for the length of a session - AD clients, MongoDB
 		// seedlists, Consul. Relay them to the upstream instead.
 		//
 		// Only for names we do not own. A single-label name is a cluster service
@@ -539,7 +539,7 @@ func answerDNS(q []byte, tab *faketab, upstream *upstreamDNS, check nameChecker)
 				return capReply(reply, q, qend)
 			}
 		}
-		rcode = 2 // SERVFAIL: the upstream said nothing — say that, don't invent an empty answer
+		rcode = 2 // SERVFAIL: the upstream said nothing - say that, don't invent an empty answer
 	case strings.EqualFold(name, "localhost") || strings.HasSuffix(strings.ToLower(name), ".localhost"):
 		answerIP = net.IPv4(127, 0, 0, 1)
 	case strings.HasSuffix(strings.ToLower(name), "."+searchSuffix):
@@ -633,18 +633,18 @@ func answerDNS(q []byte, tab *faketab, upstream *upstreamDNS, check nameChecker)
 		// TTL 5s, down from 30: this is how long the OS resolver (and, on a
 		// plugged workstation, Docker Desktop's VM behind it) may repeat this
 		// answer without asking again. Thirty seconds was the floor of a real
-		// incident — a session killed and relaunched left a cluster gateway
+		// incident - a session killed and relaunched left a cluster gateway
 		// dialling the previous address for the full OS-cache window, whatever
 		// plug's own caches did. Five matches the negative SOA MINIMUM below:
 		// plug's answers, positive or negative, are honest within five seconds.
 		r = append(r, 0, 0, 0, 5)
 		r = append(r, 0, 4)
 		r = append(r, answerIP.To4()...)
-	case rcode == 2: // SERVFAIL — header and question only
+	case rcode == 2: // SERVFAIL - header and question only
 	default:
 		// Negative answers carry a synthetic SOA whose MINIMUM bounds the
 		// client's NEGATIVE cache (RFC 2308). Without it the client picks its
-		// own duration — and macOS's mDNSResponder held one NXDOMAIN long
+		// own duration - and macOS's mDNSResponder held one NXDOMAIN long
 		// enough to outlive the few seconds a -s name is gone while an agent
 		// restart re-provisions it: the name was back, every lookup on the
 		// machine still failed instantly from the cache. 5s keeps that window
@@ -659,7 +659,7 @@ func answerDNS(q []byte, tab *faketab, upstream *upstreamDNS, check nameChecker)
 		r = append(r, 0, 0, 0, 5) // REFRESH
 		r = append(r, 0, 0, 0, 5) // RETRY
 		r = append(r, 0, 0, 0, 5) // EXPIRE
-		r = append(r, 0, 0, 0, 5) // MINIMUM — the negative TTL
+		r = append(r, 0, 0, 0, 5) // MINIMUM - the negative TTL
 	}
 	return r
 }
@@ -773,7 +773,7 @@ func (u *upstreamDNS) knowsNetworkNames() bool {
 }
 
 // maxRelayReply is the largest reply we hand back over the TUN. 1232 is the EDNS0
-// payload size the DNS flag day settled on — it clears the 1500-byte MTU with
+// payload size the DNS flag day settled on - it clears the 1500-byte MTU with
 // room for headers and never fragments.
 const maxRelayReply = 1232
 

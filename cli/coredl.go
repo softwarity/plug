@@ -24,16 +24,16 @@ import (
 // safeVersionRe is what an agent version may contain before plug turns it into
 // a directory name under ~/.plug/versions. Deliberately narrow: no separator,
 // no dot-dot, nothing shell- or path-significant. Covers both shapes plug
-// publishes — "2.5.4" and "dev+9f2a1c".
+// publishes - "2.5.4" and "dev+9f2a1c".
 var safeVersionRe = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$`)
 
 func ensureVersion(v string, cfg config) (*os.File, error) {
-	// v is whatever the AGENT answered to `version` — a remote string, and this
+	// v is whatever the AGENT answered to `version` - a remote string, and this
 	// is the one place it becomes a filesystem path (and then an executable we
 	// run, on macOS as root). filepath.Join cleans "..", it does not confine:
 	// only this charset does. Releases are "2.5.4", branch builds "dev+9f2a1c".
 	if !safeVersionRe.MatchString(v) {
-		return nil, fmt.Errorf("the agent reports version %q, which is not a version plug will use as a cache path — "+
+		return nil, fmt.Errorf("the agent reports version %q, which is not a version plug will use as a cache path - "+
 			"redeploy the softwarity/plug image", v)
 	}
 	dir := filepath.Join(versionsDir(), v)
@@ -53,7 +53,7 @@ func ensureVersion(v string, cfg config) (*os.File, error) {
 	// Hand the cache back to the user: the setuid helper writes it as euid 0, so
 	// without this it lands root-owned (can't be listed/cleaned without sudo). Also
 	// self-heals a cache an earlier privileged run already left root-owned.
-	// Hand the cache back to the user — but only where it IS the user's: a store
+	// Hand the cache back to the user - but only where it IS the user's: a store
 	// that belongs to root is the point of the arrangement, not an accident to
 	// be undone.
 	own := func() {
@@ -68,8 +68,8 @@ func ensureVersion(v string, cfg config) (*os.File, error) {
 	// What the agent says this binary must hash to. Asked EVERY launch, because
 	// the tamper we are guarding against happens after the download: the cached
 	// core is executed with the privilege plug holds (root on macOS, ambient
-	// caps on Linux), so anything able to rewrite it — a postinstall in the very
-	// project plug is launching — would be running with it. ~30ms for 9MB.
+	// caps on Linux), so anything able to rewrite it - a postinstall in the very
+	// project plug is launching - would be running with it. ~30ms for 9MB.
 	att, derr := fetchDigest(cfg, osArch)
 	want := att.sha256
 	if fi, err := os.Stat(bin); err == nil && fi.Size() > minBinarySize && derr == nil {
@@ -91,9 +91,9 @@ func ensureVersion(v string, cfg config) (*os.File, error) {
 			// A RELEASE version names one commit, so the same version can only
 			// mean the same bytes: a mismatch there is corruption or tampering
 			// and is worth saying out loud. A dev or branch build legitimately
-			// covers different bytes over time — re-fetching is routine.
+			// covers different bytes over time - re-fetching is routine.
 			if _, published := parseVersion(v); published {
-				info("WARNING the cached v%s does not match what the agent serves — discarding it and fetching again.\n"+
+				info("WARNING the cached v%s does not match what the agent serves - discarding it and fetching again.\n"+
 					"      A published release names one build, so this is corruption or tampering, not a new version.", v)
 			}
 			_ = os.Remove(bin)
@@ -181,7 +181,7 @@ func ensureWintunBeside(bin string, cfg config) {
 	}
 }
 
-// cmdVersion prints THIS launcher's version — or, pointed at a cluster
+// cmdVersion prints THIS launcher's version - or, pointed at a cluster
 // (-p/-H), that cluster AGENT's version. One bare value either way, so scripts
 // stay trivial; `plug versions` is the whole picture at once. The bare form
 // must stay network-free and instant: installers and doctor exec it.
@@ -212,18 +212,18 @@ func cmdVersion(args []string) {
 	fmt.Println(shortVersion(v))
 }
 
-// warnStaleLauncher — bare `plug version` answers for the LAUNCHER, which is
+// warnStaleLauncher - bare `plug version` answers for the LAUNCHER, which is
 // not what sessions run (they run each cluster's exact core). With clusters
-// freshly updated that bare answer reads like plug is old — disorienting. When
+// freshly updated that bare answer reads like plug is old - disorienting. When
 // the LOCAL CACHE proves a cluster already served a newer release, say so: on
-// stderr, tty only (stdout stays a bare value — scripts and doctor exec it),
+// stderr, tty only (stdout stays a bare value - scripts and doctor exec it),
 // and never over the network (version's instant/offline contract).
 func warnStaleLauncher() {
 	if !isTTY(os.Stderr) || !isRelease(version) {
-		return // piped, or a dev build — a developer, not the audience
+		return // piped, or a dev build - a developer, not the audience
 	}
 	if max := maxCachedRelease(); max != "" && releaseLess(version, max) {
-		info("a cluster already served v%s — this launcher is v%s; plug update aligns it", shortVersion(max), shortVersion(version))
+		info("a cluster already served v%s - this launcher is v%s; plug update aligns it", shortVersion(max), shortVersion(version))
 	}
 }
 
@@ -244,7 +244,7 @@ func maxCachedRelease() string {
 }
 
 // agentVersionTimeout bounds agentVersion for the parallel `plug versions`
-// sweep — a down cluster must cost seconds, not the full dial timeout.
+// sweep - a down cluster must cost seconds, not the full dial timeout.
 func agentVersionTimeout(cfg config, d time.Duration) (string, error) {
 	type res struct {
 		v   string
@@ -280,7 +280,7 @@ func listVersions() {
 	} else {
 		fmt.Printf("cached: %s\n", strings.Join(cached, ", "))
 	}
-	// Each profile's agent, asked in parallel — the answer to "which version is
+	// Each profile's agent, asked in parallel - the answer to "which version is
 	// each of my clusters on?", not just what happens to be cached locally.
 	names := listProfiles()
 	if len(names) == 0 {
@@ -319,7 +319,7 @@ func listVersions() {
 // using the crypto/ssh library rather than the platform ssh binary.
 //
 // Why the library: on Windows, shelling out to ssh and capturing its stdout over
-// a pipe hangs — OpenSSH forks a child that holds the pipe's write end open past
+// a pipe hangs - OpenSSH forks a child that holds the pipe's write end open past
 // ssh's own exit, so the read never sees EOF. crypto/ssh reads the channel
 // directly, with no external process or OS pipe, so it behaves the same on every
 // platform.
@@ -469,11 +469,11 @@ func getExecSeen(cfg config, verb string, seen *string) (string, error) {
 var updateHold = 400 * time.Millisecond
 
 // minBarDuration keeps the bar animating for at least this long even when the
-// transfer is near-instant (the usual case on a LAN) — the whole point is that
+// transfer is near-instant (the usual case on a LAN) - the whole point is that
 // the user actually sees the update happen. Overridable in tests.
 var minBarDuration = 2 * time.Second
 
-// fileSHA256 hashes a file on disk, streaming it — the core is ~9MB and there is
+// fileSHA256 hashes a file on disk, streaming it - the core is ~9MB and there is
 // no reason to hold a second copy in memory to check it.
 func fileSHA256(path string) (string, error) {
 	f, err := os.Open(path)
@@ -500,7 +500,7 @@ var errCoreDigest = errors.New("the cached core does not hash to what the agent 
 //
 // The distinction is the whole point. Verifying a path and then executing that
 // path leaves a gap between the two, and the core is executed with the privilege
-// plug holds — root on macOS, ambient capabilities on Linux. Whatever can write
+// plug holds - root on macOS, ambient capabilities on Linux. Whatever can write
 // into the cache during that gap runs with it, and what can write there is
 // anything running as the user: the postinstall of the very project plug is
 // launching, say. A descriptor is bound to an inode, so a file swapped in at
@@ -539,7 +539,7 @@ var fetchDigest = getDigest
 // substitution is noticed rather than prevented. What the digest proves is that
 // the copy on disk is still the one that arrived, not that the source was
 // honest. A forged AGENT would announce a matching hash for a
-// forged binary — that is the threat a signature answers, and it is a separate
+// forged binary - that is the threat a signature answers, and it is a separate
 // layer this one is shaped to accept later.
 //
 // key=value lines, so a later `sig=` costs nothing here.
@@ -584,7 +584,7 @@ func parseAttestation(out, osArch string) (coreAttestation, error) {
 var getDownload = getDownloadFromAgent
 
 // getDownloadFromAgent streams a binary from the get-user over SSH. When stderr is a
-// terminal it animates a progress bar so a version update is actually visible —
+// terminal it animates a progress bar so a version update is actually visible -
 // the transfer is quick and the child usually wipes the screen right after.
 // label is the version being fetched, for the display.
 func getDownloadFromAgent(cfg config, osArch, label string) ([]byte, error) {
@@ -669,7 +669,7 @@ func readWithProgress(r io.Reader, label string, animate bool) ([]byte, error) {
 	}
 	if animate {
 		// Keep the bar visible for a minimum duration even when the transfer was
-		// near-instant — otherwise the update just flashes by unseen.
+		// near-instant - otherwise the update just flashes by unseen.
 		for time.Since(start) < minBarDuration {
 			drawBar(label, int64(buf.Len()), frame)
 			frame++

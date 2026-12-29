@@ -18,13 +18,13 @@ import (
 // detached daemon). It runs as SYSTEM, holds ONE WinTUN + netstack + NRPT DNS and a
 // tunnel per active cluster (routed by PID at connect), and is reconciled against the
 // client registry (registry_windows.go). Because the privileged work is in the
-// service, a non-elevated `plug <cmd>` only drops a client marker — that is what
+// service, a non-elevated `plug <cmd>` only drops a client marker - that is what
 // removes the per-run Administrator requirement, and holding N tunnels is what gives
 // multicluster. Model mirrors WireGuard-Windows (service + WinTUN + thin launcher).
 
 // daemonMain is the entry point when the SCM starts the service (plug.exe DaemonVerb).
 func daemonMain(_ []string) int {
-	// A service has no console — route info()'s output (os.Stderr/Stdout) to a file.
+	// A service has no console - route info()'s output (os.Stderr/Stdout) to a file.
 	if f, err := os.OpenFile(serviceLogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
 		os.Stderr = f
 		os.Stdout = f
@@ -86,7 +86,7 @@ loop:
 				break loop
 			default:
 			}
-		case <-dpDone: // the reaper stopped the datapath — no clients left
+		case <-dpDone: // the reaper stopped the datapath - no clients left
 			break loop
 		}
 	}
@@ -95,7 +95,7 @@ loop:
 	changes <- svc.Status{State: svc.StopPending}
 	close(stop)
 	dp.Stop()
-	<-reconciled // a tick in flight still writes to `tunnels` — let it finish
+	<-reconciled // a tick in flight still writes to `tunnels` - let it finish
 	closeAll(ct, tunnels)
 	changes <- svc.Status{State: svc.Stopped}
 	// Only once the SCM reports it stopped: a launcher waiting on the marker
@@ -107,7 +107,7 @@ loop:
 
 // startService asks the SCM to start the plug service. A non-elevated launcher can do
 // this because installService granted Authenticated Users SERVICE_START on the service
-// (the SDDL in installService) — the crux of "run without admin".
+// (the SDDL in installService) - the crux of "run without admin".
 func startService() error {
 	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
 	if err != nil {
@@ -155,11 +155,11 @@ func cmdDown(_ []string) {
 	info("stopped the plug service")
 }
 
-// installService creates the SCM service (the ONE admin step — the installer runs
+// installService creates the SCM service (the ONE admin step - the installer runs
 // `plug install-service` elevated). The service is on-demand (StartManual): the
 // launcher starts it via the SCM when needed and the reaper stops it when idle. The
 // SDDL then grants Authenticated Users START/STOP so day-to-day `plug <cmd>` runs
-// unelevated — the whole point. Points the service at THIS exe (which sits beside
+// unelevated - the whole point. Points the service at THIS exe (which sits beside
 // wintun.dll after install) with the daemon verb. Idempotent.
 func installService() {
 	exe, err := os.Executable()
@@ -190,7 +190,7 @@ func installService() {
 	// shell quoting). SY=SYSTEM, BA=Builtin Admins, AU=Authenticated Users.
 	const sddl = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPLORC;;;AU)"
 	if out, err := exec.Command("sc.exe", "sdset", tun.ServiceName, sddl).CombinedOutput(); err != nil {
-		info("warning: could not set the service ACL (%v: %s) — non-admin start may fail", err, out)
+		info("warning: could not set the service ACL (%v: %s) - non-admin start may fail", err, out)
 	}
 	protectServiceBinary(exe)
 	info("service %q installed (on-demand). Day-to-day `plug <cmd>` now needs no admin.", tun.ServiceName)
@@ -225,6 +225,17 @@ func installService() {
 // re-checked later.
 func protectServiceBinary(exe string) {
 	dir := filepath.Dir(exe)
+	// The owner first. Installed without elevation, the directory and what is
+	// in it belong to the user, and an owner may rewrite the permissions of
+	// what they own whatever those permissions say: the grants below would be
+	// theirs to undo, and plug.exe theirs to replace again. Administrators own
+	// it from here on, the files with it (/T), and the service is unaffected:
+	// SYSTEM keeps its full access by the grant.
+	if out, err := exec.Command("icacls.exe", dir, "/setowner", "*S-1-5-32-544", "/T", "/C").CombinedOutput(); err != nil {
+		info("warning: could not hand %s to Administrators (%v: %s).\n"+
+			"      Its owner can still change its permissions, and a SYSTEM service runs the\n"+
+			"      binary in there. Fix the owner by hand, or accept it knowingly.", dir, err, out)
+	}
 	out, err := exec.Command("icacls.exe", dir,
 		"/inheritance:r",
 		"/grant:r", "*S-1-5-32-544:(OI)(CI)F",
@@ -264,5 +275,5 @@ func removeService() {
 // repairOrphanResolver is a no-op on Windows: the resolver override lives on
 // plug's own adapter, which the service takes with it when it stops. The one
 // piece of machine-wide state, the NRPT rule, is cleared by the datapath's own
-// teardown — and by `plug doctor`, which owns that check.
+// teardown - and by `plug doctor`, which owns that check.
 func repairOrphanResolver() {}

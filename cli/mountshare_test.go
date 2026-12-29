@@ -112,12 +112,12 @@ func TestStartMountsServesTheWorkloadAsOneShare(t *testing.T) {
 		t.Errorf("a file argument repointed with no projection: %v", args)
 	}
 	// The projection that follows records the files for the arguments.
-	t.Setenv("PLUG_TEST_TLS", "")
+	t.Setenv("GEO_TLS_CERT", "")
 	said := captureStderr(t)
-	projectWorkloadEnv(&fakeExec{replies: map[string]string{"env-ofz geo": "PLUG_TEST_TLS=/etc/tls/tls.crt"}}, "geo", envPolicy{}, mountPolicy{})
+	projectWorkloadEnv(&fakeExec{replies: map[string]string{"env-ofz geo": "GEO_TLS_CERT=/etc/tls/tls.crt"}}, "geo", envPolicy{}, mountPolicy{})
 	said()
-	if os.Getenv("PLUG_TEST_TLS") != cert {
-		t.Errorf("PLUG_TEST_TLS = %q, want %q", os.Getenv("PLUG_TEST_TLS"), cert)
+	if os.Getenv("GEO_TLS_CERT") != cert {
+		t.Errorf("GEO_TLS_CERT = %q, want %q", os.Getenv("GEO_TLS_CERT"), cert)
 	}
 	args, _ := repointArgs([]string{"--ssl-cert=/etc/tls/tls.crt", "/data/tiles", "/etc/tls/absent"}, sessionArgSources(cfg))
 	if want := []string{"--ssl-cert=" + cert, filepath.Join(root, "data", "tiles"), "/etc/tls/absent"}; !reflect.DeepEqual(args, want) {
@@ -226,10 +226,10 @@ func TestProjectWorkloadEnvUsesTheShare(t *testing.T) {
 	}
 	setWorkloadShare("geo", &workloadShare{root: root, files: []string{"/etc/tls"}})
 	t.Cleanup(func() { setWorkloadShare("geo", nil) })
-	t.Setenv("PLUG_TEST_TLS", "")
-	t.Setenv("PLUG_TEST_GONE", "")
+	t.Setenv("GEO_TLS_CERT", "")
+	t.Setenv("GEO_TLS_GONE", "")
 	f := &fakeExec{replies: map[string]string{
-		"env-ofz geo": "PLUG_TEST_TLS=/etc/tls/tls.crt\x00PLUG_TEST_GONE=/etc/tls/absent",
+		"env-ofz geo": "GEO_TLS_CERT=/etc/tls/tls.crt\x00GEO_TLS_GONE=/etc/tls/absent",
 	}}
 	said := captureStderr(t)
 	projectWorkloadEnv(f, "geo", envPolicy{}, mountPolicy{})
@@ -239,13 +239,13 @@ func TestProjectWorkloadEnvUsesTheShare(t *testing.T) {
 			t.Errorf("files-of asked beside a share: %v", f.asked)
 		}
 	}
-	if got := os.Getenv("PLUG_TEST_TLS"); got != cert {
-		t.Errorf("PLUG_TEST_TLS = %q, want %q", got, cert)
+	if got := os.Getenv("GEO_TLS_CERT"); got != cert {
+		t.Errorf("GEO_TLS_CERT = %q, want %q", got, cert)
 	}
-	if got := os.Getenv("PLUG_TEST_GONE"); got != "/etc/tls/absent" {
-		t.Errorf("PLUG_TEST_GONE = %q: a file not in the share keeps the pod's path", got)
+	if got := os.Getenv("GEO_TLS_GONE"); got != "/etc/tls/absent" {
+		t.Errorf("GEO_TLS_GONE = %q: a file not in the share keeps the pod's path", got)
 	}
-	if !strings.Contains(out, "served live under "+root) || !strings.Contains(out, "PLUG_TEST_GONE keeps the pod's path") {
+	if !strings.Contains(out, "served live under "+root) || !strings.Contains(out, "GEO_TLS_GONE keeps the pod's path") {
 		t.Errorf("said %q", out)
 	}
 }
@@ -274,8 +274,8 @@ func TestNoMountPolicyLeaves(t *testing.T) {
 // A bare --no-mount copies nothing either: no files-of, the variables keep
 // the pod's paths, and the session says so once.
 func TestProjectWorkloadEnvWithNoMountBringsNothing(t *testing.T) {
-	t.Setenv("PLUG_TEST_TLS", "")
-	f := &fakeExec{replies: map[string]string{"env-ofz geo": "PLUG_TEST_TLS=/etc/tls/tls.crt"}}
+	t.Setenv("GEO_TLS_CERT", "")
+	f := &fakeExec{replies: map[string]string{"env-ofz geo": "GEO_TLS_CERT=/etc/tls/tls.crt"}}
 	said := captureStderr(t)
 	projectWorkloadEnv(f, "geo", envPolicy{}, parseNoMount(""))
 	out := said()
@@ -284,8 +284,8 @@ func TestProjectWorkloadEnvWithNoMountBringsNothing(t *testing.T) {
 			t.Errorf("files-of asked under --no-mount: %v", f.asked)
 		}
 	}
-	if os.Getenv("PLUG_TEST_TLS") != "/etc/tls/tls.crt" {
-		t.Errorf("PLUG_TEST_TLS = %q, want the pod's path", os.Getenv("PLUG_TEST_TLS"))
+	if os.Getenv("GEO_TLS_CERT") != "/etc/tls/tls.crt" {
+		t.Errorf("GEO_TLS_CERT = %q, want the pod's path", os.Getenv("GEO_TLS_CERT"))
 	}
 	if strings.Count(out, "--no-mount: nothing it mounts is brought over") != 1 {
 		t.Errorf("said %q", out)
@@ -296,15 +296,15 @@ func TestProjectWorkloadEnvWithNoMountBringsNothing(t *testing.T) {
 // nothing lands on this disk, and the variables keep the pod's paths.
 func TestProjectWorkloadEnvCopiesNothingWithoutAShare(t *testing.T) {
 	tmp := sandboxTemp(t)
-	t.Setenv("PLUG_TEST_TLS", "")
+	t.Setenv("GEO_TLS_CERT", "")
 	f := &fakeExec{replies: map[string]string{
-		"env-ofz geo": "PLUG_TEST_TLS=/etc/tls/tls.crt",
+		"env-ofz geo": "GEO_TLS_CERT=/etc/tls/tls.crt",
 	}}
 	said := captureStderr(t)
 	projectWorkloadEnv(f, "geo", envPolicy{}, mountPolicy{})
 	out := said()
-	if got := os.Getenv("PLUG_TEST_TLS"); got != "/etc/tls/tls.crt" {
-		t.Errorf("PLUG_TEST_TLS = %q, want the pod's path", got)
+	if got := os.Getenv("GEO_TLS_CERT"); got != "/etc/tls/tls.crt" {
+		t.Errorf("GEO_TLS_CERT = %q, want the pod's path", got)
 	}
 	for _, cmd := range f.asked {
 		if strings.HasPrefix(cmd, "files-of ") {

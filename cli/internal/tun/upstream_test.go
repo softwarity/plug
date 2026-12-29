@@ -12,7 +12,7 @@ func up(addr string, metric uint32) dnsCandidate {
 
 // The first server is where every relayed query goes, so the order is the whole
 // answer. The OS ranks interfaces by metric; on a laptop with a corporate VPN
-// up, the low-metric one is the VPN's resolver — the only one that knows the
+// up, the low-metric one is the VPN's resolver - the only one that knows the
 // internal names plug is being asked about.
 func TestTheOSPreferredInterfaceComesFirst(t *testing.T) {
 	got, _ := pickUpstreamsTraced([]dnsCandidate{
@@ -27,14 +27,14 @@ func TestTheOSPreferredInterfaceComesFirst(t *testing.T) {
 }
 
 // The one entry that must never survive. Forwarding to ourselves is not an
-// error that surfaces — the query comes back in and is forwarded again, for
+// error that surfaces - the query comes back in and is forwarded again, for
 // ever, on the resolver the whole machine is using.
 func TestOurOwnResolverIsNeverAnUpstream(t *testing.T) {
 	mine := dnsCandidate{addr: "198.18.0.53", metric: 1, up: true, own: true}
 	got, _ := pickUpstreamsTraced([]dnsCandidate{mine, up("192.168.1.1", 35)})
 	for _, g := range got {
 		if g == "198.18.0.53" {
-			t.Fatal("plug would forward its own queries to itself — an unbounded loop")
+			t.Fatal("plug would forward its own queries to itself - an unbounded loop")
 		}
 	}
 	if len(got) != 1 || got[0] != "192.168.1.1" {
@@ -43,7 +43,7 @@ func TestOurOwnResolverIsNeverAnUpstream(t *testing.T) {
 }
 
 // Belt and braces for the same loop: an address in plug's own range that the OS
-// reported on some OTHER adapter is still plug — a leftover from a crashed run,
+// reported on some OTHER adapter is still plug - a leftover from a crashed run,
 // or a second instance. It cannot answer for anything real either way.
 func TestAnyAddressInPlugsRangeIsRefused(t *testing.T) {
 	for _, addr := range []string{"198.18.0.53", "198.18.7.53", "198.19.255.254"} {
@@ -52,7 +52,7 @@ func TestAnyAddressInPlugsRangeIsRefused(t *testing.T) {
 			t.Errorf("with %s offered, pickUpstreamsTraced = %v, want only 1.1.1.1", addr, got)
 		}
 	}
-	// And the neighbouring ranges are NOT ours — refusing them would throw away
+	// And the neighbouring ranges are NOT ours - refusing them would throw away
 	// a perfectly good resolver.
 	for _, addr := range []string{"198.17.255.255", "198.20.0.1"} {
 		if inFakeRange(addr) {
@@ -118,7 +118,7 @@ func TestNothingUsableYieldsNothing(t *testing.T) {
 	}
 }
 
-// The machine's nameservers are not a startup fact — a VPN coming up or going
+// The machine's nameservers are not a startup fact - a VPN coming up or going
 // down replaces them mid-session. Captured once, plug kept forwarding to a
 // resolver that had gone away, or missed the one that had just appeared, until
 // the session was restarted. The list must therefore be replaceable, and every
@@ -134,7 +134,7 @@ func TestUpstreamServersCanBeReplacedMidSession(t *testing.T) {
 		t.Errorf("primary = %q after set, want the new server", got)
 	}
 	// And back down, to nothing at all: the public fallback, which the caller
-	// announces — never an empty list that would panic on the next lookup.
+	// announces - never an empty list that would panic on the next lookup.
 	u.set(nil)
 	if got := u.primary(); got != "8.8.8.8:53" {
 		t.Errorf("primary = %q with no server, want the announced public fallback", got)
@@ -153,7 +153,7 @@ func TestUpstreamSameIgnoresNoOpRefreshes(t *testing.T) {
 		t.Error("the same servers written with their port must read as unchanged")
 	}
 	if u.same([]string{"1.1.1.1", "192.168.1.1"}) {
-		t.Error("ORDER matters — the first is the one every query goes to")
+		t.Error("ORDER matters - the first is the one every query goes to")
 	}
 	if u.same([]string{"192.168.1.1"}) {
 		t.Error("a shorter list is a different list")
@@ -194,7 +194,7 @@ func TestTheAOfADottedNameFollowsSetAndScope(t *testing.T) {
 
 // The watcher itself is exercised in fakevpn_test.go, against the real goroutine
 // and ticker. What belongs here is the decision it rests on: two readings that
-// mean the same thing must not count as a change, whatever their spelling — a
+// mean the same thing must not count as a change, whatever their spelling - a
 // watcher that thought they differed would log, and re-publish, every tick for
 // the life of a session.
 func TestASameSpelledDifferentlyIsNotAChange(t *testing.T) {
@@ -214,7 +214,7 @@ func TestASameSpelledDifferentlyIsNotAChange(t *testing.T) {
 // systemServers guards the one platform where plug reads the machine's resolvers
 // from a key it also WRITES: macOS. The read comes back holding our own address
 // on every tick after our own write, and adopting it would point the relay at the
-// stub that is doing the relaying — a loop that answers nothing and logs nothing.
+// stub that is doing the relaying - a loop that answers nothing and logs nothing.
 func TestSystemServersNeverAdoptsUsOrAnotherPlug(t *testing.T) {
 	const own = "198.18.0.53"
 	for _, tc := range []struct {
@@ -259,7 +259,7 @@ func TestAnAllFilteredReadChangesNothing(t *testing.T) {
 	}
 }
 
-// doctor must report what the datapath IS using, not what the system says now —
+// doctor must report what the datapath IS using, not what the system says now -
 // those two answers diverge exactly when it matters (a capture that went stale
 // after a VPN moved looks perfectly healthy if you re-ask the system).
 func TestPublishedUpstreamsRoundTrip(t *testing.T) {
@@ -291,7 +291,7 @@ func TestPublishedUpstreamsRoundTrip(t *testing.T) {
 // before moving on: three dead servers, three timeouts, on every SRV/MX/PTR
 // lookup once the real resolver goes quiet.
 //
-// They are dropped — and REPORTED. Dropping them declares an address family
+// They are dropped - and REPORTED. Dropping them declares an address family
 // "not a resolver", which will be wrong on some network one day; the trace is
 // what makes that discoverable instead of silent.
 func TestSiteLocalV6IsDroppedAndReported(t *testing.T) {
@@ -320,12 +320,12 @@ func TestRealIPv6ResolversAreKept(t *testing.T) {
 		t.Errorf("upstreams = %v, want both IPv6 resolvers kept", got)
 	}
 	if len(dropped) != 0 {
-		t.Errorf("dropped = %v, want nothing — neither is site-local", dropped)
+		t.Errorf("dropped = %v, want nothing - neither is site-local", dropped)
 	}
 }
 
 // The boundary of fec0::/10 itself: fec0 through feff is in, fe80 (link-local)
-// is not — and link-local must not be silently swept in with it.
+// is not - and link-local must not be silently swept in with it.
 func TestTheSiteLocalBoundaryIsExact(t *testing.T) {
 	for _, in := range []string{"fec0::1", "fedc::1", "feff::1"} {
 		if !siteLocalV6(in) {

@@ -1,14 +1,14 @@
 package main
 
-// plug update — walk plug's distribution chain upstream. The agent's image IS
+// plug update - walk plug's distribution chain upstream. The agent's image IS
 // the distribution point (the CLI installs FROM the agent), so an update is two
 // hops: ask the agent to refresh ITSELF from its registry (each backend knows
-// how — k8s rolls its Deployment, Swarm re-resolves its service tag, a plain
+// how - k8s rolls its Deployment, Swarm re-resolves its service tag, a plain
 // container pulls and hands back the recreate command), then refresh THIS
 // launcher from the now-current agent and re-apply the privileged grant
 // (setuid/caps). On Windows nothing extra is needed: the datapath service
 // starts on demand from the same plug.exe, so the next session simply runs the
-// new binary — the service-vs-launcher version gap, closed.
+// new binary - the service-vs-launcher version gap, closed.
 //
 // Live sessions ride it out by design: when the agent rolls, every transport
 // reconnects and re-arms its -s forwards (the self-heal path) on the new agent.
@@ -23,9 +23,6 @@ import (
 	"runtime"
 	"strings"
 	"time"
-
-	"github.com/softwarity/plug/cli/internal/tun"
-	"github.com/softwarity/plug/cli/internal/tunnel"
 )
 
 func cmdUpdate(args []string) {
@@ -46,8 +43,8 @@ func cmdUpdate(args []string) {
 			port = flagValue(args, &i)
 		default:
 			// The one positional: which tag the deployment should carry from now
-			// on. `tag` means the newest release; anything else is a tag name —
-			// latest, main, feat-09 — and the agent checks it exists before
+			// on. `tag` means the newest release; anything else is a tag name -
+			// latest, main, feat-09 - and the agent checks it exists before
 			// repointing anything.
 			if strings.HasPrefix(args[i], "-") || want != "" {
 				fatal("usage: plug update [-p profile] [<tag>|tag|latest] [--force]")
@@ -70,8 +67,8 @@ func cmdUpdate(args []string) {
 
 	// An agent from before this existed runs `self-update <tag>` as a plain
 	// self-update: it ignores the word and refreshes along the tag it already
-	// carries. That is the worst possible outcome — the channel silently does
-	// not change while the command reports success — so refuse on the version
+	// carries. That is the worst possible outcome - the channel silently does
+	// not change while the command reports success - so refuse on the version
 	// rather than let it happen.
 	if want != "" {
 		if versionBefore(before, 2, 5) {
@@ -79,7 +76,7 @@ func cmdUpdate(args []string) {
 			if profile != "" {
 				how = "plug -p " + profile + " update"
 			}
-			fatal("switching the channel needs an agent ≥ 2.5 — this cluster runs v%s, which would ignore\n"+
+			fatal("switching the channel needs an agent ≥ 2.5 - this cluster runs v%s, which would ignore\n"+
 				"      %q and just refresh itself. Bring it up first: %s", before, want, how)
 		}
 		info("switching this cluster to %s", updateTargetWord(want))
@@ -102,36 +99,36 @@ func cmdUpdate(args []string) {
 			// rollout landed, on the build the tag already named.
 			info("agent restarted on the same build, v%s: its tag names what it already ran", shortVersion(after))
 		case want != "":
-			// Switching channels does not have to change the version — `latest`
+			// Switching channels does not have to change the version - `latest`
 			// and the newest release routinely name the same build. The image
 			// moved either way, which is what was asked for; only say where to
 			// look if the rollout is what has not landed.
-			info("agent is on %s, still v%s — expected if that tag names the same build; "+
+			info("agent is on %s, still v%s - expected if that tag names the same build; "+
 				"otherwise the rollout has not landed yet (docker service ps <service> / "+
 				"kubectl rollout status deployment/<name>)", updateTargetWord(want), after)
 		default:
 			// The agent named the image it moved to before rolling, so a version
 			// that has not changed is no longer "maybe a pin": the rollout itself
 			// is stuck or slow. Point at where that is visible.
-			info("agent still v%s after 90s — the rollout has not landed yet. Check it cluster-side "+
+			info("agent still v%s after 90s - the rollout has not landed yet. Check it cluster-side "+
 				"(docker service ps <service> / kubectl rollout status deployment/<name>): a pull that "+
 				"cannot reach the registry, or a task that keeps restarting, both look like this.", before)
 		}
 	case "current", "pulled":
 		info("agent: %s", verdict)
 	default:
-		// Two updates racing is already serialized cluster-side — Swarm's
+		// Two updates racing is already serialized cluster-side - Swarm's
 		// service update carries the spec's version index (compare-and-swap),
 		// so the loser gets "out of sequence". Say what that means instead of
 		// relaying the rpc noise: someone else's update won, and won cleanly.
 		if strings.Contains(verdict, "out of sequence") {
-			fatal("another update reached the cluster first — let it finish, then check: plug version -p <profile>")
+			fatal("another update reached the cluster first - let it finish, then check: plug version -p <profile>")
 		}
 		if strings.Contains(verdict, "unknown command") || strings.Contains(verdict, "not found") {
-			// A pre-2.3 agent can't refresh itself — but it CAN still serve its
+			// A pre-2.3 agent can't refresh itself - but it CAN still serve its
 			// binaries, so the launcher hop below stays worth doing (align on
 			// what this cluster runs today).
-			info("the agent (v%s) predates self-update (needs plug ≥ 2.3) — redeploy the softwarity/plug image once; plug update takes over from there", before)
+			info("the agent (v%s) predates self-update (needs plug ≥ 2.3) - redeploy the softwarity/plug image once; plug update takes over from there", before)
 		} else {
 			fatal("agent: %s", strings.TrimPrefix(verdict, "error: "))
 		}
@@ -148,7 +145,7 @@ func cmdUpdate(args []string) {
 
 // reportDatapathLag says what the update does NOT change: a running datapath
 // keeps the core it started with, for its whole life. It is not a problem to
-// fix — nothing is broken, and it will pick the new core up by itself — but
+// fix - nothing is broken, and it will pick the new core up by itself - but
 // staying silent is how someone updates, sees no difference, and starts
 // hunting. `plug down` is deliberately not offered here: it would leave those
 // sessions without a datapath, which is worse than waiting.
@@ -164,7 +161,7 @@ func reportDatapathLag() {
 }
 
 // datapathLagMessage is the wording, separated from the counting so it can be
-// tested — and so the one rule that matters can be asserted: it must never send
+// tested - and so the one rule that matters can be asserted: it must never send
 // anyone to `plug down`. That command strands the very sessions it would be
 // asking about, and advising it as an update step is the mistake this whole
 // change exists to undo.
@@ -173,24 +170,24 @@ func datapathLagMessage(sessions int) string {
 		return "" // nothing running: the next launch starts fresh on the new core
 	}
 	return fmt.Sprintf("%d plug session(s) are running: their datapath keeps the core it started with.\n"+
-		"      Close them ALL and it stops on its own ~30s later — the next launch uses what the agent now serves.", sessions)
+		"      Close them ALL and it stops on its own ~30s later - the next launch uses what the agent now serves.", sessions)
 }
 
 // downStrandsSessions is what `plug down` must say BEFORE killing the daemon:
-// the sessions keep running while the ground disappears under them — their
+// the sessions keep running while the ground disappears under them - their
 // connections drop, cluster names stop resolving, and nothing restarts them.
 // Empty when there is nothing to strand.
 func downStrandsSessions(sessions int) string {
 	if sessions == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%d plug session(s) are running — they lose their datapath and must be relaunched.\n"+
+	return fmt.Sprintf("%d plug session(s) are running - they lose their datapath and must be relaunched.\n"+
 		"      To pick up a new core instead, just close them: the daemon stops by itself ~30s later.", sessions)
 }
 
 // fetchWithRetry runs fetch up to attempts times, pausing delay(n) between
 // tries, and returns the last error if none succeed. The fetch is injected so
-// the policy can be tested without a cluster — how many tries, and that a late
+// the policy can be tested without a cluster - how many tries, and that a late
 // success still counts.
 //
 // Deliberately NOT inside getDownload: everywhere else, a failed download has a
@@ -221,7 +218,7 @@ func updateWord(s string) string {
 
 // updateTarget resolves WHICH cluster to update: -H directly, -p by name, or
 // the sole profile. Several profiles → name one (an update is a mutation; never
-// guess the target). No wizard here — update meets existing clusters only.
+// guess the target). No wizard here - update meets existing clusters only.
 func updateTarget(profile, host, port string) (config, string) {
 	if host != "" {
 		p := port
@@ -235,12 +232,12 @@ func updateTarget(profile, host, port string) (config, string) {
 		names := listProfiles()
 		switch len(names) {
 		case 0:
-			fatal("no profile configured — install from a cluster first, or: plug update -H <host>")
+			fatal("no profile configured - install from a cluster first, or: plug update -H <host>")
 		case 1:
 			name = names[0]
 			info("using profile %q", name)
 		default:
-			fatal("several profiles (%s) — pick the cluster to update: plug update -p <name>", strings.Join(names, ", "))
+			fatal("several profiles (%s) - pick the cluster to update: plug update -p <name>", strings.Join(names, ", "))
 		}
 	}
 	cfg, err := readProfileSoft(name)
@@ -256,7 +253,7 @@ func updateTarget(profile, host, port string) (config, string) {
 // clientSideUpdate is `plug update`'s fast path: ask the agent WHICH image it
 // carries (info), resolve the target against that image's own registry from
 // THIS machine, and hand the agent an already checked tag to APPLY. The lookup
-// is the same either way — what changes is where it runs from: the agent's
+// is the same either way - what changes is where it runs from: the agent's
 // leaves the cluster through the Docker Desktop VM, whose DNS follows the
 // plugged workstation's (measured: ~31s per registry round-trip); this
 // process's rides the stub straight to the saved upstream (~1s).
@@ -266,9 +263,9 @@ func updateTarget(profile, host, port string) (config, string) {
 // cluster can reach, a moving tag whose currentness is a digest question only
 // the cluster can answer, or an agent from before `apply` existed.
 func clientSideUpdate(cfg config, before, want string, force bool) string {
-	tr, err := tunnel.Dial(cfg.host, cfg.port, sshUser, cfg.authKeys(), tun.SharedKnownHosts(), nil)
+	tr, err := dialVerbs(cfg.host, cfg.port, cfg.authKeys())
 	if err != nil {
-		fatal("tunnel user: %v — the agent image may be too old; redeploy softwarity/plug", err)
+		fatal("cannot reach the agent to update it: %v", explainRefusal(cfg, err))
 	}
 	defer tr.Close()
 	out, err := tr.Exec("info")
@@ -287,7 +284,7 @@ func clientSideUpdate(cfg config, before, want string, force bool) string {
 	host, repo, _ := parseImageRef(img)
 	tags, err := registryTags(host, repo)
 	if err != nil {
-		info("cannot list %s from this machine (%v) — asking the agent to do the lookup", repo, err)
+		info("cannot list %s from this machine (%v) - asking the agent to do the lookup", repo, err)
 		return ""
 	}
 	apply, current, errMsg, delegate := decideClient(img, before, want, tags)
@@ -308,7 +305,7 @@ func clientSideUpdate(cfg config, before, want string, force bool) string {
 		fatal("asking the agent: %v", err)
 	}
 	if strings.Contains(verdict, "usage: self-update") {
-		return "" // an agent from before `apply` — let it do its own lookup
+		return "" // an agent from before `apply` - let it do its own lookup
 	}
 	if strings.Contains(verdict, "rollback is refused") {
 		// The agent's wording names its own verb; say it in this command's.
@@ -321,9 +318,9 @@ func clientSideUpdate(cfg config, before, want string, force bool) string {
 // askSelfUpdate runs the agent's self-update verb over the tunnel user and
 // returns its one-line verdict.
 func askSelfUpdate(cfg config, want string) string {
-	tr, err := tunnel.Dial(cfg.host, cfg.port, sshUser, cfg.authKeys(), tun.SharedKnownHosts(), nil)
+	tr, err := dialVerbs(cfg.host, cfg.port, cfg.authKeys())
 	if err != nil {
-		fatal("tunnel user: %v — the agent image may be too old; redeploy softwarity/plug", err)
+		fatal("cannot reach the agent to update it: %v", explainRefusal(cfg, err))
 	}
 	defer tr.Close()
 	info("asking the agent to refresh itself (a registry pull can take a minute)…")
@@ -336,7 +333,7 @@ func askSelfUpdate(cfg config, want string) string {
 		fatal("asking the agent: %v", err)
 	}
 	if out == "" {
-		fatal("no answer from the agent — it may predate self-update (needs plug ≥ 2.3): redeploy the softwarity/plug image once")
+		fatal("no answer from the agent - it may predate self-update (needs plug ≥ 2.3): redeploy the softwarity/plug image once")
 	}
 	return out
 }
@@ -350,7 +347,7 @@ var agentRollPoll = 3 * time.Second // a var only so a test does not sit through
 
 // waitNewVersion polls the agent version while its redeploy rolls, and returns
 // the first version that differs from before (early exit), or before after the
-// timeout — the caller words that case honestly (already newest, or a pinned
+// timeout - the caller words that case honestly (already newest, or a pinned
 // tag: the poll cannot tell those apart, only the registry knows).
 //
 // restarted reports the other early exit: a NEW instance (a host key other
@@ -364,7 +361,7 @@ func waitNewVersion(cfg config, before, beforeKey string) (after string, restart
 		time.Sleep(agentRollPoll)
 		v, key, err := agentVersionAndKey(cfg)
 		if err != nil {
-			continue // mid-roll — keep waiting
+			continue // mid-roll - keep waiting
 		}
 		if v != before {
 			return v, false
@@ -376,13 +373,13 @@ func waitNewVersion(cfg config, before, beforeKey string) (after string, restart
 	return before, false
 }
 
-// updateLauncher refreshes THIS binary to the agent's exact build — in EVERY
+// updateLauncher refreshes THIS binary to the agent's exact build - in EVERY
 // direction. The cluster has always been the truth for the cores (each session
-// runs the agent's version, older included — `plug update 2.3.0` documents the
+// runs the agent's version, older included - `plug update 2.3.0` documents the
 // downgrade), and the launcher now honours the same contract instead of the
 // opposite one. The old policy refused dev builds and refused downward moves;
 // for anyone whose cluster follows the main channel that froze the launcher for
-// good — every other component moved while `plug update` politely declined —
+// good - every other component moved while `plug update` politely declined -
 // and wanting an earlier version is a legitimate thing to test, not a mistake
 // to be protected from. This is an explicit command: it says which way it went,
 // and running it against a newer cluster is the equally explicit way back.
@@ -510,7 +507,7 @@ var launcherAnswersVersion = func(self string) string {
 
 // launcherFollow is the whole policy, pure so it is testable: does `plug
 // update` replace this binary with the agent's, and what does it say either
-// way. One rule — the launcher matches the agent it was just asked to update,
+// way. One rule - the launcher matches the agent it was just asked to update,
 // exactly, dev builds and downgrades included. The only refusal left is
 // "nothing to do".
 func launcherFollow(local, remote string) (replace bool, why string) {
@@ -518,14 +515,14 @@ func launcherFollow(local, remote string) (replace bool, why string) {
 		return false, fmt.Sprintf("launcher already matches the agent (%s)", shortVersion(local))
 	}
 	if releaseLess(remote, local) {
-		return true, fmt.Sprintf("following this cluster DOWN: launcher v%s → v%s — its agent is the reference; "+
+		return true, fmt.Sprintf("following this cluster DOWN: launcher v%s → v%s - its agent is the reference; "+
 			"update against a newer cluster to move back up", local, remote)
 	}
 	return true, fmt.Sprintf("following this cluster: launcher %s → %s", shortVersion(local), shortVersion(remote))
 }
 
 // replaceBinary swaps target for data without ever leaving the path empty.
-// Unix: rename over it — atomic, and allowed even when the current file is the
+// Unix: rename over it - atomic, and allowed even when the current file is the
 // root-owned setuid helper (renaming needs the DIRECTORY, which is ours).
 // Windows: the running exe can't be overwritten but CAN be renamed aside, so
 // park it as .old, slot the new one in, roll back if that fails.
@@ -537,12 +534,18 @@ func launcherFollow(local, remote string) (replace bool, why string) {
 // it first means the inode that arrives at the destination is the one we wrote,
 // already privileged, and there is no in-between to race.
 //
+// And grant is handed the FILE, still open, not its name. The temporary name
+// lives in that same directory for as long as the bytes take to write, and a
+// file moved over it in that time would have received the chown and the setuid
+// bit meant for ours: a grant by path is the same window, one step earlier. On
+// the descriptor the privilege can only land on the bytes written here.
+//
 // replaceBinary is the var the product calls, replaceBinaryFile the body: a
 // seam, so the test of the replacement policy can watch whether the launcher is
 // replaced without an installer running. Never reassigned outside tests.
 var replaceBinary = replaceBinaryFile
 
-func replaceBinaryFile(target string, data []byte, grant func(string)) error {
+func replaceBinaryFile(target string, data []byte, grant func(*os.File)) error {
 	dir := filepath.Dir(target)
 	tmp, err := os.CreateTemp(dir, ".plug-update-*")
 	if err != nil {
@@ -554,11 +557,11 @@ func replaceBinaryFile(target string, data []byte, grant func(string)) error {
 		return err
 	}
 	tmp.Chmod(0o755)
+	if grant != nil {
+		grant(tmp)
+	}
 	if err := tmp.Close(); err != nil {
 		return err
-	}
-	if grant != nil {
-		grant(tmp.Name())
 	}
 	if runtime.GOOS != "windows" {
 		return os.Rename(tmp.Name(), target)
@@ -569,16 +572,18 @@ func replaceBinaryFile(target string, data []byte, grant func(string)) error {
 		return err
 	}
 	if err := os.Rename(tmp.Name(), target); err != nil {
-		_ = os.Rename(old, target) // roll back — never leave no binary at all
+		_ = os.Rename(old, target) // roll back - never leave no binary at all
 		return err
 	}
 	_ = os.Remove(old) // best-effort: still locked while this process runs
 	return nil
 }
 
-// regrantPrivilege re-applies what the install granted, on the file at path,
-// which is the NEW binary before it is moved into place (see replaceBinary): a
-// fresh file has none of it. One sudo on unix (prompted only when a terminal
+// regrantPrivilege re-applies what the install granted, on f, which is the NEW
+// binary, still open, before it is moved into place (see replaceBinary): a
+// fresh file has none of it. Where plug can grant it itself (macOS, already
+// root) it does so on the descriptor; sudo is another process and can only be
+// given the name. One sudo on unix (prompted only when a terminal
 // is there to answer); on Windows there is nothing to re-grant: the service's
 // binPath still points at this exe, and the service starts on demand, so the
 // next session runs the new binary.
@@ -588,17 +593,18 @@ func replaceBinaryFile(target string, data []byte, grant func(string)) error {
 // apostrophe closed the quote and the rest ran as root. Nothing here needs a
 // shell, so there is none, and the path travels as one argv element that no
 // quoting can split.
-func regrantPrivilege(path string) {
+func regrantPrivilege(f *os.File) {
+	path := f.Name()
 	switch runtime.GOOS {
 	case "windows":
-		info("the datapath service starts on demand — new sessions run the new binary (current ones keep the old until they end)")
+		info("the datapath service starts on demand - new sessions run the new binary (current ones keep the old until they end)")
 		return
 	case "darwin":
 		// Already root: plug is setuid on macOS, so `plug update` runs with euid 0
 		// and can do this itself. No sudo prompt, and nothing that takes a path
 		// through another process while we are not looking.
 		if os.Geteuid() == 0 {
-			if os.Chown(path, 0, 0) == nil && os.Chmod(path, 0o755|os.ModeSetuid) == nil {
+			if f.Chown(0, 0) == nil && f.Chmod(0o755|os.ModeSetuid) == nil {
 				return
 			}
 		}
@@ -627,7 +633,7 @@ func runSudo(args ...string) bool {
 }
 
 // updateTargetWord renders the requested target for the one line printed before
-// the agent is asked — "the newest release" reads as an intent, where the bare
+// the agent is asked - "the newest release" reads as an intent, where the bare
 // word `tag` would read as a tag literally named that.
 func updateTargetWord(want string) string {
 	if want == "tag" {
