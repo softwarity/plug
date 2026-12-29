@@ -1,14 +1,14 @@
 # Per-leg agents deployed from a PUBLISHED RELEASE, for the update cells of the
 # e2e (k8s family). 2.4.1 is the oldest agent that can retarget itself, so it is
 # the only meaningful starting point: `plug update` against it must reach the
-# newest release published, and here the retarget is APPLIED — k8sSelfUpdate
+# newest release published, and here the retarget is APPLIED - k8sSelfUpdate
 # patches the Deployment's image and the rollout makes the jump observable as a
 # version change.
 #
 # ONE NAMESPACE PER AGENT, on purpose. k8sSelfUpdate finds the deployment to
 # patch with `labelSelector=app=plug` and takes Items[0]; two plug Deployments
 # sharing a namespace would make it patch whichever came back first. A namespace
-# each keeps every agent pointed at itself — and the agent reads its own
+# each keeps every agent pointed at itself - and the agent reads its own
 # namespace from its service-account token, so nothing has to be told.
 #
 # The image is the PREVIOUS published release, resolved when the cluster is

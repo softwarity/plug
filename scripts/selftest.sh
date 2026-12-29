@@ -36,7 +36,7 @@ rm -f "plug$ext" out.txt
 echo "=== build plug ==="
 go build -o "plug$ext" .
 
-# Windows: WinTUN needs its DLL next to the binary (extract via PowerShell — the
+# Windows: WinTUN needs its DLL next to the binary (extract via PowerShell - the
 # runner's git-bash has no unzip).
 if [ "$os" = Windows ]; then
   # -f, so a 404 fails here instead of writing an HTML error page into the zip
@@ -60,8 +60,8 @@ if [ "$os" = Windows ]; then
 fi
 
 # The fake-VPN probe (opt-in, see tun.SelfTest): fabricate what a VPN does to
-# this machine — an extra address carrying a resolver that knows a name nothing
-# else knows, announced through the very door plug reads from on this OS — and
+# this machine - an extra address carrying a resolver that knows a name nothing
+# else knows, announced through the very door plug reads from on this OS - and
 # assert plug follows it, and follows it back down. Set PLUG_SELFTEST_VPN=0 to
 # skip it. Passed through `env` because sudo resets the environment.
 echo "=== plug selftest ($label) ==="
@@ -83,7 +83,7 @@ fi
 mkdir -p plat
 printf '%s' "$result" > "plat/selftest-$label.txt"
 
-line="### TUN selftest — $label $mark"
+line="### TUN selftest - $label $mark"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "$line" >> "$GITHUB_STEP_SUMMARY"; else echo "$line"; fi
 
 [ "$result" = PASS ]

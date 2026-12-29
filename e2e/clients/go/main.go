@@ -4,7 +4,7 @@
 // Every protocol just connects to <host:port> by name and lets the driver do its
 // thing: no proxy, no hook, no config. plug captures at the IP layer through its
 // userspace TUN, so the app's socket is never touched and each driver reaches the
-// cluster service by name uniformly. Prints "E2E-OK <proto> — …" and exits 0 on
+// cluster service by name uniformly. Prints "E2E-OK <proto> - …" and exits 0 on
 // success.
 package main
 
@@ -37,7 +37,7 @@ func die(format string, a ...any) {
 	os.Exit(1)
 }
 func ok(proto, detail string) {
-	fmt.Printf("E2E-OK %s — %s\n", proto, detail)
+	fmt.Printf("E2E-OK %s - %s\n", proto, detail)
 	os.Exit(0)
 }
 
@@ -105,7 +105,7 @@ func doHTTP(target string) {
 }
 
 // doWebSocket opens a ws:// connection BY NAME, sends a text frame and asserts the
-// echo server returns it verbatim — exercising HTTP Upgrade + a bidirectional
+// echo server returns it verbatim - exercising HTTP Upgrade + a bidirectional
 // frame round-trip through plug's TUN.
 func doWebSocket(target string) {
 	url := "ws://" + target + "/"
@@ -197,7 +197,7 @@ func doAMQP(target string) {
 			return err
 		}
 		defer ch.Close()
-		// "plug-e2e" is pre-declared by the broker's definitions.json — clients
+		// "plug-e2e" is pre-declared by the broker's definitions.json - clients
 		// don't declare at runtime (RabbitMQ 4 rejects some runtime declares).
 		if err := ch.PublishWithContext(context.Background(), "", "plug-e2e", false, false,
 			amqp.Publishing{Body: []byte("ping")}); err != nil {
@@ -223,7 +223,7 @@ func doMQTT(target string) {
 	recv := make(chan string, 1)
 	// AutoReconnect + ConnectRetry: the first flow of a session can drop while the
 	// datapath settles (seen once on the Windows service path: connect token OK,
-	// then "not Connected" at subscribe) — let paho re-dial instead of dying.
+	// then "not Connected" at subscribe) - let paho re-dial instead of dying.
 	opts := mqtt.NewClientOptions().AddBroker("tcp://" + target).
 		SetClientID("plug-e2e-go").SetConnectTimeout(5 * time.Second).
 		SetAutoReconnect(true).SetConnectRetry(true).SetConnectRetryInterval(time.Second)
@@ -262,7 +262,7 @@ func doMQTT(target string) {
 }
 
 func doGRPC(target string) {
-	// Plain HTTP/2 to <host:port> by name — plug captures it at the IP layer, no
+	// Plain HTTP/2 to <host:port> by name - plug captures it at the IP layer, no
 	// proxy involved.
 	conn, err := grpc.NewClient(target,
 		grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithNoProxy())
@@ -291,7 +291,7 @@ func doGRPC(target string) {
 }
 
 // doDNS proves the resolver still answers questions that are not addresses.
-// plug used to reply NODATA to every SRV, MX, PTR and TXT — and on macOS its
+// plug used to reply NODATA to every SRV, MX, PTR and TXT - and on macOS its
 // stub is the resolver for the WHOLE machine while a session runs, so that broke
 // AD clients, mongodb+srv:// URIs and Consul host-wide. Invoked as
 // `eclient dns mx:google.com` or `eclient dns srv:_sip._udp.sip.voice.google.com`.
@@ -299,7 +299,7 @@ func doGRPC(target string) {
 // Only ONE outcome fails: a not-found. NODATA is what the bug looked like from a
 // client, and nothing but plug can produce it for a name that plainly has these
 // records. A transport error (SERVFAIL, timeout, a CI runner with no route out)
-// is reported and passed over — it says nothing either way, and failing on it
+// is reported and passed over - it says nothing either way, and failing on it
 // would make the cell depend on somebody else's network.
 func doDNS(target string) {
 	kind, name, found := strings.Cut(target, ":")
@@ -328,9 +328,9 @@ func doDNS(target string) {
 	case n > 0:
 		ok("dns", fmt.Sprintf("%s %s → %d record(s) relayed to the upstream", kind, name, n))
 	case errors.As(err, &dnsErr) && dnsErr.IsNotFound:
-		die("dns: %s %s came back empty — the non-A relay is not working (this is the NODATA bug)", kind, name)
+		die("dns: %s %s came back empty - the non-A relay is not working (this is the NODATA bug)", kind, name)
 	case err != nil:
-		ok("dns", fmt.Sprintf("%s %s — upstream unreachable (%v); not a verdict, skipped", kind, name, err))
+		ok("dns", fmt.Sprintf("%s %s - upstream unreachable (%v); not a verdict, skipped", kind, name, err))
 	default:
 		die("dns: %s %s returned no records and no error", kind, name)
 	}

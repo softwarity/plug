@@ -137,7 +137,7 @@ def do_amqp(target):
         conn = pika.BlockingConnection(params)
         try:
             ch = conn.channel()
-            # "plug-e2e" is pre-declared by the broker's definitions.json — no
+            # "plug-e2e" is pre-declared by the broker's definitions.json - no
             # runtime queue_declare (RabbitMQ 4 rejects some runtime declares).
             ch.basic_publish(exchange="", routing_key="plug-e2e", body=b"ping")
             time.sleep(0.2)

@@ -8,7 +8,7 @@
 #                          (NodePorts 3222[678], e2e/k8s.prev-agents.yaml)
 #   <tailnet-ip>:2229-2231 → the per-leg agents that admit by approval
 #                          (NodePorts 32229-32231, e2e/k8s.adm-agents.yaml)
-# Everything else (ClusterIP Services) stays cluster-internal — only the agent
+# Everything else (ClusterIP Services) stays cluster-internal - only the agent
 # can reach it, exactly like a real cluster.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4

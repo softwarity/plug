@@ -3,11 +3,11 @@
 # is old (from whenever they installed), while the cluster it talks to is NEW
 # (this branch). The old launcher must still probe the agent, download THIS
 # branch's core, and that core must find its cluster over the launcher→core env
-# channel — the exact inter-version compat a PLUG_CORE_* rename silently broke
+# channel - the exact inter-version compat a PLUG_CORE_* rename silently broke
 # once, and (on Linux) the ambient-caps privilege hand-off.
 #
 # The "old" launchers come from the published image (docker.io/softwarity/plug:
-# latest = the last green main — slides forward on its own, no pinned release).
+# latest = the last green main - slides forward on its own, no pinned release).
 # mac/win runners have no Docker, so the start-cluster job extracts every
 # OS/arch binary from that image into the "latest-launchers" artifact, which
 # this script reads from ./latest-launchers/.
@@ -33,10 +33,10 @@ case "$(uname -s)" in
     ;;
   MINGW*|MSYS*|CYGWIN*)
     L="./latest-launchers/plug-windows-amd64.exe"
-    # The versioned core looks for wintun.dll BESIDE the launcher — the installed
+    # The versioned core looks for wintun.dll BESIDE the launcher - the installed
     # plug already dropped one in %LOCALAPPDATA%\Programs\plug during the grid.
     cp "$(cygpath "$LOCALAPPDATA")/Programs/plug/wintun.dll" ./latest-launchers/ 2>/dev/null || true
-    # The datapath is the SYSTEM service, installed during the grid — no elevation
+    # The datapath is the SYSTEM service, installed during the grid - no elevation
     # needed here (a non-elevated launcher starts the service via its ACL).
     ;;
   *)
@@ -53,14 +53,14 @@ lver="$($L version)"
 echo "latest launcher ($(uname -s)/${arch:-amd64}): v$lver"
 
 # A running process is a named cluster member, so the launcher requires a -s.
-# One throwaway name+port per OS leg — the legs share the agent.
+# One throwaway name+port per OS leg - the legs share the agent.
 #
 # No version gate here on purpose. This used to skip cells for launchers too old
 # to carry the ambient-caps hand-off or to understand -s, keyed off the commit
 # revision in a "dev+<rev>" version. Releases stopped carrying that suffix in
 # 2.4.1, which silently turned both gates into "no": the Linux leg exited green
 # without testing anything, and mac/Windows ran without the -s they now require.
-# A guard that fails green is worse than the compatibility it was buying —
+# A guard that fails green is worse than the compatibility it was buying -
 # and plug keeps itself current (plug update, and plug doctor to see it).
 case "$(uname -s)" in
   Darwin)               cserve="-s compat-mac:18077:9" ;;
@@ -70,7 +70,7 @@ esac
 echo "naming this session $cserve"
 
 echo "=== old launcher → this branch's cluster (probe, download the new core, run) ==="
-# curl -sS: keep the body quiet but SHOW errors — a silent DNS/route failure is
+# curl -sS: keep the body quiet but SHOW errors - a silent DNS/route failure is
 # undiagnosable from the transcript. --max-time separates timeouts from refusals.
 # Retry the whole run a few times: on Windows the SYSTEM service has just been
 # started by this launcher, and the FIRST flow can land before its tunnel is
@@ -85,7 +85,7 @@ for attempt in 1 2 3 4; do
 done
 printf '%s\n' "$out" | tail -14 | sed 's/^/    /'
 if ! printf '%s' "$out" | grep -q '"url"'; then
-  echo "COMPAT FAIL — the latest launcher could not run this branch's core against the cluster" >&2
+  echo "COMPAT FAIL - the latest launcher could not run this branch's core against the cluster" >&2
   # The side that decides whether a flow is carried is the machine's datapath
   # daemon (macOS, Windows), not the session: a "connection refused" in the
   # session's output is its verdict, and only its log says why - an
@@ -102,4 +102,4 @@ if ! printf '%s' "$out" | grep -q '"url"'; then
   esac
   exit 1
 fi
-echo "compat OK — the latest launcher downloaded this branch's core and reached the cluster by name"
+echo "compat OK - the latest launcher downloaded this branch's core and reached the cluster by name"

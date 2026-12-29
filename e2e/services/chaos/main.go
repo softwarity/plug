@@ -2,7 +2,7 @@
 // all three families: GET :8095/restart-agent restarts the AGENT (a container
 // through the mounted docker.sock, or a pod through the Kubernetes API), so the
 // resilience cell can
-// reproduce "the agent died mid-session" and assert the whole recovery chain —
+// reproduce "the agent died mid-session" and assert the whole recovery chain -
 // keepalive detects the dead transport, the agent's boot-gc restores what was
 // parked, the reconnect re-arms -s and re-parks. The reply is sent BEFORE the
 // restart fires (async, after a beat): the caller reaches us THROUGH the very
@@ -107,11 +107,11 @@ func k8sNamespace() string {
 // agentNamespace says WHERE to look for the agent named svc.
 //
 // chaos answers in `default`, because that is where a session reaches it by
-// name — but the per-leg crash-test agents live one namespace each, so that
+// name - but the per-leg crash-test agents live one namespace each, so that
 // three OS legs crashing agents concurrently cannot tear down each other's
 // sessions. They keep the label `app: plug` (their own self-update looks for
 // it, and the update cells drive them), so they cannot be told apart by label:
-// the fixture naming is the mapping, and it is a fixture, so that is fair —
+// the fixture naming is the mapping, and it is a fixture, so that is fair -
 // res-agent-<leg> is deployed in plug-res-<leg>, adm-agent-<leg> in
 // plug-adm-<leg>. Anything else is looked for here, which is what the main
 // agent needs.
@@ -238,7 +238,7 @@ func docker(method, path string) (*http.Response, error) {
 	return c.Do(req)
 }
 
-// dockerBody is docker() with a JSON body — the exec API needs one, and the
+// dockerBody is docker() with a JSON body - the exec API needs one, and the
 // plain helper above deliberately has none.
 func dockerBody(method, path string, body any) (*http.Response, error) {
 	b, err := json.Marshal(body)
@@ -323,13 +323,13 @@ func agentID(svc string) (string, error) {
 
 func main() {
 	mux := http.NewServeMux()
-	// /resolve?name=X — what a WORKLOAD in this cluster gets when it looks the
+	// /resolve?name=X - what a WORKLOAD in this cluster gets when it looks the
 	// name up. Asked from in here rather than from the harness because that is
 	// the only place the answer means anything: the address callers cache and
 	// keep using is the cluster's, not the runner's.
 	//
 	// Go's resolver holds no cache of its own, so each call is a fresh question
-	// to the cluster's DNS — which is what makes "same address before and after"
+	// to the cluster's DNS - which is what makes "same address before and after"
 	// a statement about the cluster rather than about this process.
 	mux.HandleFunc("/resolve", func(w http.ResponseWriter, r *http.Request) {
 		name := r.URL.Query().Get("name")
@@ -374,7 +374,7 @@ func main() {
 			svc = "agent"
 		}
 		if onK8s() {
-			// The delete is scheduled inside, after the reply — same reason as below.
+			// The delete is scheduled inside, after the reply - same reason as below.
 			if err := k8sRestartAgent(svc); err != nil {
 				http.Error(w, err.Error(), 500)
 				return
@@ -387,7 +387,7 @@ func main() {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		fmt.Fprint(w, "restarting") // answer FIRST — the path back dies with the agent
+		fmt.Fprint(w, "restarting") // answer FIRST - the path back dies with the agent
 		go func() {
 			time.Sleep(500 * time.Millisecond) // let the reply drain through the tunnel
 			resp, err := docker("POST", "/containers/"+id+"/restart?t=0")
@@ -408,21 +408,21 @@ func main() {
 		}()
 	})
 	// /kill-sessions?svc=<agent> drops every SSH SESSION on an agent while
-	// leaving the agent itself running — the transport dies under live clients,
+	// leaving the agent itself running - the transport dies under live clients,
 	// their keepalive notices, they reconnect and re-provision their names.
 	//
 	// That is the reconnect nobody could produce until now, and the one that
 	// matters most: a laptop waking, a VPN switching, a Docker Desktop hiccup.
-	// /restart-agent cannot stand in for it — a restarted agent runs its boot gc,
+	// /restart-agent cannot stand in for it - a restarted agent runs its boot gc,
 	// which sweeps its own signposts, so the address is legitimately lost and
 	// the signpost REUSE (which keeps a Swarm VIP) never gets a chance to fire.
 	//
 	// sshd's listener is pid 1 and shows as "sshd: /usr/sbin/sshd … [listener]";
 	// each session is a separate "sshd-session:" process. Matching the latter
-	// leaves the former alone — the agent keeps accepting new connections
+	// leaves the former alone - the agent keeps accepting new connections
 	// throughout, which is exactly what makes this a transport blip and not an
 	// outage.
-	// /agent-state?svc=<agent> — WHY an agent is not answering, instead of the
+	// /agent-state?svc=<agent> - WHY an agent is not answering, instead of the
 	// cell reporting that it is not.
 	//
 	// The resilience cell restarts an agent by design and then waits for it. When
@@ -493,7 +493,7 @@ func main() {
 		}
 		if onK8s() {
 			// Exec into a pod needs SPDY/websocket, not the plain REST this
-			// service speaks. Say so plainly — the cell reports "not
+			// service speaks. Say so plainly - the cell reports "not
 			// measurable" rather than silently proving nothing.
 			http.Error(w, "kill-sessions is docker/swarm only (pod exec needs SPDY)", 501)
 			return
@@ -503,7 +503,7 @@ func main() {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		fmt.Fprint(w, "killing") // answer FIRST — this request rides a session too
+		fmt.Fprint(w, "killing") // answer FIRST - this request rides a session too
 		go func() {
 			time.Sleep(500 * time.Millisecond) // let the reply drain through the tunnel
 			_ = dockerExec(id, []string{"pkill", "-f", "sshd-session"})
@@ -511,7 +511,7 @@ func main() {
 	})
 	// /rm-signpost?name=<n> deletes the signpost a LIVE session created, without
 	// touching the session itself. That is precisely the state a rebooted
-	// agent's boot gc leaves behind — session alive, signpost gone — and the
+	// agent's boot gc leaves behind - session alive, signpost gone - and the
 	// only way to test that the name stays its owner's. Name ownership used to
 	// be read off the signpost, so "no signpost" meant "free".
 	mux.HandleFunc("/rm-signpost", func(w http.ResponseWriter, r *http.Request) {
@@ -537,7 +537,7 @@ func main() {
 			return
 		}
 		sp, gone := "plug-sp-"+name, false
-		// Swarm shape first, then the standalone container one — a given cluster
+		// Swarm shape first, then the standalone container one - a given cluster
 		// has exactly one of them, and the other simply 404s.
 		for _, path := range []string{"/services/" + sp, "/containers/" + sp + "?force=1"} {
 			resp, err := docker("DELETE", path)

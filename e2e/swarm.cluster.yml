@@ -1,18 +1,18 @@
-# The CI "mesh cluster", SWARM FLAVOR — a real Swarm stack deployed by
+# The CI "mesh cluster", SWARM FLAVOR - a real Swarm stack deployed by
 # scripts/ci/swarm-serve.sh (.github/workflows/swarm-for.yml): docker swarm init
 # on the runner, then `docker stack deploy -c swarm.cluster.yml plug-e2e`.
-# Same service names, same ports as the compose and k8s flavors — the OS legs
+# Same service names, same ports as the compose and k8s flavors - the OS legs
 # replay the exact same e2e chain.
 #
 # What this family proves beyond compose: the agent runs as a SWARM SERVICE on
-# a NON-ATTACHABLE overlay (the default for stack networks — the real prod
+# a NON-ATTACHABLE overlay (the default for stack networks - the real prod
 # shape), `-s` provisions its name as a Swarm-service signpost on that overlay,
 # and the takeover scales the deployed service to 0 and back to its ORIGINAL
-# replica count — the tko-* targets run 2 replicas so the restore-to-N path is
+# replica count - the tko-* targets run 2 replicas so the restore-to-N path is
 # asserted, not just 0→1.
 #
 # A dedicated file (not compose.yml + overlay): `stack deploy` deploys EVERY
-# service in the merged file — no per-service selection like `compose up` — and
+# service in the merged file - no per-service selection like `compose up` - and
 # ignores build:/cap_add:, so the client services must not be here. Local
 # images (plug-e2e/*:e2e) are pre-built by swarm-serve.sh; a single-node swarm
 # uses the node's local images, no registry needed.
@@ -27,7 +27,7 @@ services:
     ports:
       - "${PLUG_AGENT_PORT:-2222}:22"
     # The docker.sock is REQUIRED for -s (dynamic name provisioning): on Swarm
-    # the agent creates a Swarm-service signpost on the overlay. Manager node —
+    # the agent creates a Swarm-service signpost on the overlay. Manager node -
     # service create needs the manager API (single-node swarm: the only node).
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -40,7 +40,7 @@ services:
   # Per-leg agents on the PREVIOUS published release, for the update cells. It is
   # is the oldest agent that can retarget itself. Here the retarget is APPLIED:
   # swarmSelfUpdate rewrites the service's image and the task rolls, so the jump
-  # is observable as a version change — the Compose backend can only pull and
+  # is observable as a version change - the Compose backend can only pull and
   # hand back the command. Manager placement for the same reason as the agent
   # above: a service update needs the manager API.
   prev-agent-linux:
@@ -129,7 +129,7 @@ services:
   # Agent-crash simulator, same image as the Compose family: GET
   # chaos:8095/restart-agent?svc=<service> restarts an agent task through the
   # mounted socket, and /rm-signpost?name=<n> deletes a live session's signpost.
-  # Manager placement — both reach the Swarm API. The service lookup matches on
+  # Manager placement - both reach the Swarm API. The service lookup matches on
   # the swarm label here rather than the compose one; chaos tries both.
   chaos:
     image: plug-e2e/chaos:e2e
@@ -178,7 +178,7 @@ services:
       placement:
         constraints: [node.role == manager]
 
-  # The DEPLOYED services the resilience cell takes over, one per leg — it parks
+  # The DEPLOYED services the resilience cell takes over, one per leg - it parks
   # them, the agent is crashed under it, and they must come back.
   res-tko-linux:
     image: hashicorp/http-echo:1.0.0
@@ -230,7 +230,7 @@ services:
     image: rabbitmq:4
     # Swarm configs instead of bind mounts (stack-native); same two files as
     # compose. The Docker healthcheck runs as the container's own flow (no k8s
-    # root-probe cookie race here — see e2e/k8s.cluster.yaml for that story).
+    # root-probe cookie race here - see e2e/k8s.cluster.yaml for that story).
     configs:
       - { source: rabbitmq_conf, target: /etc/rabbitmq/rabbitmq.conf }
       - { source: rabbitmq_defs, target: /etc/rabbitmq/definitions.json }
@@ -309,7 +309,7 @@ services:
     networks: [internal]
     deploy: { replicas: 1 }
 
-  # Takeover targets — 2 replicas each: the restore must come back to the
+  # Takeover targets - 2 replicas each: the restore must come back to the
   # ORIGINAL count, and 2 proves restore-to-N (the bench only proved it live).
   tko-linux:
     image: busybox:1.38
@@ -396,7 +396,7 @@ secrets:
 
 networks:
   internal:
-    driver: overlay # NOT attachable — the shape the -s signpost must handle
+    driver: overlay # NOT attachable - the shape the -s signpost must handle
 
 volumes:
   vol-linux: {}

@@ -3,7 +3,7 @@
 #
 # The normal e2e keeps clients IN the compose network, so the agent needs no
 # published port. Here the client lives on a *different runner* and reaches the
-# agent over the tailnet, so we publish its SSH port on the host — the runner's
+# agent over the tailnet, so we publish its SSH port on the host - the runner's
 # tailnet IP:2222 then lands on the agent. Services stay internal-only.
 services:
   agent:
@@ -11,7 +11,7 @@ services:
       - "2222:22"
     # The docker.sock is REQUIRED for -s: with it, a session's -s provisions its
     # cluster name DYNAMICALLY (the agent spawns a signpost container carrying the
-    # DNS alias — no pre-declared aliases, no stack redeploy). The expose e2e cell
+    # DNS alias - no pre-declared aliases, no stack redeploy). The expose e2e cell
     # exercises exactly that: the exposed-<os> names exist nowhere in these files.
     # Without the sock the agent falls back to "static" (pre-declared aliases).
     volumes:
@@ -19,21 +19,21 @@ services:
 
   # Answers this cluster's identity (PLUG_CLUSTER_IDENT, its corr id) on :5678.
   # The multicluster e2e reaches http://ident:5678 through TWO plugs at once and
-  # asserts each one lands on its OWN cluster — same name, right backend.
+  # asserts each one lands on its OWN cluster - same name, right backend.
   ident:
     image: hashicorp/http-echo:1.0.0
     command: ["-listen=:5678", "-text=${PLUG_CLUSTER_IDENT:-solo}"]
     networks: [internal]
 
   # In-cluster fetcher: GET prober:8097/fetch?url=… does the GET from inside the
-  # cluster — the expose e2e's witness that a runner-served name really answers.
+  # cluster - the expose e2e's witness that a runner-served name really answers.
   prober:
     build: { context: ., dockerfile: services/prober/Dockerfile }
     networks: [internal]
 
   # API-gateway simulator for the reverse direction. Its port is PUBLISHED on the
   # host (like the agent's), so the e2e runner POSTs to it DIRECTLY over the
-  # tailnet — not through plug. On POST {service,port,id} it makes the in-cluster
+  # tailnet - not through plug. On POST {service,port,id} it makes the in-cluster
   # call to <service>:<port>?id=<id>, which lands on the runner's `plug -s` sink,
   # and returns the answer. Proves the downward path end to end, from outside.
   gateway:
@@ -42,7 +42,7 @@ services:
       - "18090:8100"
     networks: [internal]
 
-  # Outage simulators: <name>:8099 listens ONLY after GET <name>:8098/up — the
+  # Outage simulators: <name>:8099 listens ONLY after GET <name>:8098/up - the
   # e2e reproduces "service down, then it comes back" inside one live plug
   # session, flipping the switch itself through plug. ONE INSTANCE PER OS LEG:
   # all three legs share this cluster, and the first one to run its outage test
@@ -58,11 +58,11 @@ services:
     networks: [internal]
 
   # Takeover targets: REAL deployed services the takeover e2e parks (container
-  # stopped for the session) and expects back afterwards. ONE PER OS LEG — the
+  # stopped for the session) and expects back afterwards. ONE PER OS LEG - the
   # legs share this cluster, and parking a shared service (httpbin…) would break
   # the other legs mid-run. Same echo image as ident: distinctive fixed answer.
   # One cluster PORT per leg too (8085/8086/8087): the -s remote-forward binds
-  # that port on the AGENT, globally — two legs on the same port would collide
+  # that port on the AGENT, globally - two legs on the same port would collide
   # (the agent denies the second tcpip-forward) since the legs run concurrently.
   tko-linux:
     image: hashicorp/http-echo:1.0.0
@@ -112,7 +112,7 @@ services:
     networks: [internal]
 
   # Agent-crash simulator: GET chaos:8095/restart-agent?svc=<service> restarts
-  # that compose service's container (docker.sock, by label) — the resilience
+  # that compose service's container (docker.sock, by label) - the resilience
   # cell's trigger. It answers BEFORE firing: the caller reaches it through the
   # very cluster whose agent is about to die.
   chaos:
@@ -122,7 +122,7 @@ services:
     networks: [internal]
 
   # Per-leg CRASH-TEST agents: the resilience cell restarts an agent
-  # mid-session, and the three legs run CONCURRENTLY — crashing the shared
+  # mid-session, and the three legs run CONCURRENTLY - crashing the shared
   # agent interleaved three ways tore the sessions' teardowns apart (the legs
   # aligned once and all three restores lost their agent). Each leg crashes its
   # OWN dedicated agent; the main agent (and the prober behind it) never
@@ -171,7 +171,7 @@ services:
   # is the oldest agent that can retarget itself (registry.go landed there), so
   # it is the only meaningful starting point: `plug update` against it must reach
   # the newest release on the registry, and `plug update <tag>` against it must
-  # be REFUSED — it predates the verb's target argument. Pinned on purpose; this
+  # be REFUSED - it predates the verb's target argument. Pinned on purpose; this
   # is a historical fact, not a version to keep current.
   prev-agent-linux:
     image: softwarity/plug:${PREV_RELEASE:?}
@@ -239,7 +239,7 @@ services:
     command: ["-listen=:8150", "-text=admitted"]
     networks: [internal]
 
-  # Resilience takeover targets — one per OS leg, one port per leg (same
+  # Resilience takeover targets - one per OS leg, one port per leg (same
   # reasons as tko-*): the resilience cell parks these, RESTARTS THE AGENT
   # mid-session, and asserts the park comes back (boot-gc restores, the
   # reconnect re-parks) before the final restore.

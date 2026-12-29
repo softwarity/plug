@@ -1,7 +1,7 @@
 # Third-party licenses
 
 plug is licensed under **FSL-1.1-Apache-2.0** (see [`LICENSE`](LICENSE)). It
-bundles the third-party components below, each under **its own license** —
+bundles the third-party components below, each under **its own license** -
 listed here for attribution. Full license texts are at the linked sources (and
 are vendored with each Go module). Nothing here changes plug's own
 FSL-1.1-Apache-2.0 terms.
@@ -9,7 +9,7 @@ FSL-1.1-Apache-2.0 terms.
 The Go-module list is generated from the actual link graph of the `plug` binary
 (`go-licenses`, union of linux / macOS / windows builds).
 
-## plug CLI — statically linked into the `plug` binary
+## plug CLI - statically linked into the `plug` binary
 
 | Component | Role | License |
 |---|---|---|
@@ -37,10 +37,10 @@ Sources / copyright holders / full texts:
 
 - **Go, `x/crypto`, `x/exp`, `x/net`, `x/sys`, `x/term`, `x/time`**: BSD-3-Clause, © The Go Authors, <https://cs.opensource.google/go>
 - **wireguard-go, wintun, wireguard-windows**: MIT, © Jason A. Donenfeld / WireGuard LLC, <https://git.zx2c4.com/wireguard-go>
-- **gVisor** — Apache-2.0, © The gVisor Authors — <https://github.com/google/gvisor/blob/master/LICENSE>
-- **btree** — Apache-2.0, © Google — <https://github.com/google/btree/blob/master/LICENSE>
+- **gVisor** - Apache-2.0, © The gVisor Authors - <https://github.com/google/gvisor/blob/master/LICENSE>
+- **btree** - Apache-2.0, © Google - <https://github.com/google/btree/blob/master/LICENSE>
 
-## plug agent — the `docker.io/softwarity/plug` image
+## plug agent - the `docker.io/softwarity/plug` image
 
 The agent image is the `plug-agent` binary on a distroless base, which carries
 no program at all: no shell, no libc, no package manager. Only data files, each
@@ -51,6 +51,7 @@ covers only the `plug-agent` binary plug adds, not the files below.
 |---|---|---|
 | distroless `static-debian13` (base image) | the image's skeleton | Apache-2.0 |
 | `golang.org/x/crypto` | SSH **server** - the agent's own, doing the `direct-tcpip` dials and the remote forwards | BSD-3-Clause |
+| `github.com/softwarity/smbserver` | SMB server - what a mount helper serves a workload's volume with | Apache-2.0 |
 | Debian `ca-certificates` | the root certificates the agent's HTTPS requests trust | MPL-2.0 |
 | Debian `base-files`, `netbase`, `media-types`, `tzdata` | `/etc` skeleton, protocol and service names, MIME types, time zones | GPL-2.0+ · public domain |
 

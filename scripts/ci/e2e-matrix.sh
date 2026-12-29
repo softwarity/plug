@@ -159,7 +159,13 @@ if [ "$phase" != setup ]; then
     # and its children are reparented to init, out of reach of a walk that only
     # descends. The watchdog excludes ITSELF - it is a child of the shell it is
     # killing, and an earlier attempt cut its own branch before finishing.
-    wd_me=$BASHPID
+    #
+    # Its own pid, asked of a child where the shell cannot say it: BASHPID came
+    # with bash 4 and macOS ships 3.2, where the name is unset and, under set
+    # -u, an error. The watchdog died on that line before it had watched
+    # anything, on every macOS cell. A child that execs in place of the
+    # command substitution has this subshell as its parent on any bash.
+    wd_me=${BASHPID:-$(exec sh -c 'echo "$PPID"')}
     kill_tree() {
       for kt_c in $(ps_all | awk -v p="$1" '$2==p {print $1}'); do
         [ "$kt_c" = "$wd_me" ] || kill_tree "$kt_c"

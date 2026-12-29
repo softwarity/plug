@@ -1,16 +1,16 @@
-# The CI "mesh cluster", Kubernetes flavor — the k8s twin of
+# The CI "mesh cluster", Kubernetes flavor - the k8s twin of
 # compose.yml + compose.cluster.yml, applied into a throwaway kind cluster by
 # scripts/ci/k8s-serve.sh (.github/workflows/k8s-for.yml). The OS legs replay
 # the EXACT same e2e chain as against the compose cluster: same service names,
 # same ports (every Service port == the process port, so `name:port` resolves
 # identically), same per-leg tko/flaky instances.
 #
-# NOT here: the agent. It is applied from deploy/plug-k8s.yaml — the PUBLISHED
+# NOT here: the agent. It is applied from deploy/plug-k8s.yaml - the PUBLISHED
 # manifest (ServiceAccount, RBAC, NodePort 32222) with only the image swapped to
-# the branch-built :e2e — so the CI blesses the exact file users deploy.
+# the branch-built :e2e - so the CI blesses the exact file users deploy.
 #
 # ${PLUG_CLUSTER_IDENT}: substituted by envsubst at apply time (the cluster's
-# corr id) — the multicluster e2e asserts the SAME name reaches the RIGHT
+# corr id) - the multicluster e2e asserts the SAME name reaches the RIGHT
 # cluster through each plug. Local images (grpc, wsserver, prober, flaky) are
 # `kind load`ed by k8s-serve.sh, hence imagePullPolicy: Never.
 
@@ -159,10 +159,10 @@ spec:
           image: rabbitmq:4
           ports: [{ containerPort: 5672 }]
           # user/vhost/queue pre-loaded from definitions.json (ConfigMap created
-          # by k8s-serve.sh from e2e/services/rabbitmq/ — same files as compose).
+          # by k8s-serve.sh from e2e/services/rabbitmq/ - same files as compose).
           # NO exec probe here, unlike the compose healthcheck: a k8s exec probe
           # runs as root, and an early `rabbitmqctl` writes a root-owned
-          # .erlang.cookie before the entrypoint lays down its own — the server
+          # .erlang.cookie before the entrypoint lays down its own - the server
           # (uid rabbitmq) then crash-loops on eacces (bench-reproduced). A TCP
           # probe is enough: with load_definitions the AMQP listener only opens
           # AFTER the import, and the amqp matrix cell asserts the queue anyway.
@@ -271,7 +271,7 @@ spec:
 
 # ---- mesh-cluster extras (the compose.cluster.yml set) ----
 ---
-# Answers this cluster's identity on :5678 — the multicluster witness.
+# Answers this cluster's identity on :5678 - the multicluster witness.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -296,7 +296,7 @@ spec:
   selector: { app: ident }
   ports: [{ port: 5678, targetPort: 5678 }]
 ---
-# In-cluster fetcher: GET prober:8097/fetch?url=… — the expose/takeover witness.
+# In-cluster fetcher: GET prober:8097/fetch?url=… - the expose/takeover witness.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -323,7 +323,7 @@ spec:
   ports: [{ port: 8097, targetPort: 8097 }]
 ---
 # API-gateway simulator, PUBLISHED like on compose (18090 on the runner): fixed
-# NodePort 31890, mapped to host 18090 by kind's extraPortMappings — the e2e leg
+# NodePort 31890, mapped to host 18090 by kind's extraPortMappings - the e2e leg
 # POSTs to <tailnet-ip>:18090 exactly as before.
 apiVersion: apps/v1
 kind: Deployment
@@ -354,7 +354,7 @@ spec:
       targetPort: 8100
       nodePort: 31890
 ---
-# Outage simulators, one per OS leg (shared cluster — see compose.cluster.yml).
+# Outage simulators, one per OS leg (shared cluster - see compose.cluster.yml).
 # :8099 listens ONLY after GET :8098/up, so the probe watches :8098 only.
 apiVersion: apps/v1
 kind: Deployment
@@ -438,9 +438,9 @@ spec:
     - { name: data, port: 8099, targetPort: 8099 }
 ---
 # Takeover targets: REAL deployed Services the takeover e2e reparks. One per OS
-# leg, one cluster PORT per leg (concurrent legs, shared agent — see
+# leg, one cluster PORT per leg (concurrent legs, shared agent - see
 # compose.cluster.yml). On k8s the park REPOINTS the Service selector at the
-# agent (pods keep running) and the restore puts the original selector back —
+# agent (pods keep running) and the restore puts the original selector back -
 # this is the runtime proof of the k8s takeover path.
 # A DISTROLESS workload (http-echo has no shell, no cat, no ls): what the
 # workload env cell reads with -c --env-of when the running process cannot be

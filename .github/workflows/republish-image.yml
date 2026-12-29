@@ -1,6 +1,6 @@
 name: Republish image
 
-# The escape hatch for a WEDGED gate — nothing more.
+# The escape hatch for a WEDGED gate - nothing more.
 #
 # The compat cell tests the PUBLISHED :latest launcher against the branch under
 # test, and :latest only republishes when the whole CI is green. Ship a launcher
@@ -12,7 +12,7 @@ name: Republish image
 # multi-arch runners, dev+<sha> version, :main + :latest on the default branch)
 # with the e2e gate deliberately absent. That absence is the whole point AND the
 # whole risk: it publishes an image the mesh has not blessed. Use it to break
-# the loop described above, then re-run the red CI so the gate takes back over —
+# the loop described above, then re-run the red CI so the gate takes back over -
 # not as a faster way to ship.
 #
 # First used 2026-08-04: the ambient-caps thread race (fixed by c317606) shipped

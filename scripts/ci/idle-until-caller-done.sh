@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared tail of the three cluster serve scripts (compose / k8s / swarm): idle
 # while the CALLER run (the CI pipeline that dispatched this cluster) is still
-# running, and shut down within a minute of it finishing — INCLUDING when it
+# running, and shut down within a minute of it finishing - INCLUDING when it
 # was cancelled, the case kill-cluster can never handle (a cancelled run's jobs
 # are killed with it, and its orphaned clusters used to squat the 20-runner
 # pool for their whole TTL, starving the next pipeline's serves past the legs'

@@ -41,7 +41,7 @@ $DC up -d --wait $build agent "$svc"
 
 echo "=== clients under plug → $proto $target ==="
 # plug's single data path is the userspace TUN (needs NET_ADMIN + /dev/net/tun,
-# set on the client services in compose.yml). No mode flag — plug always uses it.
+# set on the client services in compose.yml). No mode flag - plug always uses it.
 declare -A result
 for l in "${langs[@]}"; do
   out=$($DC run --rm $build "client-$l" "$proto" "$target" 2>&1)
@@ -55,7 +55,7 @@ done
 
 # E2E_XFAIL (space-separated "lang:proto") lets a cell warn instead of failing.
 # Empty by default: the TUN captures at the IP layer, so every runtime is covered
-# — including gRPC on the JVM/CPython, which the old fd-level path could never do.
+# - including gRPC on the JVM/CPython, which the old fd-level path could never do.
 read -ra xfail <<<"${E2E_XFAIL-}"
 is_xfail() { local c; for c in "${xfail[@]}"; do [ "$c" = "$1:$proto" ] && return 0; done; return 1; }
 
@@ -65,7 +65,7 @@ fail=0
 for l in "${langs[@]}"; do
   r="${result[$l]:-?}"
   if [ "$r" = PASS ]; then printf "  %-8s PASS ✅\n" "$l"
-  elif is_xfail "$l"; then printf "  %-8s %s ⚠️  (xfail — known gap)\n" "$l" "$r"
+  elif is_xfail "$l"; then printf "  %-8s %s ⚠️  (xfail - known gap)\n" "$l" "$r"
   else printf "  %-8s %s ❌\n" "$l" "$r"; fail=1; fi
 done
 echo "###############################################"
@@ -74,7 +74,7 @@ echo "###############################################"
 # aggregate grid (read back by the `grid` job).
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   {
-    echo "### \`$proto\` — service \`$svc\`${E2E_MODE_LABEL:+ · ${E2E_MODE_LABEL} mode}"
+    echo "### \`$proto\` - service \`$svc\`${E2E_MODE_LABEL:+ · ${E2E_MODE_LABEL} mode}"
     echo "| client | result |"
     echo "|---|---|"
     for l in "${langs[@]}"; do

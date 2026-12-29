@@ -166,7 +166,7 @@ Third-party components are listed in
 **https://plug.softwarity.dev**: getting started, install per platform, how it
 works, the CLI, security, the comparison with other tools, troubleshooting.
 
-Build from source with `go build -o plug ./cli`. The agent image is the only
+Build from source with `cd cli && go build -o plug .`. The agent image is the only
 source of the CLI: developers install it from their cluster.
 
 plug is free and has no paid tier. To support its development:

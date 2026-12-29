@@ -24,7 +24,7 @@ on:
 # One pipeline per branch: two close pushes used to run TWO full pipelines at
 # once (12 dispatched clusters + 18 legs for 20 runner slots) and the starved
 # serve jobs queued past the legs' 10-min cluster wait. Only the newest commit
-# needs blessing — cancel the older run; its clusters die on their TTL
+# needs blessing - cancel the older run; its clusters die on their TTL
 # backstop (that is what the backstop is for).
 # Read-only by default. Thirteen jobs inherit this token, on three operating
 # systems, and a checkout persists it in the runner's git config before the
@@ -50,6 +50,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -161,6 +162,7 @@ jobs:
         # opening a real device is exactly the half that is not.
         os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -176,7 +178,7 @@ jobs:
         # No tolerance any more. It was granted while the WinTUN route config was
         # unfinished, and that has been done for a long time: the Windows selftest
         # has passed ten runs out of ten. Keeping it meant a job that went green on
-        # a failure — the marker held the truth, and the release gate reads the
+        # a failure - the marker held the truth, and the release gate reads the
         # marker, so nothing shipped wrongly. But a green job that failed is the
         # exact shape of lie this suite spent a week removing everywhere else.
         env:
@@ -210,6 +212,7 @@ jobs:
     needs: [test, selftest]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     # The verdict the image gate reads, built from the MARKERS. Kept that way now
     # that no job may fail quietly: a marker records what happened even when a job
     # is skipped or cancelled, and 33f8c40 published an image because a status said
@@ -236,6 +239,7 @@ jobs:
     name: Vet and test the agent
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -249,12 +253,15 @@ jobs:
       - name: Warm the module cache (a flaky proxy must not fail a leg)
         shell: bash
         run: bash scripts/ci/go-mod-download.sh cli agent
-      # The agent helper is its own module — vet/build/test it here (the e2e only
+      # The agent helper is its own module - vet/build/test it here (the e2e only
       # compiled it into the cluster image; nothing caught a vet issue or ran its
       # unit tests).
       - name: Vet & test the agent helper
         working-directory: agent
-        run: go vet ./... && go build ./... && go test -race -covermode=atomic -coverprofile=agent.cov ./...
+        # -shuffle=on: a test that only passes after another one is a test of the
+        # order, and that is how a sweep outliving its server went unseen. The
+        # seed is printed with a failure, to run it again the same way.
+        run: go vet ./... && go build ./... && go test -race -shuffle=on -covermode=atomic -coverprofile=agent.cov ./...
       # Not worth a release: this is a coverage report. GitHub's artifact service
       # answered FinalizeArtifact with a 403 once, the action calls that
       # non-retryable, the step failed, and everything after it in the job was
@@ -282,6 +289,7 @@ jobs:
     needs: [test, build]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -342,6 +350,7 @@ jobs:
     name: The e2e chain, its cell files and the job names agree
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       # The chain is written once (_e2e.yml), so the three families cannot
@@ -355,12 +364,12 @@ jobs:
   # The e2e clients, built ONCE for every leg.
   #
   # Measured on the Windows swarm leg: 493s of a 769s setup went into building
-  # them — and each of the three Windows legs paid it in full, for artefacts
+  # them - and each of the three Windows legs paid it in full, for artefacts
   # that do not differ. What changes from one leg to the next is the CLUSTER in
   # front of the client, never the client. So: one Linux runner cross-compiles
   # the Go client and the two helpers (no cgo anywhere in them), builds the jar
   # once (bytecode), installs node_modules once (every driver here is pure JS),
-  # and ships the lot. Python stays per-leg — its wheels are compiled.
+  # and ships the lot. Python stays per-leg - its wheels are compiled.
   #
   # This does NOT depend on `test`: it compiles nothing plug ships, so making it
   # wait would only push the legs' start out.
@@ -368,12 +377,13 @@ jobs:
     name: Build the e2e clients (once, for every leg)
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-          # Keyed on the e2e client's own go.sum — the module fetch is the slow
+          # Keyed on the e2e client's own go.sum - the module fetch is the slow
           # half. It is worth caching HERE, where it happens once, in a way it
           # never was on ten legs racing to write the same key.
           cache: true
@@ -431,7 +441,7 @@ jobs:
   # point: a digest nobody has exercised must never be what `latest` points at.
   #
   # No `needs`, and that is worth a minute and three quarters on EVERY leg. It
-  # used to wait for `test` — all three OSes — so the image landed at 02:20:48 of
+  # used to wait for `test` - all three OSes - so the image landed at 02:20:48 of
   # a run that started at 02:16:32, and no cluster can answer before it has
   # pulled. Ten legs sat on that.
   #
@@ -483,20 +493,20 @@ jobs:
 
   image:
     name: Publish the tested images (standalone + hosted)
-    # Publish ONLY once EVERY test has passed — unit tests, the TUN selftests on
+    # Publish ONLY once EVERY test has passed - unit tests, the TUN selftests on
     # all three OSes, and the full mesh e2e on the THREE cluster families
     # (compose, kind and swarm: the same chain, ×3 OS each, plus arm64). An
     # image must never ship from a commit the e2e didn't bless. A fully green
     # MANUAL dispatch publishes too ("a manual build is a whole build").
     # main publishes `latest` (+ the `main` tag); ANY OTHER branch publishes ONLY
     # its own `:<branch>` tag (metadata-action tags by ref and gates `latest` to
-    # is_default_branch) — a throwaway image to test that branch on a real
+    # is_default_branch) - a throwaway image to test that branch on a real
     # cluster, never latest. Off PRs (secrets). Delete stale branch tags from
     # Docker Hub after merge.
     #
     # `needs: selftest` is NOT enough on its own. It was written when that job was
     # continue-on-error on Windows and reported success on a selftest that failed;
-    # the tolerance is gone, but the reasoning stands — `needs` is satisfied by a
+    # the tolerance is gone, but the reasoning stands - `needs` is satisfied by a
     # job that was skipped or cancelled too. The verdict from `platforms` reads the
     # markers those jobs wrote, which is the only record that cannot lie: without
     # it the image of 33f8c40 shipped with a red Windows selftest, past a comment
@@ -504,6 +514,7 @@ jobs:
     needs: [image-build, image-build-hosted, build, selftest, platforms, ci-shape, e2e-compose, e2e-k8s, e2e-swarm, e2e-arm64, okd, standin]
     if: success() && needs.platforms.outputs.verdict == 'pass' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     # id-token: write is cosign's keyless signature (see the last step): the
     # job proves it is ci.yml on main, and that identity is what gets signed.
     permissions:
@@ -522,7 +533,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_RW }}
       # A new manifest list over the SAME digests the e2e legs just ran against.
       # Nothing is rebuilt, so "what we publish" and "what was tested" are the
-      # same bytes — which was NOT true while the legs built their own image.
+      # same bytes - which was NOT true while the legs built their own image.
       #
       # Publishing is not a special act reserved for releases: it is one rule,
       # and the ref decides which names the tested digest earns.
@@ -536,7 +547,7 @@ jobs:
       # once REBUILT the image; it does not any more. Folding it back here
       # removes the gate that re-asks what this job already knows, the race
       # between release-flow's two pushes, and the manual re-run when either side
-      # tripped — which is exactly what 2.10.0 cost.
+      # tripped - which is exactly what 2.10.0 cost.
       #
       # The one case it drops: a tag pushed onto a commit built EARLIER publishes
       # nothing, since this job has already run for it. Re-run the CI on that
@@ -567,7 +578,7 @@ jobs:
             # version" in _docker.yml), so the semver tags and the binaries
             # inside them cannot disagree: same commit, same build, one truth.
             tags="$tags -t $IMAGE:$ver -t $IMAGE:$maj.$min -t $IMAGE:$maj"
-            echo "release $ver — publishing the semver tags too"
+            echo "release $ver - publishing the semver tags too"
             # Asserted, not assumed. The comment above says the two cannot
             # disagree, and the reasoning holds only if the build saw the tag:
             # image-build has no `needs` and starts within seconds of the push,
@@ -961,7 +972,7 @@ jobs:
   start-cluster:
     name: start clusters
     # NOT waiting for image-build. This job only DISPATCHES; what needs the image
-    # is a job inside each cluster run, several steps later — and the reference
+    # is a job inside each cluster run, several steps later - and the reference
     # is predictable (sha-<commit>), so it can be handed over before it exists.
     # The cluster's pull waits for it while the runner boots, checks out and
     # joins the tailnet. Making the dispatch wait for the build serialised two
@@ -977,12 +988,13 @@ jobs:
     # the kill jobs as soon as the legs are skipped, minutes into their boot.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     permissions:
       actions: write # dispatch the cluster runs
       contents: read
     outputs:
       # The e2e legs read this to tell "the cluster is broken" from "the image
-      # it runs was not published yet" — two states that look identical from a
+      # it runs was not published yet" - two states that look identical from a
       # leg, and only one of which is the cluster's fault.
       short_sha: ${{ steps.ref.outputs.short }}
       cluster_id_a: ${{ steps.dispatch.outputs.a }}
@@ -1308,6 +1320,7 @@ jobs:
     needs: [start-cluster, e2e-compose, e2e-arm64]
     if: always() && needs.start-cluster.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     permissions:
       actions: write # cancel the cluster runs
       contents: read
@@ -1328,6 +1341,7 @@ jobs:
     needs: [start-cluster, e2e-k8s]
     if: always() && needs.start-cluster.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     permissions:
       actions: write
       contents: read
@@ -1348,6 +1362,7 @@ jobs:
     needs: [start-cluster, e2e-swarm]
     if: always() && needs.start-cluster.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     permissions:
       actions: write
       contents: read
@@ -1374,6 +1389,7 @@ jobs:
     needs: [start-cluster, image-build, image-build-hosted, image, okd, standin, kill-compose, kill-k8s, kill-swarm]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     permissions:
       contents: read
       packages: write

@@ -7,7 +7,7 @@
 // userspace TUN, so the JVM's socket is never touched and each driver reaches the
 // cluster service by name uniformly.
 //
-// Prints "E2E-OK <proto> — …" and exits 0 on success, or
+// Prints "E2E-OK <proto> - …" and exits 0 on success, or
 // "E2E-FAIL <proto> <error>" and exits 1 on failure. A bash harness greps these.
 package io.plug.e2e;
 
@@ -75,7 +75,7 @@ public final class Client {
     // --- output contract ---------------------------------------------------
 
     private static void ok(String proto, String detail) {
-        System.out.println("E2E-OK " + proto + " — " + detail);
+        System.out.println("E2E-OK " + proto + " - " + detail);
         System.exit(0);
     }
 
@@ -200,7 +200,7 @@ public final class Client {
             factory.setConnectionTimeout(TIMEOUT_MS);
             try (var conn = factory.newConnection();
                  Channel ch = conn.createChannel()) {
-                // "plug-e2e" is pre-declared by the broker's definitions.json — no
+                // "plug-e2e" is pre-declared by the broker's definitions.json - no
                 // runtime queueDeclare (RabbitMQ 4 rejects some runtime declares).
                 // default exchange, routingKey = queue name
                 ch.basicPublish("", queue, null, "ping".getBytes(java.nio.charset.StandardCharsets.UTF_8));

@@ -1,6 +1,6 @@
 // flaky is the outage simulator for the mesh e2e cluster: its SERVICE port
 // (:8099) listens ONLY while switched on, so a test can reproduce "service
-// unreachable, then it comes back" INSIDE one live plug session — the switch is
+// unreachable, then it comes back" INSIDE one live plug session - the switch is
 // flipped BY THE CLIENT, through plug, over the always-up control port (:8098):
 //
 //	GET flaky:8098/up    start answering on :8099 ("flaky-ok")

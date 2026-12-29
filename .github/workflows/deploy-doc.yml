@@ -38,6 +38,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    timeout-minutes: 120
 
     steps:
       - name: Checkout code
@@ -121,10 +122,10 @@ jobs:
             'docs/scripts/render-diagram.mjs', '.github/workflows/deploy-doc.yml') }}
 
       # The social media kit (mp4 / gif / hero png) is DERIVED from the animated
-      # SVG — rendered here and served by Pages under /media/, never
+      # SVG - rendered here and served by Pages under /media/, never
       # committed (binaries would bloat the git history on every re-render).
       # Playwright seeks the SMIL loop frame by frame; ffmpeg assembles (not on
-      # the runner image any more — installed here).
+      # the runner image any more - installed here).
       - name: Render the diagram media
         if: steps.diagram.outputs.cache-hit != 'true'
         working-directory: docs
@@ -141,7 +142,7 @@ jobs:
             .media/about-diagram.gif
           cp .frames/f180.png .media/about-diagram-hero.png
           # The Open Graph card (og:image): 1200x630, the 1.91:1 ratio link
-          # previews expect — a centred crop of the round-2 hero frame.
+          # previews expect - a centred crop of the round-2 hero frame.
           ffmpeg -y -i .frames/f180.png -vf "crop=1800:945:0:38,scale=1200:630" \
             .media/about-diagram-og.png
 

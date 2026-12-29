@@ -1,15 +1,17 @@
-# plug agent — two ways to deploy.
+# plug agent - two ways to deploy.
 #
 # RECOMMENDED: add the service below to YOUR application stack. It joins the
-# stack's network automatically — nothing else to declare:
+# stack's network automatically - nothing else to declare:
 #
 #   services:
 #     plug:
 #       image: docker.io/softwarity/plug:latest
 #       ports:
 #         - "2222:22"
+#       volumes:
+#         - /var/run/docker.sock:/var/run/docker.sock
 #
-# STANDALONE (this file): one agent covering several stacks at once — list
+# STANDALONE (this file): one agent covering several stacks at once - list
 # their overlay networks explicitly, then:
 #   docker stack deploy -c plug-stack.yml plug
 services:
@@ -26,9 +28,8 @@ services:
       # (the placement below), and the socket of a manager is root on the whole
       # Swarm: whoever reaches the agent's port (every plug binary carries the
       # tunnel key) can create any service, with any mount, on any node, and
-      # read any secret a running task has. Trusted dev clusters only. Remove
-      # the mount to keep plug to the forward direction (plug <cmd>), which
-      # needs none of it.
+      # read any secret a running task has. Trusted dev clusters only. The agent
+      # does not start without it: it says so and names this mount.
       - /var/run/docker.sock:/var/run/docker.sock
     # Admission by approval: only the keys a member accepts get in, the first
     # key to connect being the first member, and the agent keeps the members

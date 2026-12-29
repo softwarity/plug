@@ -322,11 +322,11 @@ spec:
 ---
 # chaos in the DEFAULT namespace, for the lease cell: that one runs against the
 # MAIN agent (cluster A) and reaches chaos by name, so it has to live where the
-# session's DNS resolves — beside the services, not in a per-leg namespace.
+# session's DNS resolves - beside the services, not in a per-leg namespace.
 #
 # Services only, deliberately: this chaos must never be able to delete a pod.
 # The main agent is the witness the resilience cell measures against, the one
-# that "never reboots and cannot blink" — no RBAC here can make it.
+# that "never reboots and cannot blink" - no RBAC here can make it.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -411,7 +411,7 @@ spec:
 # does on Compose and Swarm where there is one flat namespace. Kubernetes DNS
 # does not cross namespaces, so an ExternalName alias in `default` forwards the
 # bare name to the real Service. The takeover repoints that real Service, and
-# the alias follows it — nothing here needs to know the session happened.
+# the alias follows it - nothing here needs to know the session happened.
 apiVersion: v1
 kind: Service
 metadata:
@@ -458,7 +458,7 @@ subjects:
 # does on Compose and Swarm where there is one flat namespace. Kubernetes DNS
 # does not cross namespaces, so an ExternalName alias in `default` forwards the
 # bare name to the real Service. The takeover repoints that real Service, and
-# the alias follows it — nothing here needs to know the session happened.
+# the alias follows it - nothing here needs to know the session happened.
 apiVersion: v1
 kind: Service
 metadata:
@@ -505,7 +505,7 @@ subjects:
 # does on Compose and Swarm where there is one flat namespace. Kubernetes DNS
 # does not cross namespaces, so an ExternalName alias in `default` forwards the
 # bare name to the real Service. The takeover repoints that real Service, and
-# the alias follows it — nothing here needs to know the session happened.
+# the alias follows it - nothing here needs to know the session happened.
 apiVersion: v1
 kind: Service
 metadata:

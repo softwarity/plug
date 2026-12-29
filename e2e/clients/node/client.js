@@ -5,7 +5,7 @@
 // Every protocol just connects to <host:port> by name and lets the driver do its
 // thing: no proxy, no hook, no config. plug captures at the IP layer through its
 // userspace TUN, so the app's socket is never touched and each driver reaches the
-// cluster service by name uniformly. Prints "E2E-OK <proto> — …" and exits 0 on
+// cluster service by name uniformly. Prints "E2E-OK <proto> - …" and exits 0 on
 // success, otherwise prints "E2E-FAIL <proto> <error>" and exits non-zero.
 
 'use strict';
@@ -15,7 +15,7 @@ const http = require('http');
 // ---- output contract --------------------------------------------------------
 
 function ok(proto, detail) {
-  console.log('E2E-OK ' + proto + ' — ' + detail);
+  console.log('E2E-OK ' + proto + ' - ' + detail);
   process.exit(0);
 }
 
@@ -158,7 +158,7 @@ async function doAMQP(target) {
     try {
       conn = await amqp.connect(url, { timeout: 5000 });
       ch = await conn.createChannel();
-      // "plug-e2e" is pre-declared by the broker's definitions.json — no runtime
+      // "plug-e2e" is pre-declared by the broker's definitions.json - no runtime
       // assertQueue (RabbitMQ 4 rejects some runtime declares).
       ch.sendToQueue('plug-e2e', Buffer.from('ping'));
       await sleep(200);

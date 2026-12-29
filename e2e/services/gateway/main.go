@@ -3,7 +3,7 @@
 // like the agent's ssh port). An external caller POSTs {service, port, id}; the
 // gateway makes the IN-CLUSTER call GET http://<service>:<port>/?id=<id> and
 // returns whatever that answers. When <service> is a name a dev serves with
-// `plug -s`, the call lands on that dev's LOCAL sink — so a green result proves
+// `plug -s`, the call lands on that dev's LOCAL sink - so a green result proves
 // the whole downward path end to end, TRIGGERED FROM OUTSIDE the cluster and
 // WITHOUT going through plug's upward tunnel.
 package main
@@ -36,7 +36,7 @@ func main() {
 			http.Error(w, "service and port are required", 400)
 			return
 		}
-		// <service>:<port>/<path>?id=<id> — path optional (empty → "/"). The
+		// <service>:<port>/<path>?id=<id> - path optional (empty → "/"). The
 		// sink echoes the path it was hit on, so the caller proves the path
 		// travelled the tunnel intact, not just the host:port.
 		url := fmt.Sprintf("http://%s:%s/%s?id=%s", c.Service, c.Port, strings.TrimPrefix(c.Path, "/"), c.ID)

@@ -1,7 +1,7 @@
 // sink is the runner-side local service for the reverse-direction gateway e2e.
 // Run under `plug -s <name>:<cport>:<lport>`, it becomes reachable inside the
-// cluster as <name>:<cport>. It answers "<path> <id>" — the request PATH it was
-// hit on plus the `id` query param — so a caller proves BOTH the path and the
+// cluster as <name>:<cport>. It answers "<path> <id>" - the request PATH it was
+// hit on plus the `id` query param - so a caller proves BOTH the path and the
 // id travelled the tunnel intact (path "/" for a root call). A broken or
 // wrong-path route can't fake this: only the real request reflects the exact
 // path+id back through the gateway.

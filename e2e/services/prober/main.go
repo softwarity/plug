@@ -1,6 +1,6 @@
 // prober lets the mesh e2e make a request FROM INSIDE the cluster: the expose
 // test serves a runner-local port under a cluster name (plug -s), then asks the
-// prober — a plain cluster workload — to fetch it, proving the whole reverse
+// prober - a plain cluster workload - to fetch it, proving the whole reverse
 // path: cluster DNS name → agent alias → sshd remote-forward → the session's
 // tunnel → the runner's local service.
 //
@@ -17,7 +17,7 @@ func main() {
 	mux := http.NewServeMux()
 	// A fresh connection per fetch: the prober witnesses where the NAME routes
 	// NOW. With the default keep-alive pool it answers from a connection opened
-	// BEFORE a switch — on k8s the takeover repoints the Service but the parked
+	// BEFORE a switch - on k8s the takeover repoints the Service but the parked
 	// pods stay up, so a pooled connection kept reaching the old pod and the
 	// witness lied (the takeover cell's 'during' probe saw the deployed text).
 	client := &http.Client{

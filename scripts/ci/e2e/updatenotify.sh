@@ -45,7 +45,7 @@ do_updatenotify() {
   case "$prev" in
     2.7.*|2.8.*|2.9.0|2.9.1)
       echo "--- update-notify SKIP - N-1 is $prev, whose background check predates the 05/08 fix (needs >= 2.9.2)"
-      sum "**update notify** – (N-1 $prev too old)"; return 0 ;;
+      sum "**update notify** - (N-1 $prev too old)"; return 0 ;;
   esac
   echo "    N-1 is $prev - its core carries the fixed check"
 

@@ -15,14 +15,14 @@ import (
 
 func main() {
 	// Comma-separated, index-matched: ONE process listening on several ports,
-	// each answering its own text — how the multiport cell asserts that one
+	// each answering its own text - how the multiport cell asserts that one
 	// name's cluster ports route to the right local listener and not to each
 	// other.
 	addr := flag.String("addr", "127.0.0.1:18086", "listen address(es), comma-separated")
 	text := flag.String("text", "echo-local", "response body per address, comma-separated")
 	// -ttl lets a cell end the plug session NATURALLY (child exits → plug tears
 	// down and restores) instead of `kill`, which on Windows/Git Bash is a brutal
-	// TerminateProcess that never runs the teardown — the takeover cell needs the
+	// TerminateProcess that never runs the teardown - the takeover cell needs the
 	// restore path to actually execute on all three OSes.
 	ttl := flag.Duration("ttl", 0, "exit 0 after this long (0 = run forever)")
 	// -stop-file is the same natural end, on the cell's word instead of a clock:

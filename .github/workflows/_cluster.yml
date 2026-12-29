@@ -75,6 +75,7 @@ jobs:
     name: build the agent image (manual dispatch only)
     if: inputs.image == ''
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - name: Build it from this checkout

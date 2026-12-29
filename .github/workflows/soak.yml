@@ -41,7 +41,7 @@ concurrency:
 
 jobs:
   soak:
-    name: Soak — one session, held for hours
+    name: Soak - one session, held for hours
     runs-on: ubuntu-latest
     # The session's own length plus room for the install and the teardown. A job
     # that dies on its timeout takes its log with it, and the whole point here is
