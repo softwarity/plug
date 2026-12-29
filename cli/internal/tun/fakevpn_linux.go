@@ -53,10 +53,14 @@ func newVPNRig(original []string, _ string, log logfn) (*vpnRig, error) {
 			"follows on Linux, so the probe would be testing a path production does not use", resolvFile())
 	}
 
-	resolvectl, scoped := resolvedScopes(original)
-	if !scoped {
-		log.f("vpn probe: the machine's resolver is %v, not systemd-resolved's stub with resolvectl: "+
+	resolvectl, scoped, stubFirst := resolvedScopes(original)
+	switch {
+	case !scoped:
+		log.f("vpn probe: the machine's resolver is %v, without systemd-resolved's stub or without resolvectl: "+
 			"no per-link domain to declare here", original)
+	case !stubFirst:
+		log.f("vpn probe: this machine lists %v, systemd-resolved's stub among them but not first: the scoped "+
+			"half is run with the stub alone, which is the resolver a per-link domain is declared to", original)
 	}
 
 	// The address has to exist here before the fake resolver can bind port 53 on
@@ -133,6 +137,18 @@ func newVPNRig(original []string, _ string, log logfn) (*vpnRig, error) {
 		// and only the stub's routing can take it to the VPN's resolver.
 		rig.scopeBehindStub = true
 		rig.scope = func() error {
+			// The stub is what applies the scope, so the stub is what plug
+			// must be forwarding to while it is proven. Where the machine
+			// lists another server before it, the file the probe controls
+			// names the stub alone for this half: the state of a machine
+			// whose resolver is systemd-resolved, which is the one the claim
+			// is about. The servers the machine really lists come back with
+			// the VPN's departure (restore), as everywhere else.
+			if !stubFirst {
+				if err := write([]string{resolvedStub}); err != nil {
+					return err
+				}
+			}
 			if err := runResolvectl(resolvectl, "dns", probeLink, probeResolverAddr); err != nil {
 				return err
 			}
@@ -150,20 +166,37 @@ func newVPNRig(original []string, _ string, log logfn) (*vpnRig, error) {
 	return rig, nil
 }
 
-// resolvedScopes reports whether the machine's resolver applies per-link
-// domains plug can rely on, and the resolvectl that declares them: the file
-// plug follows must name the stub first (a machine where systemd-resolved runs
-// but resolv.conf lists the upstream servers themselves bypasses it, and has no
-// split DNS for plug to keep), and resolvectl must be there to declare a scope.
-func resolvedScopes(original []string) (string, bool) {
-	if len(original) == 0 || original[0] != resolvedStub {
-		return "", false
+// resolvedScopes reports whether the scoped half can be proven on this
+// machine, the resolvectl that declares a scope, and whether the stub is the
+// first server the machine lists.
+//
+// It can wherever systemd-resolved is one of the machine's resolvers: the file
+// plug follows names its stub, and resolvectl is there to declare a domain on a
+// link. A machine where systemd-resolved runs but resolv.conf lists the
+// upstream servers themselves bypasses it, has no split DNS for plug to keep,
+// and the half is not run.
+//
+// The stub did not have to be FIRST for that, and the probe used to ask it:
+// some CI runners list another local server before it (127.0.0.100, then the
+// stub), the half skipped itself there, and a proof CI requires was lost to
+// which runner the job landed on. The stub runs on those machines all the
+// same, so the scope is proven there too, with the stub alone in the file the
+// probe controls (see rig.scope).
+func resolvedScopes(original []string) (resolvectl string, scoped, stubFirst bool) {
+	listed := false
+	for _, s := range original {
+		if s == resolvedStub {
+			listed = true
+		}
+	}
+	if !listed {
+		return "", false, false
 	}
 	path, err := exec.LookPath("resolvectl")
 	if err != nil {
-		return "", false
+		return "", false, false
 	}
-	return path, true
+	return path, true, original[0] == resolvedStub
 }
 
 func runResolvectl(resolvectl string, args ...string) error {
