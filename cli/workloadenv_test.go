@@ -83,7 +83,10 @@ func TestEmptyValuesAreNamedBesideTheCount(t *testing.T) {
 // or who plug drops it to. Would have caught: set[k] = v for every key.
 func TestTheMachinesOwnVariablesAreNeverTheClustersToSet(t *testing.T) {
 	cluster := []string{
-		"APP_DB_HOST=odb", "NODE_OPTIONS=--max-old-space-size=512",
+		"APP_DB_HOST=odb", "APP_NODE_ENV=production",
+		// What a runtime reads when it starts is the container's too: it names
+		// files of the image and loads code before the application's first line.
+		"NODE_OPTIONS=--require /app/tracer.js", "BASH_ENV=/app/env.sh", "PERL5OPT=-MTracer", "RUBYOPT=-rtracer", "JAVA_TOOL_OPTIONS=-javaagent:/opt/agent.jar",
 		"PATH=/share/bin", "HOME=/share", "TMPDIR=/share/tmp",
 		"LD_PRELOAD=/share/evil.so", "LD_LIBRARY_PATH=/share", "DYLD_INSERT_LIBRARIES=/share/evil.dylib",
 		"PLUG_CORE=1", "PLUG_STRICT_HOSTKEY=0", "SUDO_UID=0", "SUDO_USER=root", "KUBERNETES_SERVICE_HOST=10.96.0.1",
@@ -94,7 +97,7 @@ func TestTheMachinesOwnVariablesAreNeverTheClustersToSet(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	if !reflect.DeepEqual(keys, []string{"APP_DB_HOST", "NODE_OPTIONS"}) {
+	if !reflect.DeepEqual(keys, []string{"APP_DB_HOST", "APP_NODE_ENV"}) {
 		t.Fatalf("set = %v: only the application's own variables may come from the cluster", keys)
 	}
 	if len(kept) != 0 {

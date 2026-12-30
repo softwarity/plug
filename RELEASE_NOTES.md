@@ -157,6 +157,14 @@ command goes on reading and writing at the same place. On macOS and Linux the
 system's own client reconnects to it. On Windows the drive letter, or the link,
 is put back on the share, so the paths your command holds keep their meaning.
 
+### What a runtime reads at start stays in the cluster
+
+`NODE_OPTIONS`, `BASH_ENV`, `PERL5OPT` and `RUBYOPT` describe how the
+container starts its runtime, files of the image included, as
+`JAVA_TOOL_OPTIONS` does: your command now starts the way it does on your
+machine, whatever the workload sets there. One you want is one you set in your
+shell.
+
 ---
 
 ## 3.1.1
