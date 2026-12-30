@@ -259,11 +259,19 @@ plug pubkey -p my-app</app-code>
       plug pins the agent's host key on first use (<code>~/.plug/known_hosts</code>), and every
       command that talks to the agent checks it, a session as well as <code>members</code>,
       <code>update</code> or <code>doctor</code>. An agent that admits by approval keeps its key with
-      its members, so it answers with the same one after a restart or a redeploy. An open agent
-      makes a new key when its container is recreated, so a changed key is the normal case there:
-      plug pins the new one and prints a one-line notice, worth a glance when you did not redeploy
-      the agent. <code>PLUG_STRICT_HOSTKEY=1</code> turns the notice into a refusal, for an agent
-      whose key is stable. An agent reached on localhost, through
+      its members, so it answers with the same one after a restart or a redeploy, and from the
+      first start that finds that key where it keeps it, it says so to every member it lets in.
+      plug records that beside the pin, and from then on refuses another key at that address, at
+      the first connection of a launch as on a reconnect: the pin has become a check, with
+      nothing to set. The refusal
+      names the two lines to remove from <code>~/.plug/known_hosts</code> for the one legitimate
+      case, an agent whose members were reset, where everybody asks to be admitted again anyway.
+      An open agent makes a new key when its container is recreated, so a changed key is the
+      normal case there: plug pins the new one and prints a one-line notice, worth a glance when
+      you did not redeploy the agent. <code>PLUG_STRICT_HOSTKEY=1</code> turns that notice into a
+      refusal too, for an open agent whose key you made stable yourself, and
+      <code>PLUG_STRICT_HOSTKEY=0</code> pins a changed key whatever the agent said. An agent
+      reached on localhost, through
       <code>kubectl port-forward</code> for instance, is not pinned: its address names no cluster.
     </p>
 

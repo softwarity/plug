@@ -210,7 +210,7 @@ export class CoverageComponent {
         { feat: 'Child runs as you (privilege drop)', os: ['ok', 'ok', 'na'], note: "caps don't cross exec · Credential drop · service is SYSTEM" },
         { feat: 'Pre-create profile at install', os: ['ok', 'ok', 'ok'], note: 'reads host/port off the live ssh' },
         { feat: 'amd64 <em>and</em> arm64', os: ['ok', 'ok', 'ok'], note: 'six binaries; Windows arm64 native, no WSL2, and its WinTUN driver is exercised on a windows-11-arm CI runner' },
-        { feat: 'Uninstall', os: ['warn', 'warn', 'warn'], note: 'removes the binaries, the cached cores and, when asked, the profiles; no CI cell runs it yet' },
+        { feat: 'Uninstall', os: ['ok', 'ok', 'ok'], note: 'stops what holds the datapath (the macOS daemon, the Windows service, which it removes), then removes the binaries, the cached cores and, when asked, the profiles; on Windows also the driver library, the install directory, its PATH entry and the directory shared with the service. <b>In CI on all three OSes</b>: a cell uninstalls the real install right after a session, checks the machine rather than the command\'s word, then installs again and reaches the cluster' },
       ],
     },
     {

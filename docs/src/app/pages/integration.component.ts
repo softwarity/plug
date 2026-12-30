@@ -25,7 +25,12 @@ func (h *host) Unserved(name string)     { h.audit.Unserved(name) }
 
 // Optional (agent.SessionHost): every plug run, as one session.
 func (h *host) SessionOpened(e agent.SessionEvent) { h.audit.Opened(e) }
-func (h *host) SessionClosed(e agent.SessionEvent) { h.audit.Closed(e) }`;
+func (h *host) SessionClosed(e agent.SessionEvent) { h.audit.Closed(e) }
+
+// Optional (agent.KeptHostKey): the key above is the same at every start.
+// The agent tells the clients it lets in, and their plug then refuses any
+// other key at this address.
+func (h *host) HostKeyKept() bool { return true }`;
 
 const start = `const verbArg = "__plug-verb"
 
@@ -112,7 +117,12 @@ ctl.CloseKey(fingerprint, "your key was removed from this gateway")`;
     <p>
       <code>agent.Host</code> answers the first three: <code>HostKey</code>, <code>Verify</code>,
       and the pair <code>Served</code> / <code>Unserved</code>. A Host that also implements
-      <code>agent.SessionHost</code> hears every plug run open and close.
+      <code>agent.SessionHost</code> hears every plug run open and close, and one that implements
+      <code>agent.KeptHostKey</code> has its clients hold it to its host key: say it only when the
+      key really is the same at every start, since a client that was told refuses a new one. The
+      agent asks on every connection it admits, so the answer can change while it runs: the
+      built-in host says yes only from a start that read its key back from its store, and stops
+      saying it if the store is found without it.
     </p>
     <app-code lang="go">{{ host }}</app-code>
     <ul>

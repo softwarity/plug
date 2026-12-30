@@ -21,13 +21,39 @@ gh api -X POST repos/softwarity/plug/actions/runs/<run-id>/pending_deployments \
 The job takes about ten minutes, and its summary names the images and the tag.
 
 The bump rides in the approval's comment: empty is a patch, `minor` or `major`
-say so. Approving releases the build that run tested: the two images are
-rebuilt from that commit with the version compiled in, published under
-`x.y.z`, `x.y`, `x`, `latest` (and the `-hosted` names), checked for the stamp
-and the signature, then release-flow writes the notes under their version,
-commits, tags, and the GitHub Release is created. The version commit is pushed
-with `[skip ci]`: it changes one Markdown file and would otherwise start a
-pipeline that republishes the same tags and cancels the release job mid-way.
+say so. Approving releases the build that run tested, in this order: the two
+images are rebuilt from that commit with the version compiled in and pushed by
+digest, with no name; they are checked for the stamp and signed; release-flow
+writes the notes under their version, and the version commit and its tag reach
+`main` in one atomic push; the digests are then given their names (`x.y.z`,
+`x.y`, `x`, `latest`, and the `-hosted` ones); the GitHub Release is created
+last. Nothing can be pulled by name before the tag exists, so a job that stops
+before the push has published nothing and can simply be approved again on a
+new run. The version commit is pushed with `[skip ci]`: it changes one
+Markdown file and would otherwise start a pipeline that republishes the same
+tags and cancels the release job mid-way.
+
+#### A release that stopped after its tag
+
+Past the push the job does not give up easily: the names are put and read
+back up to five times over two minutes, and whether the tag reached `main` is
+asked of the remote, so a job cancelled during the push still names what it
+tagged. If it stops all the same, its last step says where the release stands,
+in the run's summary, and there are two states:
+
+- **Tagged, not named**: the images are in the registry by digest, signed, and
+  no name points at them. The step prints the two
+  `docker buildx imagetools create` commands that put the names on the digests
+  it built; run them logged in to Docker Hub, then create the GitHub Release.
+- **Tagged and named, no GitHub Release**: the site was not redeployed and
+  Meerkat was not told. Create the release for the tag from its section of
+  `RELEASE_NOTES.md`:
+  `gh release create vX.Y.Z --verify-tag --title vX.Y.Z --notes-file <its notes>`.
+  The site and Meerkat follow from it.
+
+Never run the job again to finish a release: with the version commit at the
+head of `main` it would cut the next version, and it refuses to start for
+that reason.
 
 Not approving costs nothing: the next push to `main` cancels the waiting run.
 A run whose commit says `[skip release]` offers no release. Release notes

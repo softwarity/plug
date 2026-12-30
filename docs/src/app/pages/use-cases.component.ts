@@ -120,7 +120,7 @@ plug -p demo -s orders:8080:3000 npm run start:dev</app-code>
       <li>
         Your process gets the <strong>environment</strong> of the <code>orders</code> it replaces,
         secrets included, and its <strong>volumes</strong>, mounted live. It behaves as the deployed
-        one does, with nothing copied into a <code>.env</code>. <code>--no-env DB_URL</code> keeps
+        one does, with nothing copied into a <code>.env</code>. <code>--no-env=DB_URL</code> keeps
         one variable at your local value.
       </li>
       <li>
@@ -291,7 +291,7 @@ plug -p demo -c mongodb-compass</app-code>
       A one-off script can run with a service's own credentials, read from the deployed workload,
       without parking it and without copying a password anywhere:
     </p>
-    <app-code lang="bash">plug -p demo -c --env-of orders python scripts/backfill.py</app-code>
+    <app-code lang="bash">plug -p demo -c --env-of=orders python scripts/backfill.py</app-code>
     <p>
       This is the cluster's data, not a copy: what the script writes, the team reads.
     </p>

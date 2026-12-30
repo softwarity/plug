@@ -2,6 +2,65 @@
 
 ## NEXT RELEASE
 
+### Options: one way to write a value
+
+A short option takes its value as the next word (`-s web:80:3000`), a long one
+after an equals sign (`--serve=web:80:3000`, `--mount=/data`, `--env-of=orders`).
+The long ones whose value is required still take it as the next word too.
+
+`--no-env` and `--no-mount` take their list after the equals sign only
+(`--no-env=DB_URL`, `--no-mount=/data`). Alone, they leave the next word to be
+your command, whatever it looks like: `--no-mount /usr/bin/env node app.js`
+brings nothing of what the workload mounts and runs your command. A line still
+written `--no-env DB_URL` is stopped with the form to write instead.
+
+Against a cluster whose agent is older than this version, a list is still
+handed over the way that agent's core reads it, and a list it could not read
+(names that are not in capitals, paths that do not start with a slash) is
+refused before anything connects, with `plug update` as the way out.
+
+### A session starts sooner
+
+What a run asks the cluster before your command starts (what the workload
+mounts, the environment it borrows with `--env-of`) is asked on the connection
+the run already holds, and an agent of this version says which version it is
+as it greets a connection. A `plug -s` reaches the cluster over two
+connections, with or without `--env-of`: one fewer for a `-s`, two fewer with
+`--env-of`, each of them a full handshake. On a cluster 50 ms away, a `-s`
+starts your command 0.3 s sooner, and 0.6 s sooner with `--env-of`.
+
+The version coming with the greeting has a second use: a session whose agent
+was updated under it says so when its connection comes back (`the agent moved
+from v3.2.0 to v3.2.1`), with the restart that picks up the new core.
+
+### An agent that admits by approval is checked by its host key
+
+An agent that admits by approval keeps its host key with its members, and
+says so to every member it lets in, from the first start that finds that key
+where it keeps it. plug records it beside the pin, and from then on refuses
+another key at that address, with nothing to configure: the agent you were
+admitted by is the only one your plug talks to. The refusal
+names the two lines to remove from `~/.plug/known_hosts` when the agent's
+members were reset. `PLUG_STRICT_HOSTKEY=0` pins a changed key anyway;
+`PLUG_STRICT_HOSTKEY=1` keeps refusing for every agent, as before. An open
+agent is unchanged: its key is pinned again with a notice.
+
+The check is made by the launcher too, at the first connection of every
+launch: `plug update` brings the launcher that makes it. An agent rolled back
+to 3.1.1 or older answers with a new key at each start, as those versions did:
+its members then remove the two lines the refusal names.
+
+A gateway that embeds the agent gets the same check by implementing
+`KeptHostKey` on its `Host`.
+
+### A release is named once its tag exists
+
+The release job pushes its two images by digest, checks and signs them, puts
+the version commit and its tag on `main` in one push, and only then gives the
+digests their names (`x.y.z`, `x.y`, `x`, `latest`, and the hosted ones). The
+GitHub Release comes last. A job that stops before the tag has published
+nothing, so `latest` always designates a tagged version.
+
 ### Closing the terminal ends the session
 
 Close the tab or the window a session runs in and plug ends it as it does on
@@ -66,6 +125,18 @@ transfer does not lose segments to it.
 
 A cluster named by an IPv6 literal is reached through the shared datapath as it
 is on Linux.
+
+### `plug uninstall` takes all of plug with it
+
+On Windows it stops the datapath service and removes it, then the binary, the
+driver library beside it, the install directory, its entry in your PATH and
+the directory shared with the service. The service was installed from an
+elevated shell, once, and is removed from one: from any other shell the
+command says so and changes nothing. On macOS it stops the datapath daemon
+first, the way `plug down` does, and hands the system resolver back.
+
+On every OS, whatever could not be removed is named, and the last line then
+reads `plug uninstalled, except what is named above.`
 
 ---
 

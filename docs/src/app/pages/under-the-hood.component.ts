@@ -206,8 +206,8 @@ import { RouterLink } from '@angular/router';
       included as the pod already had them, are handed to your command, <strong>the cluster's value
       winning</strong> over whatever the shell or a <code>.env</code> left inherited (so the process
       behaves as in the cluster), the container's own plumbing (<code>PATH</code>,
-      <code>KUBERNETES_*</code>) left out, <code>--no-env</code> to opt out (or <code>--no-env A,B</code>
-      to keep YOUR value for a key), <code>--env-of &lt;name&gt;</code> to take another
+      <code>KUBERNETES_*</code>) left out, <code>--no-env</code> to opt out (or <code>--no-env=A,B</code>
+      to keep YOUR value for a key), <code>--env-of=&lt;name&gt;</code> to take another
       workload's instead (a <code>-c</code> script with a service's credentials, a <code>-s</code>
       borrowing its neighbour's). Its <strong>mounted secret and config files</strong> come too - a
       CA in PEM, a keystore, a token - and the variables that name their path are repointed. On
@@ -238,7 +238,7 @@ import { RouterLink } from '@angular/router';
       through the tunnel like any service and mounts it with the SMB client the OS already has -
       nothing to install, on macOS, Linux and Windows (a drive letter there). Each volume lands under the session's directory at its cluster path,
       the variables naming it repointed, so the process finds its data where its environment
-      says; <code>--no-mount</code> brings none of it, files included, <code>--mount /data</code> puts one at the exact path.
+      says; <code>--no-mount</code> brings none of it, files included, <code>--mount=/data</code> puts one at the exact path.
       The helper is tied to the session as the name is: reaped by the agent when the session
       dies, re-provisioned after a reconnect with the mount left untouched. The peers those variables name the Kubernetes way,
       <code>rabbitmq.shop.svc.cluster.local</code>, resolve through plug like the bare name does,

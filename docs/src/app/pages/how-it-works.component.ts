@@ -260,7 +260,7 @@ import { PausableComponent } from '../pausable/pausable.component';
     <p>
       A project is Quarkus or Micronaut when its <code>pom.xml</code> or
       <code>build.gradle</code> names it, and Spring Boot otherwise.
-      <code>--no-env NAME</code> keeps plug from setting that variable, and a path under a mount
+      <code>--no-env=NAME</code> keeps plug from setting that variable, and a path under a mount
       left out with <code>--no-mount</code> is not looked for.
     </p>
     <p>

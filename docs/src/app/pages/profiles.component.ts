@@ -81,7 +81,7 @@ plug rm staging          # remove a profile</app-code>
       <code>2222</code>) - handy for a quick try or for CI. It overrides the selected profile for
       that one run:
     </p>
-    <app-code lang="bash">plug --host swarm-node.example.com --port 2222 -s my-app:8080:3000 npm run start:dev</app-code>
+    <app-code lang="bash">plug --host=swarm-node.example.com --port=2222 -s my-app:8080:3000 npm run start:dev</app-code>
 
     <h3>Versions - the launcher model</h3>
     <p>

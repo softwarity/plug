@@ -169,9 +169,12 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
       <tr>
         <td><code>plug uninstall [--purge|--keep-config]</code></td>
         <td>
-          remove plug from this machine: its binaries and the cached cores. Your profiles stay
-          unless you say yes when asked; <code>--purge</code> removes them without asking,
-          <code>--keep-config</code> keeps them without asking
+          remove plug from this machine: what holds the datapath (the macOS daemon, the Windows
+          service), its binaries and the cached cores. Your profiles stay unless you say yes when
+          asked; <code>--purge</code> removes them without asking, <code>--keep-config</code> keeps
+          them without asking. Whatever it could not remove is named, and the last line says so.
+          On Windows, where the service was installed from an elevated shell, it is removed from
+          one: from any other shell the command says so and changes nothing
         </td>
         <td></td>
       </tr>
@@ -195,6 +198,12 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
     </div>
 
     <h3>Options</h3>
+    <p>
+      A short option takes its value as the next word (<code>-s web:80:3000</code>), a long one
+      after an equals sign (<code>--serve=web:80:3000</code>). <code>--no-env</code> and
+      <code>--no-mount</code>, whose value is optional, take it after the equals sign only: alone,
+      they leave the next word to be your command.
+    </p>
     <div class="table-scroll" role="region" aria-label="Options" tabindex="0">
     <table>
       <thead>
@@ -206,17 +215,17 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
       </thead>
       <tbody>
       <tr>
-        <td><code>-p, --profile &lt;name&gt;</code></td>
+        <td><code>-p, --profile=&lt;name&gt;</code></td>
         <td>use profile <code>~/.plug/&lt;name&gt;.conf</code> (created on first use)</td>
         <td><a routerLink="/profiles">Profiles</a></td>
       </tr>
       <tr>
-        <td><code>-H, --host &lt;host&gt;</code> <code>--port &lt;port&gt;</code></td>
+        <td><code>-H, --host=&lt;host&gt;</code> <code>--port=&lt;port&gt;</code></td>
         <td>point at a cluster directly, no profile (default port <code>2222</code>)</td>
         <td><a routerLink="/profiles">Profiles</a></td>
       </tr>
       <tr>
-        <td><code>-s, --serve &lt;name:cluster-port:local-port&gt;</code></td>
+        <td><code>-s, --serve=&lt;name:cluster-port:local-port&gt;</code></td>
         <td>
           serve this process under a cluster name for the session (repeatable; a deployed owner of
           the name is stopped for the session, then put back). <code>local-port</code> may be a
@@ -231,13 +240,13 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
         <td><a routerLink="/getting-started">Getting started</a></td>
       </tr>
       <tr>
-        <td><code>--no-env [A,B]</code></td>
+        <td><code>--no-env[=A,B]</code></td>
         <td>
           do <strong>not</strong> hand your command the environment of the workload it replaces.
           By default a <code>-s</code> that takes over a deployed service gives your command that
           service's variables, secrets included, and <strong>the cluster's value wins</strong> over
           whatever the shell or a <code>.env</code> left inherited - so the process behaves as in the
-          cluster. <code>--no-env</code> alone turns projection off; <code>--no-env A,B</code> holds
+          cluster. <code>--no-env</code> alone turns projection off; <code>--no-env=A,B</code> holds
           A and B back to <strong>your</strong> local value (the escape for a test database),
           projecting the rest. On Kubernetes this reads the workload's pod with <code>exec</code>; see the
           <code>pods/exec</code> rule in <code>plug-k8s.yaml</code>, and <code>plug doctor</code>
@@ -245,19 +254,19 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
         </td>
       </tr>
       <tr>
-        <td><code>--env-of &lt;name&gt;</code></td>
+        <td><code>--env-of=&lt;name&gt;</code></td>
         <td>
           hand your command the environment of <strong>that</strong> deployed workload instead,
           without stopping it: a <code>-c</code> one-off script run with a service's own
-          credentials (<code>plug -c --env-of orders-svc python job.py</code>), or a
+          credentials (<code>plug -c --env-of=orders-svc python job.py</code>), or a
           <code>-s</code> that borrows the variables of the service it talks to rather than of
           the one it replaces. Same rules as the default: secrets included, your own variables
-          winning, <code>--no-env A,B</code> still leaving keys out. A bare <code>--no-env</code>
+          winning, <code>--no-env=A,B</code> still leaving keys out. A bare <code>--no-env</code>
           beside it is refused, it would say two things at once.
         </td>
       </tr>
       <tr>
-        <td><code>--mount &lt;spec&gt;</code></td>
+        <td><code>--mount=&lt;spec&gt;</code></td>
         <td>
           put one of the workload's <strong>volumes</strong> at a path here, <strong>live, read-write</strong>,
           for the session - a Docker volume, a bind, a PersistentVolumeClaim. <strong>By default</strong> every
@@ -267,9 +276,9 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
           brings nothing the workload mounts, its secret and config files included: your command
           uses yours, at the paths you give it. <code>--no-mount=/a,/b</code> leaves out what is at
           or under those paths, files and volumes alike, and they keep the pod's path. <code>--mount</code> is the
-          explicit form, at the exact path: <code>--mount /data</code> is its <code>/data</code> at <code>/data</code>;
-          <code>--mount data:/srv/data</code> its volume "data" at <code>/srv/data</code>;
-          <code>--mount api:/data:/srv/data</code> names the workload. The mount point (or,
+          explicit form, at the exact path: <code>--mount=/data</code> is its <code>/data</code> at <code>/data</code>;
+          <code>--mount=data:/srv/data</code> its volume "data" at <code>/srv/data</code>;
+          <code>--mount=api:/data:/srv/data</code> names the workload. The mount point (or,
           when it does not exist yet, its nearest existing parent) must be yours: plug mounts
           with privilege and only where you could have written unprivileged. Unnamed, it is the
           <code>-s</code> one or the <code>--env-of</code> one. Repeatable. Nothing is installed:
@@ -288,7 +297,7 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
           create/delete, re-apply <code>plug-k8s.yaml</code>. The helper listens on
           1445 (on Kubernetes its Service answers on 445) and on OpenShift and OKD satisfies the
           <code>restricted</code> SCC with nothing to grant. On Windows a mount lands on a drive
-          letter (an automatic one takes a free letter from Z down; <code>--mount /data:Y:</code>
+          letter (an automatic one takes a free letter from Z down; <code>--mount=/data:Y:</code>
           names one), the variables repointed at it the same way. With <code>--dockerrun</code>
           the container gets the volume at its exact cluster path.
         </td>
@@ -369,7 +378,7 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
       <li><code>plug install-service</code> / <code>plug remove-service</code> - Windows only: create/remove the datapath service (one elevated run; the <a routerLink="/getting-started">installer</a> already does it).</li>
       <li><code>plug init</code> - run the profile wizard explicitly (it runs by itself when no profile exists).</li>
       <li><code>PLUG_DOCKER_IMAGE</code> - the image <code>--dockerrun</code> takes its Linux plug binary from. Defaults to the published <code>softwarity/plug</code> matching your CLI; set it when running a plug built from source, whose version was never published.</li>
-      <li><code>PLUG_STRICT_HOSTKEY=1</code> - refuse an agent whose host key changed, where plug otherwise pins the new one and says so. For an agent whose key is stable: see <a routerLink="/security">Security model</a>.</li>
+      <li><code>PLUG_STRICT_HOSTKEY</code> - what plug does when an agent's host key changed. Unset, it refuses for an agent that said it keeps its key (one that admits by approval) and pins the new key with a notice for any other. <code>1</code> refuses for every agent, <code>0</code> pins the new key for every agent. See <a routerLink="/security">Security model</a>.</li>
       <li><code>PLUG_KEEPALIVE_SECS</code> - how often plug checks that the tunnel still answers, in seconds (15 by default). Two checks missed in a row and it reconnects. Lower it on a link that drops an idle connection sooner than that.</li>
       <li><code>PLUG_DNS_TRACE=1</code> - log every DNS answer plug gives, one line each: the name, the type, the result. For a name the system says it cannot resolve, it tells whether plug was asked at all and what it answered. Read it where the datapath logs: the session's own output on Linux, <code>/var/run/plug/daemon.log</code> on macOS, <code>%ProgramData%\\plug\\service.log</code> on Windows. The datapath reads the variable when it starts, so run <code>plug down</code> first on macOS, and on Windows set it for the machine and restart the service.</li>
     </ul>
