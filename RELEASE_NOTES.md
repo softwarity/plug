@@ -138,6 +138,13 @@ first, the way `plug down` does, and hands the system resolver back.
 On every OS, whatever could not be removed is named, and the last line then
 reads `plug uninstalled, except what is named above.`
 
+### On Swarm, a name keeps its address when its session reconnects
+
+A session whose connection drops comes back by itself and serves its names
+again. On Swarm, a name that replaces no deployed service now keeps its
+address through that, and through a restart of the agent, as it already did on
+Kubernetes: whoever cached the address keeps reaching the name.
+
 ---
 
 ## 3.1.1
