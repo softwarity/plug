@@ -1,5 +1,3 @@
-//go:build !windows
-
 package tun
 
 import (
@@ -7,11 +5,9 @@ import (
 	"testing"
 )
 
-// The unix primitives behind the ancestry walk, asked about this very process.
-// On macOS they feed the live router; on Linux they are the reference
-// implementation nothing calls yet (see pidroute_linux.go), and this is what
-// keeps that implementation true. Windows has its own pair in
-// pidroute_windows_test.go.
+// The macOS primitives behind the ancestry walk, asked about this very
+// process: they feed the live router. Windows has its own pair in
+// pidroute_windows_test.go; Linux attributes no flow and has none.
 
 func TestProcStartSelf(t *testing.T) {
 	// The real per-OS procStart must return a positive, readable stamp for us.

@@ -22,8 +22,7 @@ import (
 // that have one: the macOS global daemon and the Windows SYSTEM service, each
 // over the OS's own primitives (pidroute_darwin.go, pidroute_windows.go).
 // Linux runs one datapath per launch and never attributes a flow, which is why
-// this file is not built there; its Linux primitives (pidroute_linux.go) wait
-// for the day it does.
+// this file is not built there.
 
 // The multicluster case is the only one left with a type: a clusterRouter
 // interface and a staticRouter that always answered its one key used to sit here,

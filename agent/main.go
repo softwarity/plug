@@ -33,10 +33,8 @@
 //
 // Direct argv modes (not reachable over SSH):
 //
-//	preflight                  refuse to boot without orchestrator access
-//
+//	plug-agent serve                      the agent: preflight, boot sweep, server
 //	plug-agent signpost <port> <target>   the signpost container's process
-//	plug-agent gc                         boot-time cleanup (entrypoint)
 package agent
 
 import (
@@ -89,9 +87,6 @@ func Main() {
 			}
 			signpost(args[1:])
 			return
-		case "gc":
-			gc()
-			return
 		case "mount-serve":
 			// The live-mount helper's process: this image, with a workload's
 			// volume at /mnt/vol, serving it over SMB for one session.
@@ -127,9 +122,6 @@ func Main() {
 			// In place of a workload's process, in its own pod (standin.go).
 			standinMain()
 			return
-		case "preflight":
-			preflight()
-			return
 		case "serve":
 			// The container's whole process: what entrypoint.sh and sshd did
 			// between them, in one binary that never forks a privileged helper.
@@ -147,21 +139,11 @@ func Main() {
 	dispatch(strings.Fields(os.Getenv("SSH_ORIGINAL_COMMAND")))
 }
 
-// preflight refuses to start an agent that cannot do the job it is deployed
-// for. plug exists to plug services into a cluster: an agent with no way to
-// create a name can carry sessions but not serve one, and a deployment that
-// only reveals that the first time someone runs -s has hidden a missing mount
-// or a missing RBAC behind an otherwise healthy container. Fail here, once, at
-// the moment the stack file is in front of whoever wrote it.
-// preflight is the argv verb: refuses to boot, which is right for a dedicated
-// agent (see Preflight for why an embedder must decide for itself).
-func preflight() {
-	if err := Preflight(); err != nil {
-		fatal("%v", err)
-	}
-}
-
 // Preflight reports whether this agent can provision cluster names at all.
+// plug exists to plug services into a cluster: an agent with no way to create
+// a name can carry sessions but not serve one, and a deployment that only
+// reveals that the first time someone runs -s has hidden a missing mount or a
+// missing RBAC behind an otherwise healthy container.
 //
 // Returned rather than fatal, because the right reaction differs. A dedicated
 // agent should die: a healthy-looking container that fails on someone's first
