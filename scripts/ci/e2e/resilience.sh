@@ -95,23 +95,30 @@ do_resilience() {
   local raddr_before raddr_after
   addr_bad=0
   raddr_before="$(cresolve)"
-  # What the session says of ONE name once it is back: re-provisioned AND
+  # What the session says of $vipname once it is back: re-provisioned AND
   # reached again through the cluster. The other things it can say after a
   # reconnect are warnings (the verb failed, the agent refused, nothing reached
   # the name), and counting those as proof gave a green tick to a name that had
   # not come back. said_back counts any of them, for telling "never cut" from
   # "cut and not healed".
+  #
+  # Read off $vipname, never off $rname: a name nobody deploys is served by a
+  # signpost and says one such line at every reconnect, where a name taken
+  # over from a deployed workload may be served by a stand-in, which says "the
+  # stand-in is reached again" and only when it first failed to. $rname is
+  # held to what it is for instead: the answers a workload in the cluster gets.
   healed()    { grep -cF "$1: re-provisioned and verified after reconnect" /tmp/resilience.out 2>/dev/null || true; }
   said_back() { grep -F "after reconnect" /tmp/resilience.out 2>/dev/null | grep -cF "$1" || true; }
   local n_blip_base; n_blip_base="$(grep -c "after reconnect" /tmp/resilience.out 2>/dev/null || true)"
-  local vip_base rn_base; vip_base="$(healed "$vipname")"; rn_base="$(healed "$rname")"
+  local vip_base; vip_base="$(healed "$vipname")"
   plug_to "$ip_b" curl -s --max-time 10 "http://chaos:8095/kill-sessions?svc=$ragent" >/tmp/killsess.out 2>&1 || true
   # Did the kill actually happen? On k8s it answers 501 (a pod cannot be frozen),
   # so NOTHING reconnects - and an unchanged address would then read as proof
   # when it is merely the absence of an event. Say that, rather than let a
   # reader take silence for evidence.
   if ! grep -q killing /tmp/killsess.out 2>/dev/null; then
-    echo "live-reconnect: NOT EXERCISED here - $(head -c 90 /tmp/killsess.out 2>/dev/null | tr -d '\r\n')"
+    # chaos's own answer is the last line: plug's lines come before it.
+    echo "live-reconnect: NOT EXERCISED here - $(tr -d '\r' < /tmp/killsess.out 2>/dev/null | tail -1 | cut -c1-120)"
     sum "**name keeps its address across a live reconnect** · not exercised on this family"
   else
   # The blip is believed on the session's own word, never on chaos's: it says
@@ -120,13 +127,13 @@ do_resilience() {
   # while cutting nothing, and the address below was found unchanged across a
   # blip that had not happened. Frozen 30s, then the reconnect and the
   # re-provisioning: up to 75s for the line to appear.
-  # Both names of the session come back, each with its line: the address is
-  # read once the second has said it, or when the wait runs out with one.
-  local n_blip_after=0 vip_now=0 rn_now=0
+  # The address is read once $vipname has said it is back, or when the wait
+  # runs out without it.
+  local n_blip_after=0 vip_now=0
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     sleep 5
-    vip_now="$(healed "$vipname")"; rn_now="$(healed "$rname")"
-    [ "${vip_now:-0}" -gt "${vip_base:-0}" ] && [ "${rn_now:-0}" -gt "${rn_base:-0}" ] && break
+    vip_now="$(healed "$vipname")"
+    [ "${vip_now:-0}" -gt "${vip_base:-0}" ] && break
   done
   n_blip_after="$(grep -c "after reconnect" /tmp/resilience.out 2>/dev/null || true)"
   if [ "${n_blip_after:-0}" -le "${n_blip_base:-0}" ]; then
@@ -134,13 +141,20 @@ do_resilience() {
     echo "    --- session output ---"; tail -8 /tmp/resilience.out 2>/dev/null | sed 's/^/    /'
     sum "**name keeps its address across a live reconnect** ❌ - the transport was never cut"
     addr_bad=1
-  elif [ "${vip_now:-0}" -le "${vip_base:-0}" ] || [ "${rn_now:-0}" -le "${rn_base:-0}" ]; then
-    # Cut, and back, but a name was not re-provisioned and reached again: an
+  elif [ "${vip_now:-0}" -le "${vip_base:-0}" ]; then
+    # Cut, and back, but the name was not re-provisioned and reached again: an
     # address found unchanged below would be the address of a name left as it
     # was, not of one that came back in place.
-    echo "--- live-reconnect FAIL - the session reconnected and did not bring both names back as verified ($vipname: $((${vip_now:-0} - ${vip_base:-0})), $rname: $((${rn_now:-0} - ${rn_base:-0})), want 1 each)"
+    echo "--- live-reconnect FAIL - the session reconnected and did not bring $vipname back as verified"
     echo "    --- what it said after the reconnect ---"; grep -F "after reconnect" /tmp/resilience.out 2>/dev/null | tail -6 | sed 's/^/    /'
-    sum "**name keeps its address across a live reconnect** ❌ - a name did not come back verified after the blip"
+    sum "**name keeps its address across a live reconnect** ❌ - $vipname did not come back verified after the blip"
+    addr_bad=1
+  elif ! retry_until 6 3 "local-res-$leg" bprobe; then
+    # And the name it took over is still answered from this runner: the other
+    # half of "the session came back", read where it counts.
+    echo "--- live-reconnect FAIL - after the blip a workload in the cluster gets '${ru_out:-nothing}' from $rname (want local-res-$leg): the takeover did not come back"
+    echo "    --- session output ---"; tail -8 /tmp/resilience.out 2>/dev/null | sed 's/^/    /'
+    sum "**name keeps its address across a live reconnect** ❌ - the takeover did not come back after the blip"
     addr_bad=1
   fi
   raddr_after="$(cresolve)"
@@ -184,7 +198,7 @@ do_resilience() {
   # carries, answered 500 "no pod labelled", the reply went to /dev/null, and
   # two green ticks were awarded per leg for a session that was never cut.
   local n_reconnect_before n_reconnect_after cut_proven=0
-  n_reconnect_before="$(said_back "$rname")"
+  n_reconnect_before="$(said_back "$vipname")"
   plug_to "$ip_b" curl -s --max-time 10 "http://chaos:8095/restart-agent?svc=$ragent" >/tmp/restart.out 2>&1 || true
   if ! grep -q restarting /tmp/restart.out 2>/dev/null; then
     echo "--- resilience FAIL - chaos did not restart $ragent; it said: '$(head -c 200 /tmp/restart.out 2>/dev/null | tr -d '\r\n')'"
@@ -201,13 +215,13 @@ do_resilience() {
   # Proof that the transport actually died: the session says so itself when it
   # comes back ("re-provisioned and verified after reconnect", or one of the
   # WARNING forms, every one of which carries "after reconnect"). Counted for
-  # $rname alone, against what the blip above already wrote for it: the two
-  # names each say their line, and the other name's, written late, must not
-  # stand for this one's. A local answer with no new reconnect line is a
-  # session that was never cut, whatever chaos answered, and this cell is
-  # about the cut.
+  # $vipname alone, the name that says one such line per reconnect, against
+  # what the blip above already wrote for it, and the blip waited for that
+  # line: a line written late by the blip cannot stand for this restart's. A
+  # local answer with no new reconnect line is a session that was never cut,
+  # whatever chaos answered, and this cell is about the cut.
   for _ in 1 2 3 4 5 6; do
-    n_reconnect_after="$(said_back "$rname")"
+    n_reconnect_after="$(said_back "$vipname")"
     [ "${n_reconnect_after:-0}" -gt "${n_reconnect_before:-0}" ] && { cut_proven=1; break; }
     sleep 5
   done
