@@ -225,6 +225,35 @@ func dockerAPI(method, path string, body any, out any) (int, error) {
 	return readAPIReply(resp.StatusCode, resp.Status, data, out, true)
 }
 
+// removalWait bounds the wait for a removal somebody else started.
+var removalWait = 15 * time.Second
+
+// dockerRemoveGone removes a container and returns once it is gone. Already
+// gone is that outcome, and so is a removal already in progress, which Docker
+// answers with a conflict: this agent's own sweep started it a moment ago, or
+// the verb of the session that held the name. What the caller wants is the
+// name free, so it is waited for; a container of that name cannot be created
+// before the old one is gone. Reported as a failure, the conflict left a
+// session that had just reconnected without its name until its next
+// reconnect.
+func dockerRemoveGone(ref string) error {
+	code, err := dockerAPI("DELETE", "/containers/"+ref+"?force=1", nil, nil)
+	if err == nil || code == 404 {
+		return nil
+	}
+	if code != 409 {
+		return err
+	}
+	for deadline := time.Now().Add(removalWait); ; time.Sleep(100 * time.Millisecond) {
+		if c, _ := dockerAPI("GET", "/containers/"+ref+"/json", nil, nil); c == 404 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return err
+		}
+	}
+}
+
 // containerIDFromMount reads THIS container's id from the Docker-bind-mounted
 // paths in mountinfo (`…/containers/<id>/{resolv.conf,hostname,hosts}`), which
 // the kernel exposes and is therefore authoritative, unlike the hostname (a

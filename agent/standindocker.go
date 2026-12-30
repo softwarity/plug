@@ -748,7 +748,7 @@ func containerStandin(name string, pairs []portPair, session, token string, leav
 		if len(pairs) == 0 || held.Config.Labels[sessionOwnerLabel] == owner {
 			answer("%s", reply())
 		}
-		if _, err := dockerAPI("DELETE", "/containers/"+signpostName(name)+"?force=1", nil, nil); err != nil {
+		if err := dockerRemoveGone(signpostName(name)); err != nil {
 			answer("error: replacing the stand-in of %q: %v", name, err)
 		}
 	}

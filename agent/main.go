@@ -1664,10 +1664,7 @@ func restoreContainerParked(name string) error {
 		// Its log goes with it: a collector is left the time to read the end.
 		time.Sleep(standinRemoveWait)
 	}
-	if code, err := dockerAPI("DELETE", "/containers/"+signpostName(name)+"?force=1", nil, nil); err != nil && code != 404 {
-		return err
-	}
-	return nil
+	return dockerRemoveGone(signpostName(name))
 }
 
 // restartParkedContainers starts every id in a receipt and returns the ids it
