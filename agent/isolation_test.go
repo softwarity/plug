@@ -2,10 +2,18 @@ package agent
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+// mainAsEnv makes a copy of this test binary BE the agent: it waits for its
+// stdin to close, then runs Main with the command line the variable holds.
+// What Main does to the whole process (how it ends, what a signal does to it)
+// can only be seen on a process of its own.
+const mainAsEnv = "PLUG_AGENT_TEST_MAIN_AS"
 
 // TestMain keeps this suite off the machine it runs on.
 //
@@ -20,6 +28,12 @@ import (
 // happens to be installed where it runs, so the defaults are moved here, once,
 // to places that hold nothing.
 func TestMain(m *testing.M) {
+	if as := os.Getenv(mainAsEnv); as != "" {
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Args = append([]string{"plug-agent"}, strings.Fields(as)...)
+		Main()
+		os.Exit(0)
+	}
 	dir, err := os.MkdirTemp("", "plug-agent-test-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cannot isolate the suite:", err)

@@ -50,11 +50,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -67,6 +69,14 @@ func Main() {
 	// itself (see verbExit): this is where their line is printed and the process
 	// ends, exactly as before.
 	defer exitOnVerbExit()
+	// A process whose log nobody reads keeps running. Go ends a program that
+	// writes to a broken pipe on its stdout or stderr, without a word, and an
+	// agent is its container's first process: its log is a pipe the container
+	// runtime reads. That reader gone for a moment was the agent gone at its
+	// next line, a session's request cut in the middle and every other session
+	// with it, and nothing in the log to say why. The same holds for a
+	// signpost, a mount helper and a stand-in, which all start here.
+	signal.Ignore(syscall.SIGPIPE)
 	args := os.Args[1:]
 	if len(args) > 0 {
 		switch args[0] {
