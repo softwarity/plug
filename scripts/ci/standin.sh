@@ -509,7 +509,15 @@ CGI
   kubectl -n argocd expose deploy git --port=3000 >/dev/null
   local d
   for d in deploy/git deploy/argocd-repo-server deploy/argocd-redis statefulset/argocd-application-controller; do
-    kubectl -n argocd rollout status --timeout=240s "$d" >/dev/null || die "argocd: $d did not come up"
+    kubectl -n argocd rollout status --timeout=240s "$d" >/dev/null || {
+      # Why, said before the cluster is gone: what each pod is waiting for and
+      # the last things that happened to them. This fixture is somebody else's
+      # software pulled from somebody else's registry, and "did not come up"
+      # alone named neither the image nor the reason.
+      kubectl -n argocd get pods -o wide 2>&1 | sed 's/^/    /'
+      kubectl -n argocd get events --sort-by=.lastTimestamp 2>&1 | tail -15 | cut -c1-220 | sed 's/^/    /'
+      die "argocd: $d did not come up"
+    }
   done
 }
 git_push() { # git_push: what is in $WORK/repo, as the repository's main
