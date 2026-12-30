@@ -133,7 +133,8 @@ driver library beside it, the install directory, its entry in your PATH and
 the directory shared with the service. The service was installed from an
 elevated shell, once, and is removed from one: from any other shell the
 command says so and changes nothing. On macOS it stops the datapath daemon
-first, the way `plug down` does, and hands the system resolver back.
+first, the way `plug down` does, hands the system resolver back, then removes
+the launcher the installer handed to root and the cores it kept, with no sudo.
 
 On every OS, whatever could not be removed is named, and the last line then
 reads `plug uninstalled, except what is named above.`
