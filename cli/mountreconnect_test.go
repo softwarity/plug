@@ -189,6 +189,7 @@ func TestAMountIsServedAgainOnTheHelperAskedForAgain(t *testing.T) {
 		reply     mountReply // the helper asked for again
 		noAnswer  bool       // it never answers
 		mountErr  error      // this machine cannot mount it
+		notYet    int        // the machine does not find the helper's name for that many tries
 		moved     bool       // a later reconnect moved the session's port meanwhile
 		ended     bool       // the session is over
 		remounted bool
@@ -197,6 +198,7 @@ func TestAMountIsServedAgainOnTheHelperAskedForAgain(t *testing.T) {
 	}{
 		{name: "held by name, another helper", reply: now, remounted: true, says: "[plug] /data of geo: served again after reconnect\n"},
 		{name: "held by name, a workload's share", share: true, reply: now, remounted: true, says: "[plug] geo's files and volumes: served again after reconnect\n"},
+		{name: "held by name, a name the machine finds at the third try", reply: now, notYet: 2, remounted: true, says: "[plug] /data of geo: served again after reconnect\n"},
 		{name: "held by name, the same helper", reply: was, says: "[plug] /data of geo: served again after reconnect\n"},
 		{name: "held through plug's forward", forward: true, reply: now, says: "[plug] /data of geo: served again after reconnect\n"},
 		{name: "the helper never answers", reply: now, noAnswer: true, says: "[plug] WARNING /data of geo: not served after reconnect: its helper at plug-mnt-geo-4e5f6a7b:445 did not answer"},
@@ -206,11 +208,11 @@ func TestAMountIsServedAgainOnTheHelperAskedForAgain(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			saved := mountBackBudget
-			mountBackBudget = 50 * time.Millisecond
-			t.Cleanup(func() { mountBackBudget = saved })
+			savedBudget, savedEvery := mountBackBudget, mountAgainEvery
+			mountBackBudget, mountAgainEvery = 300*time.Millisecond, 10*time.Millisecond
+			t.Cleanup(func() { mountBackBudget, mountAgainEvery = savedBudget, savedEvery })
 			smb := installFakeSMB(t)
-			smb.err = c.mountErr
+			smb.err, smb.failFirst = c.mountErr, c.notYet
 			f := fakeMountSession(nil)
 			if c.noAnswer {
 				f.dial = func(string) (net.Conn, error) { return nil, errors.New("no route to host") }

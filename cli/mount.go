@@ -933,8 +933,12 @@ func (s *mountSession) armRearm() {
 }
 
 // mountBackBudget bounds the wait for a helper asked for again after a
-// reconnect, as mountHelperBudget bounds its first start.
-var mountBackBudget = mountHelperBudget
+// reconnect, as mountHelperBudget bounds its first start, and then the tries
+// at mounting it again where it is held by name, mountAgainEvery apart.
+var (
+	mountBackBudget = mountHelperBudget
+	mountAgainEvery = 2 * time.Second
+)
 
 // servedAgain is the second half of a re-provision: it waits for the helper
 // that was asked for and says the mount is back, as a name says it is reached
@@ -954,23 +958,54 @@ func (s *mountSession) servedAgain(m *liveMount, reply mountReply, port string) 
 	if !back {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.done.Load() {
+	if !m.mounted || m.fw != nil || m.host == reply.host {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !s.done.Load() {
+			info("%s: served again after reconnect", m.what())
+		}
 		return
 	}
-	if m.mounted && m.fw == nil && m.host != reply.host {
-		if err := unmountSMB(m.spec.path); err != nil {
-			info("WARNING %s: still mounted on the helper that is gone, after reconnect: %v", m.what(), err)
+	// Held by name. The helper answers the agent, which is not yet the OS
+	// finding its name: that goes through the machine's datapath, whose own
+	// connection to a restarted agent may come back seconds after this
+	// session's (Windows said "the network name cannot be found" to the first
+	// try, on a helper that was up). So the mount is tried until it holds, for
+	// as long as the helper is still the session's. The old mapping goes
+	// first, once; the teardown is let in between two tries.
+	deadline := time.Now().Add(mountBackBudget)
+	undone := false
+	for {
+		s.mu.Lock()
+		if s.done.Load() {
+			s.mu.Unlock()
 			return
 		}
-		if _, err := mountSMB(mountTarget{mountReply: reply, pass: m.pass}, m.spec.path); err != nil {
+		if !undone {
+			if err := unmountSMB(m.spec.path); err != nil {
+				s.mu.Unlock()
+				info("WARNING %s: still mounted on the helper that is gone, after reconnect: %v", m.what(), err)
+				return
+			}
+			undone = true
+		}
+		_, err := mountSMB(mountTarget{mountReply: reply, pass: m.pass}, m.spec.path)
+		if err == nil {
+			m.host = reply.host
+			info("%s: served again after reconnect", m.what())
+			s.mu.Unlock()
+			return
+		}
+		s.mu.Unlock()
+		if stale() {
+			return
+		}
+		if time.Now().After(deadline) {
 			info("WARNING %s: could not be mounted again at %s after reconnect: %v", m.what(), m.spec.path, err)
 			return
 		}
-		m.host = reply.host
+		time.Sleep(mountAgainEvery)
 	}
-	info("%s: served again after reconnect", m.what())
 }
 
 // helperBack waits for a helper asked for again after a reconnect to answer,

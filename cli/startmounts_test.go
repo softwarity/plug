@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -48,6 +49,9 @@ type fakeSMB struct {
 	at        []string
 	unmounted []string
 	err       error
+	// failFirst mounts are refused before one holds, the way a name the
+	// machine does not find yet is.
+	failFirst int
 }
 
 // seen is what was mounted and unmounted so far, copies.
@@ -67,6 +71,10 @@ func installFakeSMB(t *testing.T) *fakeSMB {
 		defer s.mu.Unlock()
 		if s.err != nil {
 			return "", s.err
+		}
+		if s.failFirst > 0 {
+			s.failFirst--
+			return "", errors.New("System error 67 has occurred. The network name cannot be found.")
 		}
 		if path == "" {
 			path = string(rune('Z'-len(s.at))) + `:\`
