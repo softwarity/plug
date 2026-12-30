@@ -1748,19 +1748,33 @@ func digestFor(img string, repoDigests []string) string {
 // scales the parked workload back up, and an address is not worth a deployed
 // service left at zero replicas.
 //
+// A name whose session VANISHED lingers too, where nothing was parked behind
+// it (the sweep's retire, dockerSignpostServices). A session that vanished is
+// very often one that is coming back: its connection dropped, it reconnects
+// and serves the name again within seconds, and between the two its port
+// answers nothing. A sweep landing in that window used to delete the signpost,
+// and the name came back on a new address for every caller that had cached
+// the old one, exactly what the linger exists to prevent. An agent that
+// restarts sweeps at boot with every session's port dead, so it is the same
+// window, taken every time.
+//
 // The grace, the stamp and the rule that reaps a stamp past its grace are the
 // sweep's (sweep.go): they apply to both backends alike.
 
 // markServiceLinger stamps the signpost service instead of deleting it. The
 // update round-trips the FULL spec (Docker's update replaces, not merges) with
 // only the label added.
-func markServiceLinger(name string) error {
+func markServiceLinger(name string) error { return markServiceLingerRef(signpostName(name)) }
+
+// markServiceLingerRef is markServiceLinger for a signpost service given by
+// its id or its own name: what the sweep has in hand.
+func markServiceLingerRef(ref string) error {
 	var s struct {
 		ID      string         `json:"ID"`
 		Version swarmVersion   `json:"Version"`
 		Spec    map[string]any `json:"Spec"`
 	}
-	if code, err := dockerAPI("GET", "/services/"+signpostName(name), nil, &s); err != nil {
+	if code, err := dockerAPI("GET", "/services/"+ref, nil, &s); err != nil {
 		if code == 404 || code == 503 {
 			return nil
 		}

@@ -695,6 +695,19 @@ func dockerSignpostServices(mine string) sweepTarget {
 			id, name, labels := s.ID, s.Spec.Name, s.Spec.Labels
 			owner, session, parked := labels[signpostOwnerLabel], labels[sessionOwnerLabel], labels[parkedServiceLabel]
 			remove := func() { _, _ = dockerAPI("DELETE", "/services/"+id, nil, nil) }
+			// A dead session's signpost that parked nothing lingers instead of
+			// going (see the linger block in main.go): its session may be
+			// reconnecting, and the address is what its callers hold. One that
+			// parked a workload goes, as it always did: that is what gives the
+			// name back to the workload just restored.
+			var retire func()
+			if parked == "" {
+				retire = func() {
+					if err := markServiceLingerRef(id); err != nil {
+						gcNoteOnce("linger:"+id, "could not keep the %s signpost warm for its session's return (%v): it stays as it is, and the next sweep tries again", name, err)
+					}
+				}
+			}
 			items = append(items, sweepItem{
 				key:   "service:" + id,
 				stamp: labels[lingerLabel],
@@ -715,7 +728,8 @@ func dockerSignpostServices(mine string) sweepTarget {
 					}
 					return fmt.Sprintf("scaled %q back up, after an earlier failure", parked), nil
 				},
-				drop: remove,
+				drop:   remove,
+				retire: retire,
 			})
 		}
 		return items

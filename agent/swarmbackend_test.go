@@ -147,6 +147,97 @@ func TestDockerGCHonoursTheSwarmLingerGrace(t *testing.T) {
 	}
 }
 
+// A session that vanished is very often one that is coming back: its
+// connection dropped and it reconnects within seconds, with its port answering
+// nothing in between. The sweep that lands there, or the boot sweep of an agent
+// that restarted, must leave the name its address: the signpost lingers, like
+// one ended on purpose, and the session's next serve takes it over in place.
+// Would have caught: a name that moved to a new VIP on a transport blip, under
+// every caller that had cached the old one.
+func TestASwarmNameKeepsItsServiceWhenASweepLandsWhileItsSessionReconnects(t *testing.T) {
+	fe := newFakeEngine(t)
+	self := swarmAgent(t, fe)
+	agentIs(t, self)
+	live := liveSessions(t, "shop_plug.1.task1:41017")
+
+	if said := verbReply(t, func() { swarmServe("vip", []portPair{{cluster: "9099", agent: "41017"}}, self) }); said != "dynamic" {
+		t.Fatalf("serving a name nobody deploys answered %q", said)
+	}
+	first := fe.service(signpostName("vip"))
+	if first == nil {
+		t.Fatal("no signpost service was created")
+	}
+
+	// The connection drops: the port answers nothing, and a sweep passes.
+	delete(live, "shop_plug.1.task1:41017")
+	dockerGC()
+	after := fe.service(signpostName("vip"))
+	if after == nil {
+		t.Fatal("the sweep deleted the signpost of a session that was reconnecting: its address went with it")
+	}
+	if after.ID != first.ID {
+		t.Fatalf("the signpost is another service (%s, was %s)", after.ID, first.ID)
+	}
+	sp, _ := fe.spec(first.ID)
+	if sp.Labels[lingerLabel] == "" {
+		t.Error("the signpost was left as a live one: nothing would ever reap it if its session never came back")
+	}
+	// A second pass, within the grace, leaves it there.
+	dockerGC()
+	if fe.service(first.ID) == nil {
+		t.Fatal("a second sweep reaped a linger within its grace")
+	}
+
+	// The session is back, on another port, and serves its name again.
+	live["shop_plug.1.task1:41055"] = true
+	before := len(fe.requests())
+	if said := verbReply(t, func() { swarmServe("vip", []portPair{{cluster: "9099", agent: "41055"}}, self) }); said != "dynamic" {
+		t.Fatalf("serving the name again answered %q", said)
+	}
+	back := fe.service(signpostName("vip"))
+	if back == nil || back.ID != first.ID {
+		t.Fatalf("the name came back as another service: its address moved under its callers")
+	}
+	for _, r := range fe.requests()[before:] {
+		if strings.HasPrefix(r, "POST /services/create") || strings.HasPrefix(r, "DELETE /services/") {
+			t.Errorf("the name was taken back with %q, want an update in place", r)
+		}
+	}
+	sp, _ = fe.spec(first.ID)
+	if sp.Labels[lingerLabel] != "" {
+		t.Error("the name is served again and still stamped as lingering: the sweep would reap it at the end of the grace")
+	}
+	if got := strings.Join(sp.TaskTemplate.ContainerSpec.Command, " "); !strings.HasSuffix(got, "shop_plug.1.task1:41055") {
+		t.Errorf("the signpost relays to %q, want the session's new port", got)
+	}
+	if sp.Labels[sessionOwnerLabel] != "shop_plug.1.task1:41055" {
+		t.Errorf("the signpost names %q as its session", sp.Labels[sessionOwnerLabel])
+	}
+}
+
+// What a vanished session PARKED is put back, and its signpost goes, as it
+// always did: the linger is for names nothing waits behind.
+func TestASwarmNameThatParkedAWorkloadDoesNotLingerWhenItsSessionVanishes(t *testing.T) {
+	fe := newFakeEngine(t)
+	self := swarmAgent(t, fe)
+	agentIs(t, self)
+	liveSessions(t)
+	resetGcNotes()
+	web := fe.addService("shop_web", nil, 0, map[string][]string{"shop_net": {"web"}})
+	sp := fe.addService(signpostName("web"), map[string]string{
+		signpostLabel: "1", signpostNameLabel: "web", signpostOwnerLabel: "shop_plug",
+		sessionOwnerLabel: "shop_plug.1.task0:41017", parkedServiceLabel: "shop_web", parkedReplicasLabel: "2",
+	}, 1, map[string][]string{"shop_net": {"web"}})
+
+	dockerGC()
+	if ws, _ := fe.spec(web.ID); ws.Mode.Replicated == nil || ws.Mode.Replicated.Replicas != 2 {
+		t.Errorf("the parked service was not scaled back, got %+v", ws.Mode)
+	}
+	if fe.service(sp.ID) != nil {
+		t.Error("the signpost of a restored workload lingers: the name would answer from a relay to nothing beside the workload")
+	}
+}
+
 // The agent's own service answers to `plug`, the alias its stack gives it.
 // Scaling it to zero would stop the task holding the session AND every task
 // that could ever restore it. The "takeover parked the agent itself" bug, on
