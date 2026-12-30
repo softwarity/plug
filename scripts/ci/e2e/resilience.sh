@@ -238,14 +238,15 @@ do_resilience() {
   fi
   addr_after="$(cresolve)"
   # Whether the name KEEPS its address across this depends on what the backend
-  # does at agent boot. This cell RESTARTS the agent, and the boot gc sweeps that
-  # agent's own signposts - so on Docker and Swarm there is nothing left to reuse
-  # and the replacement gets a new address. Kubernetes keeps its Service, hence
-  # its ClusterIP, which is why it alone can be asserted here.
+  # can do with a signpost whose session is gone. This cell RESTARTS the agent,
+  # and its boot sweep finds every session's port dead: a Kubernetes Service
+  # lingers and keeps its ClusterIP, a Swarm signpost service lingers and keeps
+  # its VIP, and the session's re-provision takes each over in place. A plain
+  # container's relay target is baked into its entrypoint, so on Compose there
+  # is nothing to keep and the replacement gets a new address.
   #
   # The OTHER reconnect - agent alive, transport dropped - is asserted a few
-  # lines above via kill-sessions; this one is specifically the post-restart
-  # case, where losing the address is correct.
+  # lines above via kill-sessions; this one is the post-restart case.
   # An answer that is not an ADDRESS proves nothing, and comparing two identical
   # error strings would read as "kept" - a test that passes without testing,
   # which is worse than one that fails. It happened here: on k8s a BARE name did
@@ -253,11 +254,12 @@ do_resilience() {
   # plug-res-<leg>), so the lookup failed identically before and after - now
   # asked by FQDN. Any reading that is still not an address yields no verdict,
   # said out loud.
+  local keeps=""
+  case "$family" in k8s|swarm) keeps=1 ;; esac
   if ! is_addr "$addr_before" || ! is_addr "$addr_after"; then
-    # k8s is where this is asserted (a ClusterIP that must survive), so a
-    # reading that is not an address there fails the cell in red rather than
-    # sitting in a grey line beside the green ones.
-    if [ "$family" = k8s ]; then
+    # Where the address must survive, a reading that is not an address fails
+    # the cell in red rather than sitting in a grey line beside the green ones.
+    if [ -n "$keeps" ]; then
       echo "--- address across the agent restart could not be read: '${addr_before:-nothing}' -> '${addr_after:-nothing}'"
       sum "**name keeps its address across an agent restart** ❌ - not measured: \`${addr_before:-nothing}\` -> \`${addr_after:-nothing}\`"
       addr_bad=1
@@ -265,21 +267,18 @@ do_resilience() {
       echo "address across the agent restart: NOT MEASURABLE on $family - '${addr_before:-nothing}' -> '${addr_after:-nothing}'"
       sum "**name address across an agent restart** · not measurable on this family"
     fi
+  elif [ -n "$keeps" ]; then
+    if [ "$addr_before" = "$addr_after" ]; then
+      echo "address kept across the agent restart - $vipname stayed at $addr_before"
+      sum "**name keeps its address across an agent restart** ✅ \`$addr_before\`"
+    else
+      echo "--- $vipname moved from '$addr_before' to '$addr_after' across the agent restart - its signpost should have lingered and been taken over in place"
+      sum "**name keeps its address across an agent restart** ❌ - \`$addr_before\` → \`$addr_after\`"
+      addr_bad=1
+    fi
   else
-    case "$family" in
-      k8s)
-        if [ "$addr_before" = "$addr_after" ]; then
-          echo "address kept across the agent restart - $vipname stayed at $addr_before"
-          sum "**name keeps its address across an agent restart** ✅ \`$addr_before\`"
-        else
-          echo "--- $vipname moved from '$addr_before' to '$addr_after' - the k8s Service should have kept its ClusterIP"
-          sum "**name keeps its address across an agent restart** ❌ - \`$addr_before\` → \`$addr_after\`"
-          addr_bad=1
-        fi ;;
-      *)
-        echo "address across the agent restart: $addr_before → $addr_after (boot gc sweeps the signpost - expected)"
-        sum "**name address across an agent restart** · swept and rebuilt (\`$addr_before\` → \`$addr_after\`)" ;;
-    esac
+    echo "address across the agent restart: $addr_before → $addr_after (a container signpost is replaced, not retargeted - expected)"
+    sum "**name address across an agent restart** · replaced and rebuilt (\`$addr_before\` → \`$addr_after\`)"
   fi
 
   # Everything the live session had to show is read: end it now.
