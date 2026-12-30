@@ -381,6 +381,11 @@ jobs:
       # where one can be taken back: here it runs against a registry that is a
       # script, which refuses, answers late, or answers wrong.
       - run: bash scripts/ci/test-name-release.sh
+      # And the steps before it, the ones that decide whether a release may
+      # start, which version it is, and that main and the tag move together or
+      # not at all: read out of this file by their names and run as written,
+      # against a remote that is a directory.
+      - run: bash scripts/ci/test-release-steps.sh
       # The cluster idle loop decides which caller job ends it from the corr id;
       # a wrong family or attempt there means six runners held to their TTL.
       - run: IDLE_SELFTEST=1 bash scripts/ci/idle-until-caller-done.sh
