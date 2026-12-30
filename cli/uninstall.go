@@ -84,8 +84,9 @@ func uninstall(args []string) {
 	// question first (writeProfile, setProfileKey, saveUpdateState, markServed,
 	// writeKeyPair, dialTunnel); deleting is not the one operation where it stops
 	// mattering.
-	guardUserPath(plugDir)
-	guardUserPath(filepath.Join(home, ".local", "bin", "plug"))
+	for _, dir := range uninstallGuarded(home) {
+		guardUserPath(dir)
+	}
 	if !asked && hasProfiles(plugDir) {
 		purge = promptPurge()
 	}
@@ -94,6 +95,21 @@ func uninstall(args []string) {
 		// must not take a machine with plug still on it for a clean one.
 		os.Exit(1)
 	}
+}
+
+// uninstallGuarded is what must be the user's own before anything under it is
+// deleted with root's privilege: the config tree, and the DIRECTORY the
+// installer puts the binary in.
+//
+// The directory, not the binary. On macOS the installer hands the binary to
+// root (the setuid helper), so its owner is never the user: guarded itself, it
+// was refused every time, and `plug uninstall` removed nothing on a Mac from
+// the day the guard was put there. What the guard is for is the directory: an
+// unlink acts on the directory's entry, and a $HOME whose .local/bin leads
+// into somebody else's tree is what would make this command remove a file
+// that is not plug's.
+func uninstallGuarded(home string) []string {
+	return []string{filepath.Join(home, ".plug"), filepath.Join(home, ".local", "bin")}
 }
 
 // machineTargets is the real list, read off this machine.
