@@ -30,6 +30,10 @@ const (
 	helloRequest  = "plug-session@softwarity.io"
 	byeRequest    = "plug-bye@softwarity.io"
 	closedRequest = "plug-closed@softwarity.io"
+	// agent -> client, once it let this client in: its host key is the same at
+	// every start. Recorded beside the pin (markHostKeyKept), after which
+	// another key at this address is refused instead of pinned.
+	keptRequest = "plug-hostkey-kept@softwarity.io"
 )
 
 // helloTimeout bounds the hello: an agent too old to know it answers false at
@@ -101,16 +105,71 @@ func (t *Transport) markClosed(reason string) *ClosedError {
 // serverRequest takes the agent's own global requests off the connection
 // before x/crypto, which refuses every one of them. Reports whether it took r.
 func (t *Transport) serverRequest(r *ssh.Request) bool {
+	if r.Type == keptRequest {
+		if r.WantReply {
+			_ = r.Reply(true, nil)
+		}
+		// Off this loop, which carries the notices: the record is a file.
+		go t.markHostKeyKept()
+		return true
+	}
 	if r.Type != closedRequest {
 		return false
 	}
-	var p struct{ Reason string }
-	_ = ssh.Unmarshal(r.Payload, &p)
 	if r.WantReply {
 		_ = r.Reply(true, nil)
 	}
-	t.markClosed(oneLine(p.Reason))
+	t.markClosed(closedNotice(r.Payload))
 	return true
+}
+
+// The three payloads of the session protocol as this side writes and reads
+// them. Named, and held to the bytes in wire/session.txt by a test, as the
+// agent's are (agent/sessions.go): the two sides are two modules that share no
+// code, and nothing else says they still mean the same thing.
+
+// helloBytes is the hello of a run: {ID, Version, Serves, Docker}.
+func helloBytes(s Session) []byte {
+	return ssh.Marshal(struct {
+		ID, Version    string
+		Serves, Docker bool
+	}{s.ID, s.Version, s.Serves, s.Docker})
+}
+
+// helloAnswerVersion is the version an agent said with its yes, "" from one
+// that says none (no payload, or an empty version).
+func helloAnswerVersion(payload []byte) string {
+	// Rest: what a later agent says after the version is skipped, not an
+	// error. ssh.Unmarshal refuses bytes it has no field for.
+	var p struct {
+		Version string
+		Rest    []byte `ssh:"rest"`
+	}
+	if len(payload) == 0 || ssh.Unmarshal(payload, &p) != nil {
+		return ""
+	}
+	return printable(p.Version)
+}
+
+// closedReason is why the agent refused a hello, "" when it gave no reason:
+// a no that says nothing is an agent that does not know the request, not a
+// session it closed.
+func closedReason(payload []byte) string {
+	var p struct {
+		Reason string
+		Rest   []byte `ssh:"rest"`
+	}
+	if len(payload) == 0 || ssh.Unmarshal(payload, &p) != nil {
+		return ""
+	}
+	return printable(p.Reason)
+}
+
+// closedNotice is the reason carried by the agent's notice that it ended the
+// session. The notice itself is the fact, whatever it carries: one with no
+// reason, or one this plug cannot read, still closes, in the agent's name.
+func closedNotice(payload []byte) string {
+	return oneLine(closedReason(payload))
 }
 
 // filterRequests hands handle every global request the agent sends, and passes
@@ -136,7 +195,11 @@ func filterRequests(in <-chan *ssh.Request, handle func(*ssh.Request) bool) <-ch
 // answers a longer hello as one it cannot read: false with nothing. That answer
 // gets the short hello once more, so the run stays a session there, unsaid what
 // it does.
-func hello(cl *ssh.Client, s Session, timeout time.Duration) (closed string, err error) {
+//
+// An agent that answers yes says which version it is in the same breath
+// (agentVersion, "" from one that does not): the transport used to open a
+// session channel and run a verb on every connection to learn it.
+func hello(cl *ssh.Client, s Session, timeout time.Duration) (agentVersion, closed string, err error) {
 	type answer struct {
 		ok      bool
 		payload []byte
@@ -144,10 +207,7 @@ func hello(cl *ssh.Client, s Session, timeout time.Duration) (closed string, err
 	}
 	res := make(chan answer, 1)
 	go func() {
-		ok, payload, err := cl.SendRequest(helloRequest, true, ssh.Marshal(struct {
-			ID, Version    string
-			Serves, Docker bool
-		}{s.ID, s.Version, s.Serves, s.Docker}))
+		ok, payload, err := cl.SendRequest(helloRequest, true, helloBytes(s))
 		if err == nil && !ok && len(payload) == 0 {
 			ok, payload, err = cl.SendRequest(helloRequest, true, ssh.Marshal(struct{ ID, Version string }{s.ID, s.Version}))
 		}
@@ -156,18 +216,14 @@ func hello(cl *ssh.Client, s Session, timeout time.Duration) (closed string, err
 	select {
 	case a := <-res:
 		if a.err != nil {
-			return "", a.err
+			return "", "", a.err
 		}
-		if a.ok || len(a.payload) == 0 {
-			return "", nil
+		if a.ok {
+			return helloAnswerVersion(a.payload), "", nil
 		}
-		var p struct{ Reason string }
-		if ssh.Unmarshal(a.payload, &p) != nil || p.Reason == "" {
-			return "", nil
-		}
-		return oneLine(p.Reason), nil
+		return "", closedReason(a.payload), nil
 	case <-time.After(timeout):
-		return "", fmt.Errorf("the agent did not answer the session hello within %s", timeout)
+		return "", "", fmt.Errorf("the agent did not answer the session hello within %s", timeout)
 	}
 }
 
@@ -187,8 +243,19 @@ func sayBye(cl *ssh.Client) {
 	}
 }
 
-// oneLine keeps an agent's words printable on one line: they reach a terminal.
+// oneLine keeps an agent's words printable on one line, and says something
+// when the agent said nothing: they reach a terminal as the reason a session
+// ended.
 func oneLine(s string) string {
+	if s = printable(s); s == "" {
+		s = "closed by the cluster"
+	}
+	return s
+}
+
+// printable is s on one line, without what a terminal would act on, and cut
+// to a length a line can hold.
+func printable(s string) string {
 	s = strings.Map(func(r rune) rune {
 		switch {
 		case r == '\n' || r == '\r' || r == '\t':
@@ -201,9 +268,6 @@ func oneLine(s string) string {
 	s = strings.TrimSpace(s)
 	if r := []rune(s); len(r) > 200 {
 		s = string(r[:200])
-	}
-	if s == "" {
-		s = "closed by the cluster"
 	}
 	return s
 }

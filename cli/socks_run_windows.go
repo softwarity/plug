@@ -53,7 +53,7 @@ func coreRunViaService(cfg config, cmdArgs []string) int {
 	waitClusterReady(key)
 	// The service's tunnel is shared and belongs to no run: this one holds its
 	// own connection, which is its session on the agent (session_end.go).
-	stopSession, err := holdSession(cfg)
+	run, stopSession, err := holdSession(cfg)
 	if err != nil {
 		info("connect: %v", err)
 		return 1
@@ -61,7 +61,7 @@ func coreRunViaService(cfg config, cmdArgs []string) int {
 	defer stopSession()
 	// The reverse direction is per-session, not per-cluster: it rides its own
 	// transport in THIS process, not the SYSTEM service - Ctrl-C closes the port.
-	stop, err := startSession(cfg, cmdArgs)
+	stop, err := startSession(cfg, run, cmdArgs)
 	if err != nil {
 		info("%v", err)
 		return 1

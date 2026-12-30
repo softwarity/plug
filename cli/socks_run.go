@@ -278,10 +278,10 @@ func verifyExposed(ex pathVerifier, name string, stopped func() bool) error {
 // loud, but the wait for a cluster to schedule the name is not charged to the
 // command the user is launching.
 // Returns the transport teardown (a no-op when nothing is exposed).
-func finishExposes(cfg config, s *exposeSession) (func(), error) {
+func finishExposes(cfg config, s *exposeSession, run *runConn) (func(), error) {
 	// What the projections below record of the workload's files is forgotten
 	// with the session.
-	stop, err := serveExposes(cfg, s)
+	stop, err := serveExposes(cfg, s, run)
 	if err != nil {
 		forgetProjectedFiles()
 		return nil, err
@@ -294,21 +294,28 @@ func finishExposes(cfg config, s *exposeSession) (func(), error) {
 // stand-in serves and the environment, whose variables name the volumes. The
 // returned teardown goes the other way round: a share is unmounted while the
 // stand-in that serves it is still there.
-func startSession(cfg config, cmdArgs []string) (func(), error) {
+//
+// run is the connection the run already holds: the mounts and the environment
+// are asked for on it (runConn), and only the names are served on a transport
+// of their own.
+func startSession(cfg config, run *runConn, cmdArgs []string) (func(), error) {
 	s, err := openExposes(cfg)
 	if err != nil {
+		run.close()
 		return nil, fmt.Errorf("expose: %w", err)
 	}
-	stopMounts, err := startMounts(cfg)
+	stopMounts, err := startMounts(cfg, run)
 	if err != nil {
 		if s != nil {
 			s.teardown()
 		}
+		run.close()
 		return nil, fmt.Errorf("mount: %w", err)
 	}
-	stopExposes, err := finishExposes(cfg, s)
+	stopExposes, err := finishExposes(cfg, s, run)
 	if err != nil {
 		stopMounts()
+		run.close()
 		return nil, fmt.Errorf("expose: %w", err)
 	}
 	startSessionLogs(cfg, cmdArgs)
@@ -316,6 +323,7 @@ func startSession(cfg config, cmdArgs []string) (func(), error) {
 		stopSessionLogs()
 		stopMounts()
 		stopExposes()
+		run.close()
 	}, nil
 }
 
@@ -354,13 +362,13 @@ func openExposes(cfg config) (*exposeSession, error) {
 	return s, nil
 }
 
-func serveExposes(cfg config, s *exposeSession) (func(), error) {
+func serveExposes(cfg config, s *exposeSession, run *runConn) (func(), error) {
 	// --env-of: the environment of a workload the session does not park,
-	// asked for on its own connection before anything is served. This is how
+	// asked for on the run's connection before anything is served. This is how
 	// a -c gets an environment at all, and how a -s borrows another service's
 	// rather than the one it replaces; the parked branch below stays out of it.
 	if from := cfg.envPolicy.from; from != "" {
-		tr, err := dialSession(cfg)
+		tr, err := run.transport()
 		if err != nil {
 			if s != nil {
 				s.teardown()
@@ -368,7 +376,6 @@ func serveExposes(cfg config, s *exposeSession) (func(), error) {
 			return nil, err
 		}
 		projectWorkloadEnv(tr, from, cfg.envPolicy, cfg.mountPolicy)
-		tr.Close()
 	}
 	if s == nil {
 		return func() {}, nil
@@ -790,7 +797,7 @@ func runCoreInProcess(cfg config, cmdArgs []string) int {
 
 	// Before the child exists: on Linux it clones its mount namespace from
 	// this one (tun.Run's shim), so what is mounted here is what it sees.
-	stop, err := startSession(cfg, cmdArgs)
+	stop, err := startSession(cfg, &runConn{cfg: cfg, held: tunnelSession{tr}}, cmdArgs)
 	if err != nil {
 		info("%v", err)
 		return 1

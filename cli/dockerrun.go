@@ -196,18 +196,17 @@ func dockerProjectionFlags(set map[string]string, envFile string) (flags, env []
 // exited). sessionDir is where the env file goes. The source is --env-of when
 // given, else the single -s name; nothing when projection is off, or when
 // there is no one name to read from.
-func dockerProjection(cfg config, exposes []string, sessionDir string) (flags, env []string, cleanup func()) {
+func dockerProjection(cfg config, run *runConn, exposes []string, sessionDir string) (flags, env []string, cleanup func()) {
 	noop := func() {}
 	src := dockerEnvSource(cfg, exposes)
 	if src == "" {
 		return nil, nil, noop
 	}
-	tr, err := dialTunnel(cfg)
+	tr, err := run.transport()
 	if err != nil {
 		info("could not reach the agent to project %s's environment (%v); the container starts without it", src, err)
 		return nil, nil, noop
 	}
-	defer tr.Close()
 	reply, err := readWorkloadEnv(tr, src)
 	if err != nil {
 		info("%s: could not read the workload's environment (%v); the container starts without it", src, err)
@@ -807,17 +806,28 @@ func runDockerRun(cfg config, cmdArgs []string, exposes []string, client bool) i
 	// the datapath, so its own env never reaches the container. The files temp
 	// and the env file live until the container exits, which is when this
 	// function returns.
-	projected, cliEnv, cleanup := dockerProjection(cfg, exposes, dir)
+	// One connection of this process's own for both, opened at the first of
+	// them that asks and closed once the mounts below are undone.
+	run := &runConn{cfg: cfg}
+	defer run.close()
+	projected, cliEnv, cleanup := dockerProjection(cfg, run, exposes, dir)
 	defer cleanup()
 	// Its volumes too, mounted on THIS host as for a process (startMounts)
 	// and handed to the container at their exact cluster path with -v: the
 	// container is Linux and expects the real path, so no repointing here.
-	stopMounts, err := startMounts(dockerMountConfig(cfg, exposes))
+	stopMounts, err := startMounts(dockerMountConfig(cfg, exposes), run)
 	if err != nil {
 		info("mount: %v", err)
 		return 1
 	}
 	defer stopMounts()
+	if !run.busy {
+		// Nothing is mounted, so nothing more is asked of the agent from here:
+		// the connection the questions shared is closed now, as each of them
+		// closed its own before, rather than held idle for the container's
+		// whole life with its keepalive talking in the session.
+		run.close()
+	}
 	volFlags, volCleanup := dockerMountFlags()
 	defer volCleanup()
 	projected = append(projected, volFlags...)

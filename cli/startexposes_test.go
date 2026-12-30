@@ -19,7 +19,7 @@ func startExposes(cfg config) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	return finishExposes(cfg, s)
+	return finishExposes(cfg, s, &runConn{cfg: cfg})
 }
 
 // startExposes is the heart of -s: it arms the forwards, asks the agent for

@@ -19,7 +19,7 @@ import (
 //     inside it, not drift with whatever the shell, a .env or a CI runner left
 //     in the environment. So a projected value OVERWRITES an inherited one.
 //  2. except what --no-env names: a bare --no-env projects nothing, and
-//     --no-env A,B keeps YOUR value for A and B (the explicit escape when you
+//     --no-env=A,B keeps YOUR value for A and B (the explicit escape when you
 //     do want to point a key at, say, a test database).
 //
 // This inverts the earlier rule where the caller won by default: that made the
@@ -60,7 +60,7 @@ func envPolicyOf(noEnv bool, noEnvList, envOf string) (envPolicy, error) {
 	}
 	if envOf != "" {
 		if p.off {
-			return envPolicy{}, errors.New("--env-of and a bare --no-env contradict each other: one asks for a workload's environment, the other for none (--no-env A,B still leaves keys out of it)")
+			return envPolicy{}, errors.New("--env-of and a bare --no-env contradict each other: one asks for a workload's environment, the other for none (--no-env=A,B still leaves keys out of it)")
 		}
 		p.from = envOf
 	}

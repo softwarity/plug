@@ -341,7 +341,10 @@ func listVersions() {
 // change re-pins it and says so, because the agent legitimately regenerates its
 // key when its container is recreated. That is detection rather than prevention,
 // and it is what an agent whose identity does not survive a redeploy can carry.
-// Blocking would fail every session after a routine redeploy.
+// Blocking would fail every session after a routine redeploy. An agent that
+// said its key is kept is the exception, here as on the tunnel (the callback
+// is the tunnel's own): another key at its address is refused, and this dial
+// being the first of every launch, it is where that refusal lands.
 func dialGetUser(cfg config) (*ssh.Client, error) { return dialGetUserSeen(cfg, nil) }
 
 func dialGetUserSeen(cfg config, seen *string) (*ssh.Client, error) {

@@ -44,10 +44,8 @@ import (
 // bounced this channel". It cannot answer the questions here, for two reasons.
 // Watching what becomes of a connection IN FLIGHT during a replacement needs a
 // channel that is actually alive, and rejectingServer bounces them all. And
-// driving the keepalive by hand means the test has to know when the transport's
-// own background goroutines are done: every successful dial spawns
-// checkAgentVersion, and a test that starts breaking things while that is still
-// in flight is asserting about two schedulers at once.
+// driving the keepalive by hand means the test has to know what the agent was
+// asked for and when, which this one says out loud.
 type holdingAgent struct {
 	addr   string
 	conns  *atomic.Int32 // TCP connections accepted, ever
@@ -179,12 +177,9 @@ func connectedTransport(t *testing.T, a *holdingAgent) (*Transport, *noteRecorde
 		t.Fatalf("connecting to the test agent: %v", err)
 	}
 	t.Cleanup(func() { tr.Close() })
-	// Every successful dial spawns checkAgentVersion, which asks the agent for a
-	// session. Wait until that has actually reached the agent, so each test starts
-	// from a settled transport: from here on the only goroutine touching it is the
-	// keepalive the test drives itself, and every count below is about what the
-	// test did.
-	a.waitOpen(t, "session")
+	// A dial leaves nothing running behind it: from here on the only goroutine
+	// touching the transport is the keepalive the test drives itself, and every
+	// count below is about what the test did.
 	return tr, notes
 }
 

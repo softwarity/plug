@@ -65,7 +65,7 @@ func TestASilentAgentDoesNotHoldTheDialForever(t *testing.T) {
 
 	tr := &Transport{host: host, port: port, user: "plug", keys: [][]byte{clientKeyPEM(t)}}
 	done := make(chan error, 1)
-	go func() { _, err := tr.dial(); done <- err }()
+	go func() { _, _, err := tr.dial(); done <- err }()
 
 	select {
 	case err := <-done:

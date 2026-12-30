@@ -21,16 +21,20 @@ import (
 type sessionAgent struct {
 	addr  string
 	conns atomic.Int32
+	cfg   atomic.Pointer[ssh.ServerConfig] // what the next connection is answered with
 
-	mu     sync.Mutex
-	hellos []string          // session ids presented, in order
-	modes  []string          // what each accepted hello said the run does
-	byes   int               // goodbyes heard
-	live   []*ssh.ServerConn // connections still open
-	refuse string            // when set, a hello is refused with this reason
-	silent bool              // an agent that does not know sessions
-	short  bool              // an agent that reads only ID and Version, as 2.29.0 does
-	told   chan struct{}     // closed once the client acknowledged a notice
+	mu      sync.Mutex
+	hellos  []string          // session ids presented, in order
+	modes   []string          // what each accepted hello said the run does
+	byes    int               // goodbyes heard
+	live    []*ssh.ServerConn // connections still open
+	refuse  string            // when set, a hello is refused with this reason
+	version string            // when set, what a yes says the agent is
+	asked   atomic.Int32      // channels a client opened to ask anything
+	kept    bool              // an agent that says its host key outlives it
+	silent  bool              // an agent that does not know sessions
+	short   bool              // an agent that reads only ID and Version, as 2.29.0 does
+	told    chan struct{}     // closed once the client acknowledged a notice
 }
 
 func newSessionAgent(t *testing.T) *sessionAgent {
@@ -51,6 +55,7 @@ func newSessionAgent(t *testing.T) *sessionAgent {
 	}
 	t.Cleanup(func() { ln.Close() })
 	a := &sessionAgent{addr: ln.Addr().String(), told: make(chan struct{})}
+	a.cfg.Store(cfg)
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -58,10 +63,31 @@ func newSessionAgent(t *testing.T) *sessionAgent {
 				return
 			}
 			a.conns.Add(1)
-			go a.serve(c, cfg)
+			go a.serve(c, a.cfg.Load())
 		}
 	}()
 	return a
+}
+
+// rekey makes the agent answer the connections to come with a host key of its
+// own making, at the same address: what a redeployed agent that keeps nothing
+// does, and what somebody sitting in front of it would do. It returns the way
+// back to the key it had.
+func (a *sessionAgent) rekey(t *testing.T) (back func()) {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := a.cfg.Load()
+	cfg := &ssh.ServerConfig{NoClientAuth: true}
+	cfg.AddHostKey(signer)
+	a.cfg.Store(cfg)
+	return func() { a.cfg.Store(was) }
 }
 
 func (a *sessionAgent) serve(c net.Conn, cfg *ssh.ServerConfig) {
@@ -72,9 +98,14 @@ func (a *sessionAgent) serve(c net.Conn, cfg *ssh.ServerConfig) {
 	}
 	a.mu.Lock()
 	a.live = append(a.live, sc)
+	kept := a.kept
 	a.mu.Unlock()
+	if kept {
+		_, _, _ = sc.SendRequest(keptRequest, false, nil)
+	}
 	go func() {
 		for nc := range chans {
+			a.asked.Add(1)
 			nc.Reject(ssh.Prohibited, "sessions only")
 		}
 	}()
@@ -108,7 +139,11 @@ func (a *sessionAgent) serve(c net.Conn, cfg *ssh.ServerConfig) {
 				sc.Close()
 				continue
 			}
-			_ = r.Reply(true, nil)
+			var said []byte
+			if a.version != "" {
+				said = ssh.Marshal(struct{ Version string }{a.version})
+			}
+			_ = r.Reply(true, said)
 		case r.Type == byeRequest:
 			a.byes++
 			if r.WantReply {

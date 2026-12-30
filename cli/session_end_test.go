@@ -88,7 +88,7 @@ func TestARunSaysWhatItDoes(t *testing.T) {
 // Outside a run (the shared datapath daemon, a one-shot command) nothing
 // presents a session, so nothing is opened to hold one either.
 func TestOnlyARunHoldsASession(t *testing.T) {
-	stop, err := holdSession(config{host: "unreachable.invalid", port: "1"})
+	_, stop, err := holdSession(config{host: "unreachable.invalid", port: "1"})
 	if err != nil {
 		t.Fatalf("a config with no session dialled: %v", err)
 	}

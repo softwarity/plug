@@ -109,6 +109,25 @@ func (f *fakeSession) closedTimes() int {
 	return f.closed
 }
 
+// released is how many times each mapping was let go of, in the order armed.
+func (f *fakeSession) released() []int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []int
+	for _, e := range f.exposed {
+		e.mu.Lock()
+		out = append(out, e.closed)
+		e.mu.Unlock()
+	}
+	return out
+}
+
+// startMountsAlone is startMounts for a run that holds no connection of its
+// own: the one it asks on is opened for it, through dialSession.
+func startMountsAlone(cfg config) (func(), error) {
+	return startMounts(cfg, &runConn{cfg: cfg})
+}
+
 // askedPrefixed is the verbs starting with prefix, in order.
 func (f *fakeSession) askedPrefixed(prefix string) []string {
 	var out []string
@@ -145,6 +164,15 @@ type fakeExposed struct {
 	port   string
 	hook   func()
 	verify func(time.Duration) error
+	closed int
+}
+
+// Close is the session letting go of the mapping, which leaves the transport
+// it rides open.
+func (e *fakeExposed) Close() {
+	e.mu.Lock()
+	e.closed++
+	e.mu.Unlock()
 }
 
 func (e *fakeExposed) Spec() tunnel.ExposeSpec { return e.spec }

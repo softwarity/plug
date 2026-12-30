@@ -613,16 +613,24 @@ type liveMount struct {
 func (m *liveMount) share() bool { return m.spec.volume == workloadShareVolume }
 
 // startMounts provisions every --mount before the command runs and returns
-// the teardown that unmounts them all after it. Its own transport, like the
-// exposes': the forwards and the liveness proof live on it for the session.
+// the teardown that unmounts them all after it. It asks on the run's own
+// connection (runConn), where the forwards and the liveness proof then live
+// for the session: a connection of its own was a handshake before every -s,
+// including the ones that had nothing to mount.
 //
 // The liveness proof is a remote forward this session holds - the same
 // evidence a signpost carries - whose agent-side port the helper is labelled
 // with. Nothing ever connects to it from this side (its local port refuses),
 // the agent's sweep only asks whether it still answers.
-func startMounts(cfg config) (func(), error) {
+func startMounts(cfg config, run *runConn) (func(), error) {
 	explicit := cfg.mounts
 	autoNames := autoMountNames(cfg)
+	if cfg.sidecar {
+		// Not in a --dockerrun's sidecar, which holds the datapath and runs
+		// nothing that would read them: the container's files and volumes are
+		// served from the CLI's own session.
+		autoNames = nil
+	}
 	if len(explicit) == 0 && len(autoNames) == 0 {
 		return func() {}, nil
 	}
@@ -638,13 +646,12 @@ func startMounts(cfg config) (func(), error) {
 	dockerMounts = nil
 	dockerShares = nil
 	sweepOrphanMounts()
-	tr, err := dialSession(cfg)
+	tr, err := run.transport()
 	if err != nil {
 		return nil, err
 	}
 	live, err := tr.Expose(tunnel.ExposeSpec{Name: "plug-mount", ClusterPort: "0", LocalPort: "1"})
 	if err != nil {
-		tr.Close()
 		return nil, fmt.Errorf("opening the mount session's liveness forward: %w", err)
 	}
 	s := &mountSession{cfg: cfg, tr: tr, live: live, kick: make(chan struct{}, 1)}
@@ -658,17 +665,11 @@ func startMounts(cfg config) (func(), error) {
 		var derr error
 		dir, derr = os.MkdirTemp("", "plug-vol-")
 		if derr != nil {
-			tr.Close()
+			live.Close()
 			return nil, derr
 		}
 		chownToUser(dir)
 		for _, name := range autoNames {
-			// Not in a --dockerrun's sidecar, which holds the datapath and
-			// runs nothing that would read them: the container's files and
-			// volumes are served from the CLI's own session.
-			if cfg.sidecar {
-				continue
-			}
 			s.shareWorkload(name, dir)
 			if s.refused != nil {
 				return s.fail(s.refused)
@@ -684,14 +685,16 @@ func startMounts(cfg config) (func(), error) {
 		if dir != "" {
 			_ = os.Remove(dir) // empty: nothing was mounted under it
 		}
-		tr.Close()
+		// Nothing to keep alive: the forward goes, the connection stays.
+		live.Close()
 		return func() {}, nil
 	}
+	run.busy = true // the helpers live for as long as this connection's forward answers
 	s.armRearm()
 	return s.stop, nil
 }
 
-// mountSession is one session's --mount state: the dedicated transport, the
+// mountSession is one session's --mount state: the run's connection, the
 // liveness forward the helpers are labelled with, and what is mounted so far.
 // startMounts builds it and mounts in order; the re-provisioner keeps reading
 // it for the session's lifetime.
@@ -761,7 +764,9 @@ func (s *mountSession) stop() {
 		}
 	}
 	unpinMountNames(s.cfg)
-	s.tr.Close()
+	// The run's connection is not this session's to close: what it held on it
+	// is let go of, and the helpers' liveness with it.
+	s.live.Close()
 }
 
 // fail ends the session on err: what was mounted is undone, and err handed

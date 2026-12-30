@@ -244,9 +244,9 @@ func TestAutoMountPolicyAndNames(t *testing.T) {
 	if !looksLikePathList("/data") || !looksLikePathList("/a,/b") || looksLikePathList("npm") || looksLikePathList("/a,b") || looksLikePathList("") {
 		t.Fatal("looksLikePathList")
 	}
-	o, cmd := parseArgs([]string{"-s", "web:80:3000", "--no-mount", "/data", "npm", "start"})
+	o, cmd := parseArgs([]string{"-s", "web:80:3000", "--no-mount=/data", "npm", "start"})
 	if !o.noMount || o.noMountList != "/data" || strings.Join(cmd, " ") != "npm start" {
-		t.Fatalf("parseArgs --no-mount /data: %+v %v", o, cmd)
+		t.Fatalf("parseArgs --no-mount=/data: %+v %v", o, cmd)
 	}
 	o, cmd = parseArgs([]string{"-c", "--env-of", "orders", "--no-mount", "python", "job.py"})
 	if !o.noMount || o.noMountList != "" || strings.Join(cmd, " ") != "python job.py" {

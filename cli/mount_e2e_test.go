@@ -39,7 +39,7 @@ func TestLiveMountAgainstAnAgent(t *testing.T) {
 	path := filepath.Join(home, "mnt", "data")
 	cfg := config{host: host, port: port, mounts: []mountSpec{{name: name, volume: volume, path: path}}}
 
-	stop, err := startMounts(cfg)
+	stop, err := startMountsAlone(cfg)
 	if err != nil {
 		t.Fatalf("startMounts: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestLiveMountHold(t *testing.T) {
 		volume = "/data"
 	}
 	cfg := config{host: host, port: port, mounts: []mountSpec{{name: name, volume: volume, path: path}}}
-	if _, err := startMounts(cfg); err != nil {
+	if _, err := startMountsAlone(cfg); err != nil {
 		t.Fatalf("startMounts: %v", err)
 	}
 	select {}
@@ -232,7 +232,7 @@ func TestLiveMountSurvivesAgentRestart(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	path := filepath.Join(home, "mnt", "data")
 	cfg := config{host: host, port: port, mounts: []mountSpec{{name: name, volume: "/data", path: path}}}
-	stop, err := startMounts(cfg)
+	stop, err := startMountsAlone(cfg)
 	if err != nil {
 		t.Fatalf("startMounts: %v", err)
 	}
@@ -304,7 +304,7 @@ func TestLiveMountAutomatic(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	cfg := config{host: host, port: port, envPolicy: envPolicy{from: name}}
-	stop, err := startMounts(cfg)
+	stop, err := startMountsAlone(cfg)
 	if err != nil {
 		t.Fatalf("startMounts: %v", err)
 	}
@@ -340,7 +340,7 @@ func TestLiveMountAutomatic(t *testing.T) {
 	}
 	// --no-mount: nothing happens, no transport is even dialled.
 	cfg.mountPolicy = parseNoMount("")
-	stop, err = startMounts(cfg)
+	stop, err = startMountsAlone(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

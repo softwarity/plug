@@ -133,7 +133,7 @@ func launcherRun(args []string) {
 	// per-thread state leak.
 	runtime.LockOSThread()
 	raiseAmbientCaps()
-	execCore(core, encodeCoreArgv(opts, cmdArgs), env, remote)
+	execCore(core, encodeCoreArgv(opts, cmdArgs, coreReadsGluedLists(remote)), env, remote)
 }
 
 // redispatchSubcommand runs the subcommand a flag-first spelling put after
@@ -263,7 +263,15 @@ func checkAgentCompat(remote string, opts options) {
 // encodeCoreArgv serialises the flag families the launcher parsed back onto the
 // head of the core's argv, in the wire format stripLeadingAll reads: this is
 // that parser's symmetric half, and the two must agree on every flag.
-func encodeCoreArgv(opts options, cmdArgs []string) []string {
+//
+// glued says the core reads the list of --no-env and --no-mount after an
+// equals sign (coreReadsGluedLists). It is then always written that way, an
+// empty one included (`--no-mount=`): the core never looks at the word that
+// follows, so the command cannot be taken for a list. For an older core the
+// list is a word of its own, as that core expects, and a list it would not
+// take for one is refused here rather than run as the command
+// (refuseUnreadableList).
+func encodeCoreArgv(opts options, cmdArgs []string, glued bool) []string {
 	// -s mappings cross the exec RAW, as leading argv: the downloaded core owns
 	// the grammar (validation included) - this launcher must not veto values a
 	// newer core understands. coreMain strips them back. An old launcher doesn't
@@ -280,9 +288,15 @@ func encodeCoreArgv(opts options, cmdArgs []string) []string {
 	if opts.noEnv {
 		// Same wire format again. An old core fails loudly on an unknown flag
 		// rather than silently projecting what the person asked it not to.
-		if opts.noEnvList != "" {
+		switch {
+		case glued:
+			cmdArgs = append([]string{"--no-env=" + opts.noEnvList}, cmdArgs...)
+		case opts.noEnvList != "":
+			refuseUnreadableList("--no-env", opts.noEnvList, looksLikeKeyList, "names in capitals, as A,B_C")
 			cmdArgs = append([]string{"--no-env", opts.noEnvList}, cmdArgs...)
-		} else {
+		default:
+			// Alone, it is followed by -c or -s below, never by the command:
+			// an older core cannot take the command for its list.
 			cmdArgs = append([]string{"--no-env"}, cmdArgs...)
 		}
 	}
@@ -300,9 +314,13 @@ func encodeCoreArgv(opts options, cmdArgs []string) []string {
 		cmdArgs = append([]string{"--mount", opts.mounts[i]}, cmdArgs...)
 	}
 	if opts.noMount {
-		if opts.noMountList != "" {
+		switch {
+		case glued:
+			cmdArgs = append([]string{"--no-mount=" + opts.noMountList}, cmdArgs...)
+		case opts.noMountList != "":
+			refuseUnreadableList("--no-mount", opts.noMountList, looksLikePathList, "paths that start with a slash, as /a,/b")
 			cmdArgs = append([]string{"--no-mount", opts.noMountList}, cmdArgs...)
-		} else {
+		default:
 			cmdArgs = append([]string{"--no-mount"}, cmdArgs...)
 		}
 	}
@@ -368,6 +386,38 @@ func execCore(core *os.File, argv, env []string, remote string) {
 		}
 		fatal("running v%s: %v", remote, err)
 	}
+}
+
+// The first version whose CORE reads the list of --no-env and --no-mount after
+// an equals sign. Below it the launcher writes the list as a word of its own,
+// which that core tells from the command by its looks. Bump this at release
+// time if the feature ships under a different number: a number too high only
+// costs the old form between two versions that could have done without it.
+const gluedListsCoreMajor, gluedListsCoreMinor = 3, 2
+
+// coreReadsGluedLists reports whether a core of version coreVer reads
+// `--no-mount=/a,/b`. An unparseable version (dev, a branch build) is assumed
+// new, as every other guard here assumes.
+func coreReadsGluedLists(coreVer string) bool {
+	return !versionBefore(coreVer, gluedListsCoreMajor, gluedListsCoreMinor)
+}
+
+// refuseUnreadableList stops a run whose list an older core would not take
+// for one. That core reads the word after the flag as its list only when the
+// word looks like one, and takes any other for the command: it would project,
+// or mount, everything, then try to run the list. Nothing can be written to
+// such a core that says "this is the list", so the line is refused before
+// anything connects, with what that core does read and the way out.
+//
+// The flag ALONE needs no such guard: what follows it on the core's line is
+// always -c or -s, which no core takes for a list or for a command.
+func refuseUnreadableList(flag, list string, looksLike func(string) bool, reads string) {
+	if looksLike(list) {
+		return
+	}
+	fatal("this cluster's agent predates plug %d.%d, and its core would not read %q as the list of %s:\n"+
+		"      it reads %s, and would run anything else as your command.\n"+
+		"      Update the agent: 'plug update'", gluedListsCoreMajor, gluedListsCoreMinor, list, flag, reads)
 }
 
 // The first version whose CORE reads PLUG_CORE_KEY. Below it the launcher must

@@ -104,7 +104,7 @@ func TestStartMountsMountsEachExplicitMount(t *testing.T) {
 	mounts := geoMounts(t, "/data", "/logs")
 	cfg := config{host: "agent.example", port: "2222", mounts: mounts}
 
-	stop, err := startMounts(cfg)
+	stop, err := startMountsAlone(cfg)
 	if err != nil {
 		t.Fatalf("startMounts: %v", err)
 	}
@@ -149,8 +149,13 @@ func TestStartMountsMountsEachExplicitMount(t *testing.T) {
 	if recs := mountRecords(); len(recs) != 0 {
 		t.Errorf("records survived the teardown: %+v", recs)
 	}
-	if f.closedTimes() != 1 {
-		t.Errorf("transport closed %d times, want once", f.closedTimes())
+	// The connection is the run's, which goes on using it: the mounts let go
+	// of what they held on it, the liveness forward, and nothing else.
+	if got := f.released(); len(got) != 1 || got[0] != 1 {
+		t.Errorf("the liveness forward was let go of %v time(s), want once", got)
+	}
+	if f.closedTimes() != 0 {
+		t.Errorf("the mounts closed the run's connection (%d time(s))", f.closedTimes())
 	}
 }
 
@@ -167,7 +172,7 @@ func TestStartMountsHonoursThePolicyAndTheExplicitMounts(t *testing.T) {
 		mountPolicy: parseNoMount("/logs"),
 		mounts:      []mountSpec{{name: "geo", volume: "data", path: at}}}
 
-	stop, err := startMounts(cfg)
+	stop, err := startMountsAlone(cfg)
 	if err != nil {
 		t.Fatalf("startMounts: %v", err)
 	}
@@ -191,7 +196,7 @@ func TestStartMountsHonoursThePolicyAndTheExplicitMounts(t *testing.T) {
 	// Off entirely: nothing to do, nothing dialled.
 	g := fakeMountSession(mountAgent)
 	installFakeSession(t, g)
-	off, err := startMounts(config{exposes: exposeSpecs("geo:80:3000"), mountPolicy: parseNoMount("")})
+	off, err := startMountsAlone(config{exposes: exposeSpecs("geo:80:3000"), mountPolicy: parseNoMount("")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +207,8 @@ func TestStartMountsHonoursThePolicyAndTheExplicitMounts(t *testing.T) {
 }
 
 // A workload with nothing to serve, or an agent with no share to start, mounts
-// nothing and holds no transport open for it.
+// nothing and keeps nothing armed for it on the run's connection, which it
+// leaves open.
 func TestStartMountsWithNothingToMount(t *testing.T) {
 	sandboxHome(t)
 	sandboxTemp(t)
@@ -215,7 +221,7 @@ func TestStartMountsWithNothingToMount(t *testing.T) {
 			return mountAgent(cmd)
 		})
 		installFakeSession(t, f)
-		stop, err := startMounts(config{exposes: exposeSpecs("geo:80:3000")})
+		stop, err := startMountsAlone(config{exposes: exposeSpecs("geo:80:3000")})
 		if err != nil {
 			t.Fatalf("%q: %v", reply, err)
 		}
@@ -223,8 +229,11 @@ func TestStartMountsWithNothingToMount(t *testing.T) {
 		if got := f.askedPrefixed("mount-volume "); len(got) != 0 {
 			t.Errorf("%q: mounted %v", reply, got)
 		}
-		if f.closedTimes() != 1 {
-			t.Errorf("%q: transport closed %d times, want once", reply, f.closedTimes())
+		if got := f.released(); len(got) != 1 || got[0] != 1 {
+			t.Errorf("%q: the liveness forward was let go of %v time(s), want once", reply, got)
+		}
+		if f.closedTimes() != 0 {
+			t.Errorf("%q: the run's connection was closed (%d time(s)) for a workload that mounts nothing", reply, f.closedTimes())
 		}
 	}
 }
@@ -269,7 +278,7 @@ func TestStartMountsUndoesEverythingWhenOneMountFails(t *testing.T) {
 			mountForwardBind = c.bind
 		}
 		lines := captureStderr(t)
-		_, err := startMounts(config{host: "agent.example", port: "2222", mounts: specs})
+		_, err := startMountsAlone(config{host: "agent.example", port: "2222", mounts: specs})
 		out := lines()
 		if err == nil || !strings.Contains(err.Error(), c.wantErr) {
 			t.Errorf("%s: err = %v, want %q", c.name, err, c.wantErr)
@@ -283,8 +292,11 @@ func TestStartMountsUndoesEverythingWhenOneMountFails(t *testing.T) {
 		if recs := mountRecords(); len(recs) != 0 {
 			t.Errorf("%s: records left by the failed session: %+v", c.name, recs)
 		}
-		if f.closedTimes() != 1 {
-			t.Errorf("%s: transport closed %d times, want once", c.name, f.closedTimes())
+		if got := f.released(); len(got) != 1 || got[0] != 1 {
+			t.Errorf("%s: the liveness forward was let go of %v time(s), want once", c.name, got)
+		}
+		if f.closedTimes() != 0 {
+			t.Errorf("%s: a failed mount closed the run's connection (%d time(s))", c.name, f.closedTimes())
 		}
 	}
 }
@@ -350,7 +362,7 @@ func TestStartMountsReprovisionsAHelperWhoseSessionPortMoved(t *testing.T) {
 				return a, nil
 			}
 			installFakeSession(t, f)
-			stop, err := startMounts(config{host: "agent.example", port: "2222", mounts: geoMounts(t, "/data", "/logs")})
+			stop, err := startMountsAlone(config{host: "agent.example", port: "2222", mounts: geoMounts(t, "/data", "/logs")})
 			if err != nil {
 				t.Fatalf("startMounts: %v", err)
 			}
@@ -393,7 +405,7 @@ func TestAMountRefusedByTheHelperSaysWhatToAllow(t *testing.T) {
 		return mountAgent(cmd)
 	})
 	installFakeSession(t, f)
-	_, err := startMounts(config{host: "agent.example", port: "2222", mounts: geoMounts(t, "/data")})
+	_, err := startMountsAlone(config{host: "agent.example", port: "2222", mounts: geoMounts(t, "/data")})
 	if err == nil {
 		t.Fatal("the mount succeeded")
 	}
@@ -422,7 +434,7 @@ func TestADockerRunIsServedTheShareLessWhatItsLineMounts(t *testing.T) {
 	cfg := config{host: "agent.example", port: "2222", envPolicy: envPolicy{from: "geo"},
 		dockerRun: true, dockerTargets: []string{"/data"}}
 
-	stop, err := startMounts(cfg)
+	stop, err := startMountsAlone(cfg)
 	if err != nil {
 		t.Fatalf("startMounts: %v", err)
 	}

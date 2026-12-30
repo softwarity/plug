@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -53,10 +55,13 @@ Usage:
   plug about                           what plug is, in a few lines
 
 Options:
-  -p, --profile <name>   use profile ~/.plug/<name>.conf
-  -H, --host <host>      agent host
-      --port <port>      agent SSH port (default 2222)
-  -s, --serve <name>:<cluster-port>:<local-port>
+  A short option takes its value as the next word (-s web:80:3000), a long
+  one after an equals sign (--serve=web:80:3000).
+
+  -p, --profile=<name>   use profile ~/.plug/<name>.conf
+  -H, --host=<host>      agent host
+      --port=<port>      agent SSH port (default 2222)
+  -s, --serve=<name>:<cluster-port>:<local-port>
                          publish this process in the cluster as <name>: workloads
                          reaching <name>:<cluster-port> land on 127.0.0.1:<local-port>
                          for this session. The agent creates the name on the fly
@@ -75,36 +80,36 @@ Options:
                          name, no port reserved on the agent. For GUI DB tools
                          (DBeaver, Compass…), one-off scripts, batch consumers.
                          Mutually exclusive with -s.
-      --no-env [A,B]     do NOT give the command the environment of the workload
+      --no-env[=A,B]     do NOT give the command the environment of the workload
                          it replaces. By default a -s that takes over a deployed
                          service hands its variables to your command, secrets
                          included, its values winning over the ones your shell
-                         had; --no-env alone turns that off, --no-env A,B keeps
+                         had; --no-env alone turns that off, --no-env=A,B keeps
                          your own value for those keys.
-      --env-of <name>    give the command the environment of THAT deployed
+      --env-of=<name>    give the command the environment of THAT deployed
                          workload instead: a -c one-off script run with a
                          service's own credentials, or a -s that borrows the
                          variables of the service it talks to rather than of
                          the one it replaces. Same rules: secrets included,
-                         its values winning, --no-env A,B keeping yours.
-      --mount <spec>     mount one of the workload's VOLUMES here, live, read-write,
+                         its values winning, --no-env=A,B keeping yours.
+      --mount=<spec>     mount one of the workload's VOLUMES here, live, read-write,
                          for the session - a Docker volume, a bind, a PVC - through
                          the SMB client your OS already has (nothing to install):
-                           --mount /data                its /data, at /data here
-                           --mount data:/srv/data       its volume "data", at /srv/data
-                           --mount api:data:/srv/data   the volume "data" of "api"
+                           --mount=/data                its /data, at /data here
+                           --mount=data:/srv/data       its volume "data", at /srv/data
+                           --mount=api:data:/srv/data   the volume "data" of "api"
                          Unnamed, the workload is the -s one or the --env-of one.
-                         Repeatable. On Windows: a drive letter (--mount /data:Y:).
+                         Repeatable. On Windows: a drive letter (--mount=/data:Y:).
                          BY DEFAULT every data volume of the workload a -s takes
                          over (or --env-of names) is mounted without being told:
                          under the session's temp dir, at its cluster path, the
                          variables naming it repointed - the process finds its
                          data where its environment says. --mount is the explicit
                          form, at the exact path, for a process that hard-codes one.
-      --no-mount [/a,/b] bring NOTHING the workload mounts: no volume mounted,
+      --no-mount[=/a,/b] bring NOTHING the workload mounts: no volume mounted,
                          no Secret or ConfigMap file served; the
                          variables and arguments naming them keep the pod's
-                         paths, for you to provide. --no-mount /a,/b leaves out
+                         paths, for you to provide. --no-mount=/a,/b leaves out
                          what is at or under those cluster paths, files and
                          volumes alike, and brings the rest.
       --no-repoint       leave your command's ARGUMENTS as written. The secret
@@ -223,12 +228,18 @@ func (o options) policy() envPolicy {
 // thing that is not one. The options may come in ANY ORDER; only the command has
 // to be last, and once it starts, every remaining word is its own.
 //
-// Three shapes are accepted for the same reason: people type them.
+// The shapes are the usual ones (getopt_long's):
 //
-//   - `--profile prod` and `--profile=prod`. The second used to fall through to
-//     the command, so `plug --profile=prod -c psql` complained about a missing
-//     -s/-c: the real fault was the equals sign, and the message pointed
-//     somewhere else entirely.
+//   - a short option takes its value as the next word: `-s web:80:3000`.
+//   - a long option takes it after an equals sign, `--profile=prod`, which is
+//     the form the help and the site show. One whose value is REQUIRED also
+//     takes it as the next word, `--profile prod`: nothing is ambiguous there.
+//   - a long option whose value is OPTIONAL (--no-env, --no-mount) takes it
+//     after the equals sign and nowhere else. Alone, the flag leaves the next
+//     word alone. It used to guess: a word that looked like a list was taken
+//     for one, so `--no-mount /usr/bin/env node app.js` read as "mount
+//     everything but /usr/bin/env" and ran `node app.js` with the volumes it
+//     had been told not to bring, and nothing said so.
 //   - `--` ends plug's options, for a command whose own name starts with a dash.
 //
 // An unknown flag is NOT refused, and that is deliberate rather than lazy. It
@@ -287,15 +298,13 @@ func parseArgs(args []string) (options, []string) {
 			o.dockerRun = true
 		case "--no-env":
 			o.noEnv = true
-			// Optional value: `--no-env` alone, `--no-env A,B`, or `--no-env=A,B`.
-			// The glued form used to fall through as an unknown flag (it was not
-			// a valueOption) and travel to the command, which then failed on an
-			// argument it had never asked for.
+			// Optional value: `--no-env` alone, or `--no-env=A,B`.
 			if glued {
 				o.noEnvList = inline
-			} else if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") && strings.Contains(args[i+1], "=") == false && looksLikeKeyList(args[i+1]) {
-				o.noEnvList = args[i+1]
-				i++
+			} else if i+1 < len(args) {
+				if hint := oldListForm(name, args[i+1], looksLikeKeyList); hint != "" {
+					fatal("%s", hint)
+				}
 			}
 		case "--env-of":
 			o.envOf = value()
@@ -307,11 +316,13 @@ func parseArgs(args []string) (options, []string) {
 			o.mounts = append(o.mounts, value())
 		case "--no-mount":
 			o.noMount = true
+			// Optional value: `--no-mount` alone, or `--no-mount=/a,/b`.
 			if glued {
 				o.noMountList = inline
-			} else if i+1 < len(args) && looksLikePathList(args[i+1]) {
-				o.noMountList = args[i+1]
-				i++
+			} else if i+1 < len(args) {
+				if hint := oldListForm(name, args[i+1], looksLikePathList); hint != "" {
+					fatal("%s", hint)
+				}
 			}
 		default:
 			return o, args[i:]
@@ -319,6 +330,46 @@ func parseArgs(args []string) (options, []string) {
 		i++
 	}
 	return o, nil
+}
+
+// oldListForm recognises the list of --no-env or --no-mount written the way it
+// used to be, as a word of its own after the flag, and returns how to write
+// it now; "" when the next word is a command, which is all it can be.
+//
+// The flag alone no longer takes that word, so a line written the old way
+// would try to run the list. That fails by itself, but with the name of a
+// command nobody typed: this says what happened and what to write. It is
+// asked only of a word that cannot be started (a comma in it, a directory, a
+// name no PATH holds), so it never decides what a line means: a word that
+// can be started is the command, whatever it looks like.
+func oldListForm(flag, next string, looksLike func(string) bool) string {
+	if !looksLike(next) || runnable(next) {
+		return ""
+	}
+	return fmt.Sprintf("%s takes its list after an equals sign: %s=%s\n"+
+		"      Alone, %s leaves the next word alone, and %q is not a command plug can start",
+		flag, flag, next, flag, next)
+}
+
+// runnable says word names something that can be started: a file at that
+// path, or a name the person's PATH holds.
+func runnable(word string) bool {
+	if strings.ContainsAny(word, "/\\") {
+		fi, err := os.Stat(word)
+		if err != nil || fi.IsDir() {
+			return false
+		}
+		// A file nobody may execute is not a command either: /etc/hosts after
+		// --no-mount is a list written the old way, not something to start.
+		// Windows has no such bit: a file there is started by its extension.
+		return runtime.GOOS == "windows" || fi.Mode()&0o111 != 0
+	}
+	if pathNarrowed {
+		_, err := lookPathIn(word, userPath)
+		return err == nil
+	}
+	_, err := exec.LookPath(word)
+	return err == nil
 }
 
 // valueOptions are the long options that take one, which is all the equals form
@@ -479,6 +530,32 @@ func stripLeadingAll(args []string) (leadingFlags, []string, error) {
 	client := false
 	policy := envPolicy{}
 	for {
+		// A value after an equals sign, as the launcher takes it. For the two
+		// options whose value is optional it is the whole of the value: the
+		// word that follows is never read, which is what makes this form
+		// unambiguous and why a launcher writes it (encodeCoreArgv).
+		if len(args) >= 1 {
+			if name, val, glued := gluedOption(args[0]); glued {
+				switch name {
+				case "--no-mount":
+					lead.noMount, lead.noMountList = true, val
+					args = args[1:]
+					continue
+				case "--no-env":
+					from := policy.from // --env-of may have come first; keep it
+					policy = parseNoEnv(val)
+					policy.from = from
+					args = args[1:]
+					continue
+				case "--mount", "--env-of", "--serve":
+					args = append([]string{name, val}, args[1:]...)
+				}
+			}
+		}
+		// Below, the forms with a space. For --no-mount and --no-env that is
+		// what a launcher from before the equals form writes, and what one too
+		// old to know the flag forwards as typed: the word that follows is a
+		// list when it looks like one, which is a guess, kept for them alone.
 		switch {
 		case len(args) >= 2 && args[0] == "--mount":
 			lead.mounts = append(lead.mounts, args[1])
@@ -530,6 +607,19 @@ func stripLeadingAll(args []string) (leadingFlags, []string, error) {
 			return lead, args, nil
 		}
 	}
+}
+
+// gluedOption splits a long option written with its value after an equals
+// sign: --name=value. glued is false for anything else.
+func gluedOption(arg string) (name, value string, glued bool) {
+	if !strings.HasPrefix(arg, "--") {
+		return "", "", false
+	}
+	eq := strings.IndexByte(arg, '=')
+	if eq <= 2 {
+		return "", "", false
+	}
+	return arg[:eq], arg[eq+1:], true
 }
 
 // looksLikeKeyList tells "A,B" (a --no-env value) from the command that follows

@@ -91,14 +91,18 @@ func finishRun(cfg config, code int) int {
 
 // holdSession opens the connection a run holds when the datapath it uses is
 // shared (macOS, the Windows service) and so presents no session: without it, a
-// pure client would be invisible to the gateway and could not be ended.
-func holdSession(cfg config) (func(), error) {
+// pure client would be invisible to the gateway and could not be ended. It is
+// also where the run asks for what it mounts and the environment it borrows
+// (runConn), so those cost it no connection of their own.
+func holdSession(cfg config) (*runConn, func(), error) {
+	run := &runConn{cfg: cfg}
 	if cfg.session.ID == "" {
-		return func() {}, nil
+		return run, func() {}, nil
 	}
 	tr, err := dialTunnel(cfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return func() { tr.Close() }, nil
+	run.held = tunnelSession{tr}
+	return run, func() { tr.Close() }, nil
 }

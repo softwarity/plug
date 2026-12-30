@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
@@ -25,11 +27,36 @@ var leftoverFiles = []string{
 	"/var/run/plugd-resolv.backup",
 }
 
-// uninstall removes everything plug ever installed: every plug binary it can
-// locate and the cached versions (profiles in ~/.plug are kept unless the user
-// opts to purge them). It runs ROOTLESS - plug is a rootless tool. Only the
-// leftovers of the retired root daemon need `sudo plug uninstall`, and only if
-// they actually still exist on this machine.
+// uninstallTargets is everything `plug uninstall` may delete, as paths. The
+// verb builds it from this machine (machineTargets); a test builds one over a
+// temporary tree, which is why it exists: the real list names
+// /usr/local/bin/plug, and no test may come near it.
+type uninstallTargets struct {
+	plugDir  string   // ~/.plug: profiles, keys, and the core cache where it lives there
+	stores   []string // the core stores outside plugDir (macOS keeps its own under /var/db)
+	binaries []string // every place a plug binary may sit, the running one included
+	legacy   []string // what the retired root daemon left
+}
+
+// uninstallSteps is what differs by OS, and what a test must not run for
+// real: stopping the datapath's holder, unloading the retired daemon, removing
+// a binary that may be the one running, and what the installer put outside
+// the home. Each answers false when it left something behind, having named it.
+type uninstallSteps struct {
+	datapath     func() bool
+	unloadLegacy func()
+	removeBinary func(path string) error
+	traces       func() bool
+	root         func() bool
+}
+
+// uninstall removes everything plug ever installed: what holds the datapath
+// (the macOS daemon, the Windows service), every plug binary it can locate and
+// the cached versions (profiles in ~/.plug are kept unless the user opts to
+// purge them). It runs ROOTLESS on Linux and macOS - plug is a rootless tool.
+// Only the leftovers of the retired root daemon need `sudo plug uninstall`,
+// and only if they actually still exist on this machine. On Windows the
+// service was created from an elevated shell, once, and is removed from one.
 func uninstall(args []string) {
 	purge, asked := false, false
 	for _, a := range args {
@@ -39,6 +66,13 @@ func uninstall(args []string) {
 		case "--keep-config", "--keep":
 			purge, asked = false, true
 		}
+	}
+
+	// Before anything is asked or removed: a shell that cannot finish the job
+	// is told so, and the machine is left as it was. Half an uninstall, with
+	// plug gone from the PATH and its service still there, is worse than none.
+	if why := uninstallNeeds(); why != "" {
+		fatal("%s", why)
 	}
 
 	home := realUserHome()
@@ -55,21 +89,79 @@ func uninstall(args []string) {
 	if !asked && hasProfiles(plugDir) {
 		purge = promptPurge()
 	}
+	if !runUninstall(machineTargets(home, plugDir), machineSteps(), purge) {
+		// What stayed was named above; a script that only reads the status
+		// must not take a machine with plug still on it for a clean one.
+		os.Exit(1)
+	}
+}
 
-	// 1. Legacy root daemon (retired). plug is rootless now, so this only
+// machineTargets is the real list, read off this machine.
+func machineTargets(home, plugDir string) uninstallTargets {
+	t := uninstallTargets{plugDir: plugDir}
+	for _, d := range []string{versionsDir(), legacyVersionsDir()} {
+		if d == "" || d == filepath.Join(plugDir, "versions") {
+			continue // that one goes with the config
+		}
+		t.stores = append(t.stores, d)
+	}
+	t.binaries = []string{
+		filepath.Join(home, ".local", "bin", "plug"),
+		"/usr/local/bin/plug",
+		"/opt/homebrew/bin/plug",
+	}
+	if self, err := os.Executable(); err == nil {
+		if r, err := filepath.EvalSymlinks(self); err == nil {
+			t.binaries = append(t.binaries, r)
+		}
+	}
+	if entries, err := os.ReadDir(filepath.Join(plugDir, "versions")); err == nil {
+		for _, e := range entries {
+			t.binaries = append(t.binaries, filepath.Join(plugDir, "versions", e.Name(), "plug"))
+		}
+	}
+	t.legacy = append([]string{launchdPlist, systemdUnit}, leftoverFiles...)
+	return t
+}
+
+func machineSteps() uninstallSteps {
+	return uninstallSteps{
+		datapath:     stopDatapathForUninstall,
+		unloadLegacy: unloadLegacyDaemon,
+		removeBinary: removeOwnBinary,
+		traces:       installTraces(),
+		root:         func() bool { return os.Geteuid() == 0 },
+	}
+}
+
+// runUninstall does the removal and says how it went, in one word for the
+// whole of it: every step that leaves something behind names it, and the last
+// line then says "except what is named above" rather than "uninstalled". It
+// used to say the latter whatever a step had just reported.
+func runUninstall(t uninstallTargets, s uninstallSteps, purge bool) bool {
+	complete := true
+
+	// 1. What holds the datapath, BEFORE the files it runs from: a daemon left
+	// running keeps serving sessions out of a binary that is no longer there
+	// (and, on Windows, keeps that binary locked).
+	if !s.datapath() {
+		complete = false
+	}
+
+	// 2. Legacy root daemon (retired). plug is rootless now, so this only
 	// matters for someone who tried the old daemon - and needs root only if the
 	// leftovers actually exist.
-	cleanupLegacyDaemon()
+	if !cleanupLegacyDaemon(t.legacy, s) {
+		complete = false
+	}
 
-	// 2. the core store, BEFORE the binaries. Where it belongs to root, plug is
+	// 3. the core store, BEFORE the binaries. Where it belongs to root, plug is
 	// the only thing that may delete it - and plug is what we are about to
 	// remove. The other order leaves a root-owned directory behind and demands
 	// exactly the sudo this whole arrangement exists to avoid.
-	for _, d := range []string{versionsDir(), legacyVersionsDir()} {
-		if d == "" || d == filepath.Join(plugDir, "versions") {
-			continue // that one goes with the config below
-		}
+	for _, d := range t.stores {
 		if err := os.RemoveAll(d); err != nil {
+			complete = false
 			info("could not remove the core store at %s (%v) - remove it by hand", d, err)
 		} else if _, err := os.Stat(filepath.Dir(d)); err == nil {
 			os.Remove(filepath.Dir(d)) // only if now empty; harmless otherwise
@@ -77,27 +169,34 @@ func uninstall(args []string) {
 		}
 	}
 
-	// 3. every plug binary we can locate
-	removeBinaries(home, plugDir)
+	// 4. every plug binary we can locate
+	if !removeBinaries(t.binaries, s.removeBinary) {
+		complete = false
+	}
 
-	// 4. profiles / config. Said as it went: a tree that could not be removed
+	// 5. what the installer put outside the home (Windows: the driver's
+	// library, its own directory, the PATH entry, the service's directory)
+	if !s.traces() {
+		complete = false
+	}
+
+	// 6. profiles / config. Said as it went: a tree that could not be removed
 	// (a file root left there, a mount still under it) is named, rather than
 	// announced as gone while it is still on disk.
-	complete := true
 	if purge {
-		if err := os.RemoveAll(plugDir); err != nil {
+		if err := os.RemoveAll(t.plugDir); err != nil {
 			complete = false
-			info("could not remove all of %s (%v): remove what is left by hand", plugDir, err)
+			info("could not remove all of %s (%v): remove what is left by hand", t.plugDir, err)
 		} else {
-			info("removed all config in %s", plugDir)
+			info("removed all config in %s", t.plugDir)
 		}
 	} else {
-		if err := os.RemoveAll(filepath.Join(plugDir, "versions")); err != nil {
+		if err := os.RemoveAll(filepath.Join(t.plugDir, "versions")); err != nil {
 			complete = false
 			info("kept your profiles in %s, but could not clear its cache (%v): remove %s by hand",
-				plugDir, err, filepath.Join(plugDir, "versions"))
+				t.plugDir, err, filepath.Join(t.plugDir, "versions"))
 		} else {
-			info("kept your profiles in %s (cache cleared)", plugDir)
+			info("kept your profiles in %s (cache cleared)", t.plugDir)
 		}
 	}
 
@@ -106,26 +205,44 @@ func uninstall(args []string) {
 	} else {
 		info("plug uninstalled, except what is named above.")
 	}
+	return complete
 }
 
 // cleanupLegacyDaemon removes the retired root daemon and its files - but only
 // if any are actually present, and only escalates when needed. On a normal
 // rootless install there is nothing to do, so uninstall needs no root at all.
-func cleanupLegacyDaemon() {
+func cleanupLegacyDaemon(files []string, s uninstallSteps) bool {
 	present := false
-	for _, f := range append([]string{launchdPlist, systemdUnit}, leftoverFiles...) {
+	for _, f := range files {
 		if _, err := os.Stat(f); err == nil {
 			present = true
 			break
 		}
 	}
 	if !present {
-		return // rootless install - nothing to clean, no sudo needed
+		return true // rootless install - nothing to clean, no sudo needed
 	}
-	if os.Geteuid() != 0 {
+	if !s.root() {
 		info("found leftovers from the old root daemon - remove them with:  sudo plug uninstall")
-		return
+		return false
 	}
+	s.unloadLegacy()
+	ok := true
+	for _, f := range files {
+		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			ok = false
+			info("could not remove %s (%v): remove it by hand", f, err)
+		}
+	}
+	if ok {
+		info("removed the old root daemon and its files")
+	}
+	return ok
+}
+
+// unloadLegacyDaemon tells the system to let go of the retired daemon, as
+// root: the unit or the plist is still loaded while its file is deleted.
+func unloadLegacyDaemon() {
 	switch runtime.GOOS {
 	case "darwin":
 		exec.Command("launchctl", "bootout", "system/"+launchdLabel).Run()
@@ -135,40 +252,31 @@ func cleanupLegacyDaemon() {
 		os.Remove(systemdUnit)
 		exec.Command("systemctl", "daemon-reload").Run()
 	}
-	for _, f := range leftoverFiles {
-		os.Remove(f)
-	}
-	info("removed the old root daemon and its files")
 }
 
-func removeBinaries(home, plugDir string) {
+// removeBinaries removes every candidate that exists, once each, and names
+// the one it could not: a binary still on the PATH after "plug uninstalled."
+// is the first thing its owner would find.
+func removeBinaries(candidates []string, remove func(string) error) bool {
+	ok := true
 	seen := map[string]bool{}
-	candidates := []string{
-		filepath.Join(home, ".local", "bin", "plug"),
-		"/usr/local/bin/plug",
-		"/opt/homebrew/bin/plug",
-	}
-	if self, err := os.Executable(); err == nil {
-		if r, err := filepath.EvalSymlinks(self); err == nil {
-			candidates = append(candidates, r)
-		}
-	}
-	if entries, err := os.ReadDir(filepath.Join(plugDir, "versions")); err == nil {
-		for _, e := range entries {
-			candidates = append(candidates, filepath.Join(plugDir, "versions", e.Name(), "plug"))
-		}
-	}
 	for _, p := range candidates {
 		if seen[p] {
 			continue
 		}
 		seen[p] = true
-		if _, err := os.Stat(p); err == nil {
-			if os.Remove(p) == nil {
-				info("removed %s", p)
-			}
+		// Lstat: a link whose target is already gone is still a plug on the PATH.
+		if _, err := os.Lstat(p); err != nil {
+			continue
 		}
+		if err := remove(p); err != nil {
+			ok = false
+			info("could not remove %s (%v): remove it by hand", p, err)
+			continue
+		}
+		info("removed %s", p)
 	}
+	return ok
 }
 
 func hasProfiles(plugDir string) bool {
@@ -209,4 +317,35 @@ func realUserHome() string {
 		return h
 	}
 	return ""
+}
+
+// pathWithout is a ;-separated PATH value without dir, and whether dir was in
+// it. Compared the way Windows compares paths: case does not count, nor does
+// a trailing separator. Empty entries the value already had are kept as they
+// are: this removes plug's entry and edits nothing else.
+func pathWithout(list, dir string) (string, bool) {
+	norm := func(p string) string {
+		p = strings.TrimSpace(p)
+		for len(p) > 3 && (strings.HasSuffix(p, "\\") || strings.HasSuffix(p, "/")) {
+			p = p[:len(p)-1]
+		}
+		return strings.ToLower(p)
+	}
+	want := norm(dir)
+	if want == "" {
+		return list, false
+	}
+	var kept []string
+	removed := false
+	for _, e := range strings.Split(list, ";") {
+		if norm(e) == want {
+			removed = true
+			continue
+		}
+		kept = append(kept, e)
+	}
+	if !removed {
+		return list, false
+	}
+	return strings.Join(kept, ";"), true
 }

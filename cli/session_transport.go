@@ -22,6 +22,7 @@ type exposedMapping interface {
 	Spec() tunnel.ExposeSpec
 	AgentPort() string
 	OnRearm(func())
+	Close()
 }
 
 // sessionTransport is the slice of *tunnel.Transport a session holds for its
@@ -49,6 +50,48 @@ func (s tunnelSession) Expose(spec tunnel.ExposeSpec) (exposedMapping, error) {
 		return nil, err
 	}
 	return ex, nil
+}
+
+// runConn is the connection a run puts its own questions to the agent on:
+// the environment of a workload, what it mounts, the liveness of what it
+// mounted. It is the one the run already holds (its datapath where this
+// process carries it, the connection that is its session where the datapath
+// is shared), and one opened at the first question where it holds none.
+//
+// Each of those questions used to open a connection of its own, in series,
+// before the command started. A handshake is six round trips, and a -s with an
+// --env-of made five of them.
+type runConn struct {
+	cfg  config
+	held sessionTransport // the run's own: never closed here
+	mine sessionTransport // opened at the first question, closed by close
+	// busy says something is kept alive on the connection past the questions
+	// (the liveness of what is mounted, startMounts): whoever would close it
+	// early must hold it until that is undone.
+	busy bool
+}
+
+// transport is the connection to ask on.
+func (r *runConn) transport() (sessionTransport, error) {
+	if r.held != nil {
+		return r.held, nil
+	}
+	if r.mine == nil {
+		tr, err := dialSession(r.cfg)
+		if err != nil {
+			return nil, err
+		}
+		r.mine = tr
+	}
+	return r.mine, nil
+}
+
+// close ends what transport opened, and only that.
+func (r *runConn) close() {
+	if r.mine != nil {
+		r.mine.Close()
+		r.mine = nil
+	}
 }
 
 // dialSession is the var the session starters call, dialSessionTunnel the

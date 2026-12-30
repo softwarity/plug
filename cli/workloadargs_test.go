@@ -218,7 +218,7 @@ func TestNoRepointFlagTravels(t *testing.T) {
 	if !o.noRepoint || strings.Join(cmd, " ") != "polyglot --port={PORT}" {
 		t.Fatalf("parseArgs: %+v %v", o, cmd)
 	}
-	lead, rest, err := stripLeadingAll(encodeCoreArgv(o, cmd))
+	lead, rest, err := stripLeadingAll(encodeCoreArgv(o, cmd, true))
 	if err != nil || !lead.noRepoint || len(lead.specs) != 1 || strings.Join(rest, " ") != "polyglot --port={PORT}" {
 		t.Fatalf("round trip: %+v %v %v", lead, rest, err)
 	}

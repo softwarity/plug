@@ -467,3 +467,155 @@ func TestVerifyExplainsWhyTheClusterDialFailed(t *testing.T) {
 		})
 	}
 }
+
+// A mapping that is let go of stops, and stays stopped: the agent is told to
+// stop listening (closing the listener is what sends the cancel), and the dead
+// listener under it is not read as a connection to re-arm. Without that, a
+// forward armed to ask one question could only be released by closing the
+// connection it rode, which is why each such question had one of its own.
+func TestAMappingLetGoOfStopsAndIsNotRearmed(t *testing.T) {
+	shortRearm(t)
+	port, _ := localService(t, func(c net.Conn) { io.Copy(io.Discard, c) })
+	ln := newChanListener()
+	var rebinds atomic.Int32
+	stubListenRemote(t, func(remoteBinder, ExposeSpec) (net.Listener, string, error) {
+		rebinds.Add(1)
+		return newChanListener(), "41002", nil
+	})
+	tr := &fakeExposeTransport{reconnect: func(*ssh.Client) (*ssh.Client, error) { return nil, nil }}
+	e := &Exposed{t: tr, spec: testSpec(port), agentPort: "41001", ln: ln, hit: make(chan struct{}, 1)}
+	var hooks atomic.Int32
+	e.OnRearm(func() { hooks.Add(1) })
+	served := make(chan struct{})
+	go func() { e.serve(ln, nil); close(served) }()
+
+	e.Close()
+	if !ln.closed.Load() {
+		t.Fatal("Close left the forward's listener open: the agent keeps the port")
+	}
+	select {
+	case <-served:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the accept loop outlived the mapping it served")
+	}
+	if n := rebinds.Load(); n != 0 {
+		t.Errorf("a mapping let go of on purpose was re-armed %d time(s)", n)
+	}
+	if n := hooks.Load(); n != 0 {
+		t.Errorf("the re-provisioner was signalled %d time(s) for a mapping nobody holds", n)
+	}
+	e.Close() // a second time changes nothing
+}
+
+// Closed while a re-arm was in flight: the bind that lands afterwards is given
+// back, not kept by a mapping nobody holds any more.
+func TestAMappingLetGoOfDuringARearmGivesTheNewBindBack(t *testing.T) {
+	shortRearm(t)
+	port, _ := localService(t, func(c net.Conn) { io.Copy(io.Discard, c) })
+	first, late := newChanListener(), newChanListener()
+	binding, release := make(chan struct{}), make(chan struct{})
+	stubListenRemote(t, func(remoteBinder, ExposeSpec) (net.Listener, string, error) {
+		close(binding)
+		<-release
+		return late, "41002", nil
+	})
+	tr := &fakeExposeTransport{reconnect: func(*ssh.Client) (*ssh.Client, error) { return nil, nil }}
+	e := &Exposed{t: tr, spec: testSpec(port), agentPort: "41001", ln: first, hit: make(chan struct{}, 1)}
+	served := make(chan struct{})
+	go func() { e.serve(first, nil); close(served) }()
+
+	first.Close() // the connection under the forward dies: a re-arm starts
+	<-binding
+	e.Close()
+	close(release)
+	select {
+	case <-served:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the mapping went on serving after it was let go of")
+	}
+	if !late.closed.Load() {
+		t.Error("the bind that landed after Close was kept: a port held on the agent for nobody")
+	}
+	if got := e.AgentPort(); got != "41001" {
+		t.Errorf("a mapping let go of published a new port, %s", got)
+	}
+}
+
+// Let go of while the bind kept being refused: the loop that re-arms it stops
+// at once. It only looked after a bind had succeeded, so a mapping nobody held
+// went on redialling the connection it rode, which belongs to the run, and
+// saying "re-arming" once a minute, for as long as the binds failed.
+func TestAMappingLetGoOfWhileItsRebindKeepsFailingStops(t *testing.T) {
+	shortRearm(t)
+	port, _ := localService(t, func(c net.Conn) { io.Copy(io.Discard, c) })
+	first := newChanListener()
+	var binds atomic.Int32
+	failing := make(chan struct{}, 1)
+	stubListenRemote(t, func(remoteBinder, ExposeSpec) (net.Listener, string, error) {
+		if binds.Add(1) == 2 {
+			failing <- struct{}{}
+		}
+		return nil, "", errors.New("ssh: tcpip-forward request denied by peer")
+	})
+	var dials atomic.Int32
+	tr := &fakeExposeTransport{reconnect: func(*ssh.Client) (*ssh.Client, error) { dials.Add(1); return nil, nil }}
+	e := &Exposed{t: tr, spec: testSpec(port), agentPort: "41001", ln: first, hit: make(chan struct{}, 1)}
+	served := make(chan struct{})
+	go func() { e.serve(first, nil); close(served) }()
+
+	first.Close() // the connection under the forward dies: a re-arm starts
+	select {
+	case <-failing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the re-arm never tried twice")
+	}
+	e.Close()
+	select {
+	case <-served:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a mapping nobody holds went on re-arming while its bind was refused")
+	}
+	at := dials.Load()
+	time.Sleep(20 * exposeRearmEvery)
+	if after := dials.Load(); after != at {
+		t.Errorf("the connection was redialled %d more time(s) for a mapping that was let go of", after-at)
+	}
+}
+
+// blockedListener is a forward whose connection died without anybody knowing
+// yet: closing it waits for an answer that will not come.
+type blockedListener struct {
+	*chanListener
+	release chan struct{}
+}
+
+func (l *blockedListener) Close() error {
+	<-l.release
+	return l.chanListener.Close()
+}
+
+// Letting go of a mapping does not wait on a connection that is dead: telling
+// the agent is bounded, and the teardown it is part of goes on.
+func TestLettingGoOfAMappingDoesNotWaitOnADeadConnection(t *testing.T) {
+	saved := closeWait
+	closeWait = 100 * time.Millisecond
+	t.Cleanup(func() { closeWait = saved })
+	ln := &blockedListener{chanListener: newChanListener(), release: make(chan struct{})}
+	t.Cleanup(func() { close(ln.release) })
+	e := &Exposed{t: &fakeExposeTransport{}, spec: testSpec("3000"), agentPort: "41001", ln: ln, hit: make(chan struct{}, 1)}
+
+	start := time.Now()
+	done := make(chan struct{})
+	go func() { e.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waited on a listener that never answers")
+	}
+	if waited := time.Since(start); waited < 80*time.Millisecond {
+		t.Errorf("Close returned after %s: it did not give the agent its %s to answer", waited, closeWait)
+	}
+	if !e.isClosed() {
+		t.Error("the mapping is not marked let go of")
+	}
+}

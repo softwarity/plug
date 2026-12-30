@@ -69,7 +69,7 @@ func TestStartMountsServesTheWorkloadAsOneShare(t *testing.T) {
 	installFakeSession(t, f)
 	cfg := config{host: "agent.example", port: "2222", exposes: exposeSpecs("geo:80:3000"), mountPolicy: parseNoMount("/cache")}
 
-	stop, err := startMounts(cfg)
+	stop, err := startMountsAlone(cfg)
 	if err != nil {
 		t.Fatalf("startMounts: %v", err)
 	}
@@ -187,7 +187,7 @@ func TestStartMountsStopsWhenTheShareFails(t *testing.T) {
 			})
 			installFakeSession(t, f)
 			said := captureStderr(t)
-			stop, err := startMounts(config{host: "agent.example", port: "2222", exposes: exposeSpecs("geo:80:3000")})
+			stop, err := startMountsAlone(config{host: "agent.example", port: "2222", exposes: exposeSpecs("geo:80:3000")})
 			out := said()
 			if err == nil {
 				stop()

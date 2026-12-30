@@ -161,7 +161,7 @@ func TestParseStandinReply(t *testing.T) {
 func TestSessionThroughAStandin(t *testing.T) {
 	sandboxHome(t)
 	f := newFakeStandin(t, standinAnswer)
-	stop, err := startSession(config{exposes: exposeSpecs("geo:80:3000")}, []string{"app"})
+	stop, err := startSession(config{exposes: exposeSpecs("geo:80:3000")}, &runConn{}, []string{"app"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestSessionThroughAStandin(t *testing.T) {
 func TestStandinPodReplaced(t *testing.T) {
 	sandboxHome(t)
 	f := newFakeStandin(t, standinAnswer)
-	stop, err := startSession(config{exposes: exposeSpecs("geo:80:3000"), envPolicy: envPolicy{off: true}}, nil)
+	stop, err := startSession(config{exposes: exposeSpecs("geo:80:3000"), envPolicy: envPolicy{off: true}}, &runConn{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestStandinPodReplaced(t *testing.T) {
 func TestStandinAfterAReconnection(t *testing.T) {
 	sandboxHome(t)
 	f := newFakeStandin(t, standinAnswer)
-	stop, err := startSession(config{exposes: exposeSpecs("geo:80:3000"), envPolicy: envPolicy{off: true}}, nil)
+	stop, err := startSession(config{exposes: exposeSpecs("geo:80:3000"), envPolicy: envPolicy{off: true}}, &runConn{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func TestStandinAfterAReconnection(t *testing.T) {
 func TestStandinTakenBack(t *testing.T) {
 	sandboxHome(t)
 	f := newFakeStandin(t, standinAnswer)
-	stop, err := startSession(config{exposes: exposeSpecs("geo:80:3000"), envPolicy: envPolicy{off: true}}, nil)
+	stop, err := startSession(config{exposes: exposeSpecs("geo:80:3000"), envPolicy: envPolicy{off: true}}, &runConn{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestStandinRefusals(t *testing.T) {
 		"error: the stand-in for the deployment geo did not start, and the workload is being put back: ErrImagePull": {fails: true},
 	} {
 		f := newFakeStandin(t, answer)
-		stop, err := startSession(config{exposes: exposeSpecs("geo:80:3000"), envPolicy: envPolicy{off: true}}, nil)
+		stop, err := startSession(config{exposes: exposeSpecs("geo:80:3000"), envPolicy: envPolicy{off: true}}, &runConn{}, nil)
 		if (err != nil) != want.fails || f.count("serve-name") != want.served {
 			t.Errorf("%q: %v, served %d", answer, err, f.count("serve-name"))
 		}

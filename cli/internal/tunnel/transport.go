@@ -212,7 +212,7 @@ func dialSSHWith(addr string, cfg *ssh.ClientConfig, timeout time.Duration, hand
 }
 
 // dial establishes a fresh SSH client to the agent.
-func (t *Transport) dial() (*ssh.Client, error) {
+func (t *Transport) dial() (cl *ssh.Client, agentVersion string, err error) {
 	// Every key must parse. A key that was configured on purpose and cannot be
 	// read is a mistake worth naming, not something to skip quietly: dropping it
 	// would authenticate as somebody else (the embedded key) and the human would
@@ -221,12 +221,12 @@ func (t *Transport) dial() (*ssh.Client, error) {
 	for i, k := range t.keys {
 		signer, err := ssh.ParsePrivateKey(k)
 		if err != nil {
-			return nil, fmt.Errorf("parsing private key %d of %d: %w", i+1, len(t.keys), err)
+			return nil, "", fmt.Errorf("parsing private key %d of %d: %w", i+1, len(t.keys), err)
 		}
 		signers = append(signers, signer)
 	}
 	if len(signers) == 0 {
-		return nil, fmt.Errorf("no private key to authenticate with")
+		return nil, "", fmt.Errorf("no private key to authenticate with")
 	}
 	addr := net.JoinHostPort(t.host, t.port)
 	var adm admissionExchange
@@ -242,25 +242,26 @@ func (t *Transport) dial() (*ssh.Client, error) {
 	client, err := dialSSHWith(addr, cfg, dialTimeout, t.serverRequest)
 	if err != nil {
 		if isAuthFailure(err) {
-			return nil, &AuthFailure{Addr: addr, Err: err, Offered: fingerprints(signers), Admission: adm.said()}
+			return nil, "", &AuthFailure{Addr: addr, Err: err, Offered: fingerprints(signers), Admission: adm.said()}
 		}
-		return nil, fmt.Errorf("ssh to %s: %w", addr, err)
+		return nil, "", fmt.Errorf("ssh to %s: %w", addr, err)
 	}
 	if t.session.ID != "" {
-		closed, herr := hello(client, t.session, helloTimeout)
+		said, closed, herr := hello(client, t.session, helloTimeout)
 		switch {
 		case closed != "":
 			client.Close()
-			return nil, &ClosedError{Addr: addr, Reason: closed}
+			return nil, "", &ClosedError{Addr: addr, Reason: closed}
 		case herr != nil:
 			client.Close()
-			return nil, fmt.Errorf("ssh to %s: %w", addr, herr)
+			return nil, "", fmt.Errorf("ssh to %s: %w", addr, herr)
 		}
+		agentVersion = said
 	}
 	if said := adm.said(); said != "" {
 		t.admission.Store(said)
 	}
-	return client, nil
+	return client, agentVersion, nil
 }
 
 // AuthFailure is the agent refusing every key we hold. It is separated from
@@ -434,7 +435,7 @@ func (t *Transport) reconnectCtx(ctx context.Context, stale *ssh.Client) (*ssh.C
 // runDial is the single flight: dial with no lock held, then install the
 // result under the mutex and wake everyone waiting on it.
 func (t *Transport) runDial(a *dialAttempt, stale *ssh.Client) {
-	nc, err := t.dial()
+	nc, agentVersion, err := t.dial()
 	var ce *ClosedError
 	if errors.As(err, &ce) {
 		// Refused as closed: the notice this connection missed. Recorded
@@ -480,34 +481,49 @@ func (t *Transport) runDial(a *dialAttempt, stale *ssh.Client) {
 		t.refused.Store(nil)
 		t.connected = true
 		t.client = nc
-		go t.checkAgentVersion()
+		if agentVersion != "" {
+			go t.agentVersionIs(agentVersion)
+		}
 	}
 	a.client, a.err = nc, err
 	t.mu.Unlock()
 	close(a.done)
 }
 
-// checkAgentVersion asks the agent what version it is now and says so when that
-// differs from what it answered before. The running core cannot become the new
-// version - the launcher picks it once, before exec, and this process is holding
-// the user's command at the end of its pipes - so the only useful thing to do
-// with the news is to say it.
+// agentVersionIs records the version the agent said it is with its yes to this
+// connection's hello, and says so when that is not the one this transport
+// knew it by: an update restarts the agent, every session reconnects by
+// itself, and the version it answers afterwards is the new one. The running
+// core cannot become the new version - the launcher picks it once, before
+// exec, and this process is holding the user's command at the end of its
+// pipes - so the only useful thing to do with the news is to say it.
 //
-// Runs in its own goroutine, out of the reconnect path: runDial holds t.mu
-// while it installs the client, which Exec needs, and a reconnect must not
-// wait on a round-trip to report a version nobody is blocked on.
-func (t *Transport) checkAgentVersion() {
-	now, err := t.Exec("version")
-	if err != nil || now == "" || strings.HasPrefix(now, "error:") {
-		return // an agent too old to answer, or a connection already gone again
-	}
+// Runs in its own goroutine, out of the reconnect path, which holds t.mu
+// while it installs the client.
+//
+// The hello is the only place the version comes from. It used to be asked,
+// one `version` exec per connection, and the tunnel account has no such verb
+// on any agent ever released: the answer was "unknown command", read as "too
+// old to say", so this notice was never printed and every connection cost the
+// agent a process for nothing. An agent that does not say it with the hello
+// is simply not asked.
+func (t *Transport) agentVersionIs(now string) {
 	was, _ := t.agentVer.Load().(string)
 	t.agentVer.Store(now)
-	if was != "" && was != now {
-		t.note("the agent moved from v%s to v%s - this session keeps running the older core, "+
-			"restart it to pick the new one", was, now)
+	if was == "" || was == now {
+		return
 	}
+	// Once per move and per agent, whichever of a run's connections sees it
+	// first: a run holds two of them, and both come back.
+	if _, said := movedSaid.LoadOrStore(net.JoinHostPort(t.host, t.port)+" "+was+" "+now, true); said {
+		return
+	}
+	t.note("the agent moved from v%s to v%s - this session keeps running the older core, "+
+		"restart it to pick the new one", was, now)
 }
+
+// movedSaid is the moves already said in this process (agentVersionIs).
+var movedSaid sync.Map
 
 // dropDead closes a client the keepalive confirmed dead and clears it if it is
 // still the current one. Closing unblocks the hung SendRequest and errors every
@@ -896,6 +912,10 @@ func tofuHostKey(path, addr string, note func(string, ...any)) ssh.HostKeyCallba
 	}
 	return func(_ string, _ net.Addr, key ssh.PublicKey) error {
 		enc := key.Type() + " " + base64.StdEncoding.EncodeToString(key.Marshal())
+		// One reader-then-writer of the file at a time in this process: a run
+		// opens several connections at once, and each may pin, re-pin or mark.
+		knownHostsMu.Lock()
+		defer knownHostsMu.Unlock()
 		data, err := readKnownHosts(path)
 		if err != nil {
 			// Unchecked is what a file that could not be read always meant
@@ -921,6 +941,14 @@ func tofuHostKey(path, addr string, note func(string, ...any)) ssh.HostKeyCallba
 						"If the agent was restarted (it regenerates its host key at every start), remove the line "+
 						"starting with %q from %s and connect again; if it was not, something may be sitting "+
 						"between this machine and the cluster", addr, addr, path)
+				}
+				// An agent that said its key is kept (keptRequest) does not
+				// come back with another one: refused, unless told otherwise.
+				if hostKeyKept(data, addr) && !lenientHostKey() {
+					return fmt.Errorf("agent host key for %s changed, and this agent keeps its key with its members: "+
+						"refusing to connect. If its members were reset (everybody then asks to be admitted again), "+
+						"remove the two lines naming %q from %s and connect again; if they were not, something may be "+
+						"sitting between this machine and the cluster. PLUG_STRICT_HOSTKEY=0 connects anyway", addr, addr, path)
 				}
 				note("agent host key for %s changed (agent restart?) - re-pinned", addr)
 				if err := repin(path, data, addr, enc); err != nil {
@@ -951,6 +979,57 @@ func tofuHostKey(path, addr string, note func(string, ...any)) ssh.HostKeyCallba
 func strictHostKey() bool {
 	v := os.Getenv("PLUG_STRICT_HOSTKEY")
 	return v == "1" || strings.EqualFold(v, "true")
+}
+
+// lenientHostKey is the same variable saying the opposite: a changed key is
+// pinned again whatever the agent said about keeping it.
+func lenientHostKey() bool {
+	v := os.Getenv("PLUG_STRICT_HOSTKEY")
+	return v == "0" || strings.EqualFold(v, "false")
+}
+
+// knownHostsMu serialises this process's reads-then-writes of the pin file.
+var knownHostsMu sync.Mutex
+
+// keptMark opens the line that records an agent saying its host key is kept:
+// "@kept <addr>". A line of its own, not a word added to the pin, so a core
+// from before it existed reads the pin as it always did and carries the line
+// along when it rewrites the file.
+const keptMark = "@kept"
+
+func hostKeyKept(data []byte, addr string) bool {
+	for _, line := range strings.Split(string(data), "\n") {
+		if f := strings.Fields(line); len(f) == 2 && f[0] == keptMark && f[1] == addr {
+			return true
+		}
+	}
+	return false
+}
+
+// markHostKeyKept records, beside the pin, that this agent said its host key
+// outlives it. Only an agent that let this client in can say it, on a
+// connection whose key was the pinned one or was just pinned. Best effort: a
+// record that cannot be written leaves the pin as lenient as it was.
+func (t *Transport) markHostKeyKept() {
+	if t.knownHosts == "" {
+		return
+	}
+	addr := net.JoinHostPort(t.host, t.port)
+	knownHostsMu.Lock()
+	defer knownHostsMu.Unlock()
+	data, err := readKnownHosts(t.knownHosts)
+	if err != nil || hostKeyKept(data, addr) {
+		return
+	}
+	body := string(data)
+	if body != "" && !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+	if err := writeKnownHosts(t.knownHosts, body+keptMark+" "+addr+"\n"); err != nil {
+		t.note("could not record that %s keeps its host key: %v", addr, err)
+		return
+	}
+	t.note("%s keeps its host key: from now on another key at this address is refused", addr)
 }
 
 // repin rewrites path with enc as the pinned key for addr, dropping any stale

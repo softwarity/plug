@@ -88,6 +88,11 @@ type Exposed struct {
 	// agentPort is the sshd-allocated port the current forward listens on.
 	agentPort string
 
+	// ln is the listener the forward rides now, and closed says the mapping
+	// was let go of (Close): serve then ends instead of re-arming it.
+	ln     net.Listener
+	closed bool
+
 	// rearmHook re-provisions a DYNAMIC name after a reconnect: rearm re-binds
 	// only the sshd forward - on a NEW allocated port - but a restarted agent
 	// GC's the signpost, so the name must be re-created (and re-verified)
@@ -131,9 +136,41 @@ func (t *Transport) Expose(spec ExposeSpec) (*Exposed, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := &Exposed{t: t, spec: spec, agentPort: port, hit: make(chan struct{}, 1)}
+	e := &Exposed{t: t, spec: spec, agentPort: port, ln: ln, hit: make(chan struct{}, 1)}
 	go e.serve(ln, cl)
 	return e, nil
+}
+
+// closeWait bounds how long Close waits for the agent to acknowledge: on a
+// connection that died unnoticed the request would otherwise hold a teardown
+// until the keepalive gives up on it.
+var closeWait = 2 * time.Second
+
+// Close lets go of the mapping: the agent stops listening for it, and it is
+// not re-armed after a reconnect. The transport it rides stays open, which is
+// the point. A forward armed only to ask a question (a session's liveness
+// port, when the workload turned out to mount nothing) could only be released
+// by closing its transport, so it was given a connection of its own to close.
+func (e *Exposed) Close() {
+	e.mu.Lock()
+	ln := e.ln
+	e.closed, e.ln = true, nil
+	e.mu.Unlock()
+	if ln == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() { _ = ln.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(closeWait):
+	}
+}
+
+func (e *Exposed) isClosed() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.closed
 }
 
 // Spec is the mapping this Exposed arms - the grouping key for the one
@@ -195,6 +232,9 @@ func (e *Exposed) serve(ln net.Listener, cl *ssh.Client) {
 			}
 			go e.handle(conn)
 		}
+		if e.isClosed() {
+			return // let go of on purpose: nothing to re-arm
+		}
 		var err error
 		if ln, cl, err = e.rearm(cl); err != nil {
 			return
@@ -228,12 +268,24 @@ func (e *Exposed) serve(ln net.Listener, cl *ssh.Client) {
 // session may free up hours later. Only a Close()d transport ends the loop.
 func (e *Exposed) rearm(dead *ssh.Client) (net.Listener, *ssh.Client, error) {
 	for attempt := 0; ; attempt++ {
+		if e.isClosed() {
+			// Let go of while its bind kept failing: nobody holds the mapping,
+			// and the connection it rides belongs to somebody else.
+			return nil, nil, errClosed
+		}
 		cl, err := e.t.reconnectFrom(dead)
 		if err == nil {
 			ln, port, lerr := listenRemote(cl, e.spec)
 			if lerr == nil {
 				e.mu.Lock()
+				if e.closed {
+					// Closed while this bind was in flight: it is not wanted.
+					e.mu.Unlock()
+					_ = ln.Close()
+					return nil, nil, errClosed
+				}
 				e.agentPort = port
+				e.ln = ln
 				e.mu.Unlock()
 				e.t.note("expose %s re-armed", e.spec)
 				return ln, cl, nil
