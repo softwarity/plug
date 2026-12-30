@@ -18,3 +18,6 @@ import "os"
 func execTarget(f *os.File) (string, []*os.File) {
 	return f.Name(), nil
 }
+
+// privateCore is Linux's (coreexec_linux.go): the core runs from the store here.
+func privateCore(f *os.File, want, version string) (*os.File, error) { return f, nil }

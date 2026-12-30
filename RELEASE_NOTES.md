@@ -2,6 +2,16 @@
 
 ## NEXT RELEASE
 
+### On Linux, the core that runs is a copy nothing else can rewrite
+
+When the cluster is at another version than your plug, plug runs that
+version's core, which it keeps in your home directory and checks at every
+launch. On Linux the checked bytes are now copied into a file with no name, and
+that copy is what runs: no other program of your account can reach it, so what
+was checked is what holds plug's privilege. It needs nothing installed and
+leaves nothing behind, whichever way the session ends. A core from before 3.2,
+or a home directory that cannot hold such a file, runs as before.
+
 ---
 
 ## 3.2.0

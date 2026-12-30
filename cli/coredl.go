@@ -86,7 +86,7 @@ func ensureVersion(v string, cfg config) (*os.File, error) {
 			}
 			own()
 			ensureWintunBeside(bin, cfg)
-			return f, nil
+			return privateCore(f, want, v)
 		case errors.Is(herr, errCoreDigest):
 			// A RELEASE version names one commit, so the same version can only
 			// mean the same bytes: a mismatch there is corruption or tampering
@@ -142,7 +142,11 @@ func ensureVersion(v string, cfg config) (*os.File, error) {
 	ensureWintunBeside(bin, cfg)
 	// Verified again, through a descriptor this time: the bytes were checked in
 	// memory before the write, but what gets RUN is what is on disk now.
-	return openVerified(bin, want)
+	f, err := openVerified(bin, want)
+	if err != nil {
+		return nil, err
+	}
+	return privateCore(f, want, v)
 }
 
 // ensureWintunBeside copies wintun.dll next to a versioned binary on Windows.
