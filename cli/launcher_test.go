@@ -74,9 +74,11 @@ func TestEnsureVersionCacheHit(t *testing.T) {
 		t.Fatalf("a cache hit that MATCHES must not error: %v", err)
 	}
 	// It hands back the DESCRIPTOR it verified, not a path - that is what the
-	// launcher then executes, so that nothing can be swapped in between.
-	if got.Name() != bin {
-		t.Fatalf("ensureVersion = %q, want the cached %q", got.Name(), bin)
+	// launcher then executes, so that nothing can be swapped in between. On
+	// Linux that descriptor is on a copy of the checked bytes with no name
+	// (privateCore), so what is compared is what it holds, not what it is called.
+	if held, err := readerSHA256(got); err != nil || held != sum {
+		t.Fatalf("ensureVersion handed back %q, which hashes to %q (%v), want the cached core's bytes (%q)", got.Name(), held, err, sum)
 	}
 	got.Close()
 
