@@ -157,6 +157,14 @@ func k8sAgentState(w http.ResponseWriter, svc string) {
 				Phase             string `json:"phase"`
 				ContainerStatuses []struct {
 					RestartCount int `json:"restartCount"`
+					LastState    struct {
+						Terminated *struct {
+							ExitCode   int    `json:"exitCode"`
+							Signal     int    `json:"signal"`
+							Reason     string `json:"reason"`
+							FinishedAt string `json:"finishedAt"`
+						} `json:"terminated"`
+					} `json:"lastState"`
 				} `json:"containerStatuses"`
 			} `json:"status"`
 		} `json:"items"`
@@ -167,10 +175,17 @@ func k8sAgentState(w http.ResponseWriter, svc string) {
 	}
 	for _, p := range list.Items {
 		restarts := 0
+		died := ""
 		for _, c := range p.Status.ContainerStatuses {
 			restarts += c.RestartCount
+			// How the previous run of the container ended, which the restart
+			// count alone does not say: a crash (2), a kill (137, OOMKilled),
+			// or a process that left by itself.
+			if t := c.LastState.Terminated; t != nil {
+				died += fmt.Sprintf(" last-exit=%d signal=%d reason=%s at=%s", t.ExitCode, t.Signal, t.Reason, t.FinishedAt)
+			}
 		}
-		fmt.Fprintf(w, "pod=%s/%s phase=%s restarts=%d\n", ns, p.Metadata.Name, p.Status.Phase, restarts)
+		fmt.Fprintf(w, "pod=%s/%s phase=%s restarts=%d%s\n", ns, p.Metadata.Name, p.Status.Phase, restarts, died)
 		code, logs, err := k8sDo("GET", "/api/v1/namespaces/"+ns+"/pods/"+p.Metadata.Name+"/log?tailLines=30")
 		if err != nil || code != 200 {
 			fmt.Fprintf(w, "(no log: HTTP %d %v)\n", code, err)
@@ -236,56 +251,6 @@ func docker(method, path string) (*http.Response, error) {
 		return nil, err
 	}
 	return c.Do(req)
-}
-
-// dockerBody is docker() with a JSON body - the exec API needs one, and the
-// plain helper above deliberately has none.
-func dockerBody(method, path string, body any) (*http.Response, error) {
-	b, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	c := &http.Client{
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(ctx, "unix", sock)
-			},
-		},
-		Timeout: 20 * time.Second,
-	}
-	req, err := http.NewRequest(method, "http://docker"+path, bytes.NewReader(b))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	return c.Do(req)
-}
-
-// dockerExec runs cmd inside a container and returns once it has been started.
-func dockerExec(id string, cmd []string) error {
-	resp, err := dockerBody("POST", "/containers/"+id+"/exec",
-		map[string]any{"Cmd": cmd, "AttachStdout": false, "AttachStderr": false})
-	if err != nil {
-		return err
-	}
-	var created struct {
-		ID string `json:"Id"`
-	}
-	derr := json.NewDecoder(resp.Body).Decode(&created)
-	resp.Body.Close()
-	if derr != nil {
-		return derr
-	}
-	if created.ID == "" {
-		return fmt.Errorf("exec create returned no id")
-	}
-	start, err := dockerBody("POST", "/exec/"+created.ID+"/start", map[string]any{"Detach": true})
-	if err != nil {
-		return err
-	}
-	start.Body.Close()
-	return nil
 }
 
 // agentID finds a running agent container by the labels its orchestrator gave
@@ -417,11 +382,21 @@ func main() {
 	// which sweeps its own signposts, so the address is legitimately lost and
 	// the signpost REUSE (which keeps a Swarm VIP) never gets a chance to fire.
 	//
-	// sshd's listener is pid 1 and shows as "sshd: /usr/sbin/sshd … [listener]";
-	// each session is a separate "sshd-session:" process. Matching the latter
-	// leaves the former alone - the agent keeps accepting new connections
-	// throughout, which is exactly what makes this a transport blip and not an
-	// outage.
+	// HOW: the agent's container is FROZEN for half a minute (docker pause),
+	// then let go. Frozen, it answers nothing: the clients' keepalive misses
+	// twice, they drop the connection and dial again, and the moment the agent
+	// runs again they are back on a new connection, forwards re-armed on new
+	// ports, names to re-provision. The agent never restarted, which is the
+	// whole point: no boot sweep, so its signposts are still there to reuse.
+	//
+	// It used to be a pkill of sshd's per-session processes, run inside the
+	// agent. The agent has been its own SSH server for a long time, in an image
+	// with neither sshd nor pkill: the exec failed, detached, and said nothing,
+	// this handler went on answering "killing", and the cell that asked awarded
+	// its tick for an address that stayed the same across a blip that never
+	// happened. The cell now also wants the session's own word that it
+	// reconnected (resilience.sh), so a blip that does not cut can no longer
+	// pass for one that does.
 	// /agent-state?svc=<agent> - WHY an agent is not answering, instead of the
 	// cell reporting that it is not.
 	//
@@ -474,6 +449,10 @@ func main() {
 		if insp.State.Error != "" {
 			fmt.Fprintf(w, "error=%s\n", insp.State.Error)
 		}
+		// Of THIS container, and of what the daemon still remembers: a task
+		// Swarm replaced is another container, whose death is not here, and
+		// the daemon keeps its last 256 events, of every container together.
+		fmt.Fprint(w, "--- what Docker saw of this container, last 15 minutes (the daemon keeps 256 events in all; a replaced task is another container) ---\n"+agentEvents(id))
 		// Its own last words. Docker multiplexes stdout/stderr with an 8-byte
 		// header per frame when there is no TTY; strip it rather than print the
 		// control bytes into a CI log.
@@ -489,13 +468,16 @@ func main() {
 	mux.HandleFunc("/kill-sessions", func(w http.ResponseWriter, r *http.Request) {
 		svc := r.URL.Query().Get("svc")
 		if svc == "" {
-			svc = "agent"
+			// Never a default: the agent this would fall back on is the one
+			// every leg shares, and freezing it is freezing them all.
+			http.Error(w, "kill-sessions needs svc=<the agent to freeze>: it has no default, the shared agent is not a test subject", 400)
+			return
 		}
 		if onK8s() {
-			// Exec into a pod needs SPDY/websocket, not the plain REST this
-			// service speaks. Say so plainly - the cell reports "not
-			// measurable" rather than silently proving nothing.
-			http.Error(w, "kill-sessions is docker/swarm only (pod exec needs SPDY)", 501)
+			// A pod cannot be frozen through the API this service speaks. Say
+			// so plainly - the cell reports "not exercised" rather than
+			// silently proving nothing.
+			http.Error(w, "kill-sessions is docker/swarm only (a pod cannot be frozen through the API)", 501)
 			return
 		}
 		id, err := agentID(svc)
@@ -503,10 +485,35 @@ func main() {
 			http.Error(w, err.Error(), 500)
 			return
 		}
+		// Long enough for a client to give up on the connection: at the 5s
+		// keepalive the cell runs with, two missed checks of 8s each are 21s
+		// at the worst.
+		frozen := frozenFor(r.URL.Query().Get("for"))
 		fmt.Fprint(w, "killing") // answer FIRST - this request rides a session too
 		go func() {
 			time.Sleep(500 * time.Millisecond) // let the reply drain through the tunnel
-			_ = dockerExec(id, []string{"pkill", "-f", "sshd-session"})
+			// No early return below: whatever the pause answered, and even when
+			// its answer never came back (the daemon may have applied it all
+			// the same), the unpause is attempted. An agent left frozen is an
+			// agent lost to every cell after this one.
+			if resp, err := docker("POST", "/containers/"+id+"/pause"); err != nil {
+				log.Printf("kill-sessions %s: pause: %v", svc, err)
+			} else {
+				if resp.StatusCode >= 300 {
+					body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+					log.Printf("kill-sessions %s: docker answered %d to pause: %s", svc, resp.StatusCode, bytes.TrimSpace(body))
+				}
+				resp.Body.Close()
+			}
+			time.Sleep(frozen)
+			thaw(svc, func() (int, error) {
+				resp, err := docker("POST", "/containers/"+id+"/unpause")
+				if err != nil {
+					return 0, err
+				}
+				resp.Body.Close()
+				return resp.StatusCode, nil
+			}, 2*time.Second)
 		}()
 	})
 	// /rm-signpost?name=<n> deletes the signpost a LIVE session created, without
@@ -556,6 +563,88 @@ func main() {
 		fmt.Fprint(w, "removed")
 	})
 	panic(http.ListenAndServe(":8095", mux))
+}
+
+// agentEvents is what Docker recorded about a container over the last quarter
+// of an hour: each death with its exit code, each signal sent through the API,
+// each start, an out-of-memory kill.
+//
+// The state printed above forgets all of it at the next start: ExitCode is the
+// running process's, zero, and the restart count goes back to zero at every
+// restart asked through the API. Twice an agent died between two lines of the
+// admission cell and came back within a tenth of a second, and all that was
+// left was "restarts=1" and a log with nothing between two boots: nothing to
+// say whether it crashed (2), was killed (137, with an oom line before it), or
+// left by itself (0, 1). A death with no kill line before it is a process that
+// ended without Docker asking.
+func agentEvents(id string) string {
+	now := time.Now()
+	filters := url.QueryEscape(`{"container":["` + id + `"],"event":["die","oom","kill","start","restart","pause","unpause"]}`)
+	resp, err := docker("GET", fmt.Sprintf("/events?since=%d&until=%d&filters=%s", now.Add(-15*time.Minute).Unix(), now.Unix(), filters))
+	if err != nil {
+		return "(no events: " + err.Error() + ")\n"
+	}
+	defer resp.Body.Close()
+	return formatEvents(resp.Body)
+}
+
+// formatEvents turns Docker's event stream into one line per event: when,
+// what, and the two attributes that say how a container ended (the exit code
+// of a die, the signal of a kill).
+func formatEvents(r io.Reader) string {
+	var b strings.Builder
+	dec := json.NewDecoder(io.LimitReader(r, 256<<10))
+	for {
+		var ev struct {
+			Action   string `json:"Action"`
+			TimeNano int64  `json:"timeNano"`
+			Actor    struct {
+				Attributes map[string]string `json:"Attributes"`
+			} `json:"Actor"`
+		}
+		if err := dec.Decode(&ev); err != nil {
+			break
+		}
+		line := time.Unix(0, ev.TimeNano).UTC().Format("15:04:05.000") + " " + ev.Action
+		for _, k := range []string{"exitCode", "signal"} {
+			if v := ev.Actor.Attributes[k]; v != "" {
+				line += " " + k + "=" + v
+			}
+		}
+		b.WriteString(line + "\n")
+	}
+	if b.Len() == 0 {
+		return "(nothing)\n"
+	}
+	return b.String()
+}
+
+// thaw unpauses until the daemon says the container runs: 204 for "unpaused",
+// 409 for "it is not paused", which is the same state reached another way (a
+// restart took it out of the pause). Anything else is asked again, a few
+// times: the one unpause this used to send was also the only thing between a
+// daemon's bad second and an agent frozen for the rest of the run.
+func thaw(svc string, unpause func() (int, error), every time.Duration) bool {
+	for attempt := 1; attempt <= 5; attempt++ {
+		code, err := unpause()
+		if err == nil && (code == 204 || code == 409) {
+			return true
+		}
+		log.Printf("kill-sessions %s: unpause attempt %d: status %d, %v", svc, attempt, code, err)
+		time.Sleep(every)
+	}
+	log.Printf("kill-sessions %s: the agent may still be FROZEN: five unpauses were not acknowledged", svc)
+	return false
+}
+
+// frozenFor is how long /kill-sessions keeps the agent frozen: what the caller
+// asked with for=, within two minutes, and 30s otherwise. An agent frozen for
+// longer than a cell lasts would be lost to the cells after it.
+func frozenFor(asked string) time.Duration {
+	if d, err := time.ParseDuration(asked); err == nil && d > 0 && d <= 2*time.Minute {
+		return d
+	}
+	return 30 * time.Second
 }
 
 // stripDockerFrames removes the 8-byte stream header Docker puts in front of

@@ -36,7 +36,7 @@ CHAIN = [
     ("lease", False), ("sameport", False), ("multiport", False),
     ("published", True), ("resilience", True), ("admission", True),
     ("update", True), ("updatetag", True), ("updatenotify", True),
-    ("compat", True), ("updatejump", True),
+    ("uninstall", False), ("compat", True), ("updatejump", True),
 ]
 
 # The cells that run beside the chain, as lib.sh lists them for
@@ -106,6 +106,14 @@ if names and names[-1] != "updatejump":
     fail(f"the chain ends with {names[-1]}, not updatejump: a cell after it would run the release's launcher")
 if BG and "compat" in names and BG[-1] in names and names.index("compat") < names.index(BG[-1]):
     fail("compat runs another launcher on the machine: its step must come after every background cell's")
+# uninstall removes plug from the machine and installs it again: nothing else
+# may be using plug meanwhile, and what runs after it runs on what it leaves.
+if "uninstall" in BG:
+    fail("uninstall removes plug from this machine: it cannot run beside the chain")
+if BG and "uninstall" in names and BG[-1] in names and names.index("uninstall") < names.index(BG[-1]):
+    fail("uninstall removes plug from this machine: its step must come after every background cell's")
+if "uninstall" in names and "compat" in names and names.index("uninstall") > names.index("compat"):
+    fail("uninstall must come before compat and updatejump, which run on the launcher it leaves")
 
 if cells != CHAIN:
     fail("_e2e.yml does not run the chain this script expects, in this order:")

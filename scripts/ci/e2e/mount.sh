@@ -23,6 +23,10 @@
 # and whose spec names no user. The helper is the workload's clone, so the
 # file a leg writes through the mount must be owned by 65532, read back
 # through the cluster (the busybox beside it lists the volume with ls -ln).
+#
+# And on every OS, CRASH: a session holding a mount is killed with -9. The
+# next session mounts at the same place, and where the dead session's share
+# was still mounted it says it unmounted it.
 do_mount() {
   echo "=== live mount ==="
   local vname="$vol_name" vport="$vol_port" mp
@@ -72,11 +76,62 @@ do_mount() {
       echo "--- mount FAIL - distroless: $dfile written through the mount is owned by '${ru_out:-nothing}', want 65532 (vol-dl's image USER)"; ok=1
     fi
   fi
+  # CRASH: a session holding a mount dies with no teardown (kill -9 on its
+  # tree). Where the OS keeps the share mounted with nobody behind it, the next
+  # session that mounts must find it, say so, unmount it and mount its own, at
+  # the same place: the user simply runs the command again. On macOS a dead
+  # share is not a detail: a stat on it waits ten minutes in the kernel, which
+  # is why nothing here touches the path between the kill and the next session.
+  local cmp cpid crashed="" was=""
+  if [ "$os" = win ]; then
+    cmp="X:"
+  else
+    cmp="${RUNNER_TEMP:-/tmp}/plug-vol-crash-$leg"; rm -rf "$cmp"; mkdir -p "$cmp"
+  fi
+  mounted_crash() { # the crashed session's share, as the OS lists it (no stat)
+    if [ "$os" = win ]; then net use 2>/dev/null | tr -d '\r' | grep -i " $cmp "; else mount | grep -F " $cmp "; fi
+  }
+  : > /tmp/mount-crash.out
+  "$PLUG" --host "$ip" --port "$port" -c --mount "$vname:/data:$cmp" \
+    bash -c "cat '$cmp/seed.txt' && echo && echo HELD && sleep 120" >/tmp/mount-crash.out 2>&1 &
+  cpid=$!
+  local cn=0
+  while [ "$cn" -lt 90 ] && ! grep HELD /tmp/mount-crash.out >/dev/null 2>&1 && kill -0 "$cpid" 2>/dev/null; do
+    sleep 1; cn=$((cn + 1))
+  done
+  if ! grep HELD /tmp/mount-crash.out >/dev/null 2>&1; then
+    echo "--- mount FAIL - crash: the session to kill never held its mount at $cmp"
+    tail -8 /tmp/mount-crash.out | sed 's/^/    /'; ok=1
+    hard_kill_tree "$cpid"; wait "$cpid" 2>/dev/null || true
+  else
+    hard_kill_tree "$cpid"; wait "$cpid" 2>/dev/null || true
+    sleep 2
+    was="$(mounted_crash || true)"
+    tag="crash-by-$leg-$$"
+    : > /tmp/mount-crash.err
+    out="$(perl -e 'alarm 150; exec @ARGV or exit 127' "$PLUG" --host "$ip" --port "$port" -c --mount "$vname:/data:$cmp" \
+      bash -c "cat '$cmp/seed.txt' && echo && printf '%s' '$tag' > '$cmp/from-crash.txt' && echo WROTE" 2>/tmp/mount-crash.err | tr -d '\r')"
+    cat /tmp/mount-crash.err >> /tmp/mount.err
+    echo "$out" | grep "seed-from-$vname" >/dev/null || { echo "--- mount FAIL - crash: after a session was killed, the next one did not read the seed at $cmp (got: ${out:-nothing})"; ok=1; }
+    echo "$out" | grep "WROTE" >/dev/null || { echo "--- mount FAIL - crash: after a session was killed, the next one could not write at $cmp"; ok=1; }
+    served from-crash.txt "$tag" || ok=1
+    if [ -n "$was" ]; then
+      # It outlived its session: the next one must have said it cleaned it.
+      if grep "left by a previous session" /tmp/mount-crash.err >/dev/null; then
+        crashed=", and a killed session's share (still mounted: $(printf '%s' "$was" | head -1 | cut -c1-60)) unmounted by the next"
+      else
+        echo "--- mount FAIL - crash: $cmp was still mounted after the kill, and the next session did not say it unmounted it"
+        echo "    it was: $was"; ok=1
+      fi
+    else
+      crashed=", and after a killed session (whose share the OS dropped with it) the next mounted at the same place"
+    fi
+  fi
   if left="$(still_mounted)" && [ -n "$left" ]; then
     echo "--- mount FAIL - still mounted after the sessions: $left"; ok=1
   fi
   if [ "$ok" -ne 0 ]; then
     echo "--- plug said:"; cat /tmp/mount.err; sum "**live mount** ❌"; return 1
   fi
-  echo "mount OK - automatic (\$VOL_DIR → $vd) and explicit ($mp): seed read, file written, served by the workload, unmounted after$dl"; sum "**live mount** ✅"
+  echo "mount OK - automatic (\$VOL_DIR → $vd) and explicit ($mp): seed read, file written, served by the workload, unmounted after$dl$crashed"; sum "**live mount** ✅"
 }

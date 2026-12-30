@@ -49,11 +49,15 @@ do_resilience() {
   # 150-158s, two runs in three, and only two of the three required reads
   # fitted before 160s, each of them right. The stop file keeps a fast leg
   # from paying for the margin.
+  # 300s and a 280s deadline since the blip below is a real one: the agent is
+  # frozen for 30s and the session has to notice, reconnect and re-provision
+  # before the crash that follows, where it used to sit out 20s in which
+  # nothing happened (see /kill-sessions in the chaos service).
   local res_stop; res_stop="$(stop_file resilience)"
   PLUG_KEEPALIVE_SECS=5 "$PLUG" --host "$ip_b" --port "$rsshport" -s "$rname:$rport:18180" -s "$vipname:9099:18180" \
-    "$root/echo-local$ext" -addr 127.0.0.1:18180 -text "local-res-$leg" -ttl 240s -stop-file "$res_stop" >/tmp/resilience.out 2>&1 &
+    "$root/echo-local$ext" -addr 127.0.0.1:18180 -text "local-res-$leg" -ttl 300s -stop-file "$res_stop" >/tmp/resilience.out 2>&1 &
   local res_pid=$! during="" after_crash="" after="" t0 res_deadline
-  t0=$(date +%s); res_deadline=$((t0 + 220)); aa_clock=$t0
+  t0=$(date +%s); res_deadline=$((t0 + 280)); aa_clock=$t0
   sleep 8
   retry_until 10 3 "local-res-$leg" bprobe; during="$ru_out"
   # Five reads, all ours, while the session lives (see assert_all): one
@@ -91,8 +95,18 @@ do_resilience() {
   local raddr_before raddr_after
   addr_bad=0
   raddr_before="$(cresolve)"
+  # What the session says of ONE name once it is back: re-provisioned AND
+  # reached again through the cluster. The other things it can say after a
+  # reconnect are warnings (the verb failed, the agent refused, nothing reached
+  # the name), and counting those as proof gave a green tick to a name that had
+  # not come back. said_back counts any of them, for telling "never cut" from
+  # "cut and not healed".
+  healed()    { grep -cF "$1: re-provisioned and verified after reconnect" /tmp/resilience.out 2>/dev/null || true; }
+  said_back() { grep -F "after reconnect" /tmp/resilience.out 2>/dev/null | grep -cF "$1" || true; }
+  local n_blip_base; n_blip_base="$(grep -c "after reconnect" /tmp/resilience.out 2>/dev/null || true)"
+  local vip_base rn_base; vip_base="$(healed "$vipname")"; rn_base="$(healed "$rname")"
   plug_to "$ip_b" curl -s --max-time 10 "http://chaos:8095/kill-sessions?svc=$ragent" >/tmp/killsess.out 2>&1 || true
-  # Did the kill actually happen? On k8s it answers 501 (pod exec needs SPDY),
+  # Did the kill actually happen? On k8s it answers 501 (a pod cannot be frozen),
   # so NOTHING reconnects - and an unchanged address would then read as proof
   # when it is merely the absence of an event. Say that, rather than let a
   # reader take silence for evidence.
@@ -100,7 +114,35 @@ do_resilience() {
     echo "live-reconnect: NOT EXERCISED here - $(head -c 90 /tmp/killsess.out 2>/dev/null | tr -d '\r\n')"
     sum "**name keeps its address across a live reconnect** · not exercised on this family"
   else
-  sleep 20 # keepalive (5s cadence here) notices, reconnect re-arms and re-provisions
+  # The blip is believed on the session's own word, never on chaos's: it says
+  # "after reconnect" once per name it re-provisioned, and only a session
+  # whose transport really died says it. chaos answered "killing" for months
+  # while cutting nothing, and the address below was found unchanged across a
+  # blip that had not happened. Frozen 30s, then the reconnect and the
+  # re-provisioning: up to 75s for the line to appear.
+  # Both names of the session come back, each with its line: the address is
+  # read once the second has said it, or when the wait runs out with one.
+  local n_blip_after=0 vip_now=0 rn_now=0
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    sleep 5
+    vip_now="$(healed "$vipname")"; rn_now="$(healed "$rname")"
+    [ "${vip_now:-0}" -gt "${vip_base:-0}" ] && [ "${rn_now:-0}" -gt "${rn_base:-0}" ] && break
+  done
+  n_blip_after="$(grep -c "after reconnect" /tmp/resilience.out 2>/dev/null || true)"
+  if [ "${n_blip_after:-0}" -le "${n_blip_base:-0}" ]; then
+    echo "--- live-reconnect FAIL - chaos said it cut the sessions of $ragent and the session never reconnected: nothing was cut"
+    echo "    --- session output ---"; tail -8 /tmp/resilience.out 2>/dev/null | sed 's/^/    /'
+    sum "**name keeps its address across a live reconnect** ❌ - the transport was never cut"
+    addr_bad=1
+  elif [ "${vip_now:-0}" -le "${vip_base:-0}" ] || [ "${rn_now:-0}" -le "${rn_base:-0}" ]; then
+    # Cut, and back, but a name was not re-provisioned and reached again: an
+    # address found unchanged below would be the address of a name left as it
+    # was, not of one that came back in place.
+    echo "--- live-reconnect FAIL - the session reconnected and did not bring both names back as verified ($vipname: $((${vip_now:-0} - ${vip_base:-0})), $rname: $((${rn_now:-0} - ${rn_base:-0})), want 1 each)"
+    echo "    --- what it said after the reconnect ---"; grep -F "after reconnect" /tmp/resilience.out 2>/dev/null | tail -6 | sed 's/^/    /'
+    sum "**name keeps its address across a live reconnect** ❌ - a name did not come back verified after the blip"
+    addr_bad=1
+  fi
   raddr_after="$(cresolve)"
   if ! is_addr "${raddr_before:-}" || ! is_addr "${raddr_after:-}"; then
     # Swarm is where this is asserted (a service VIP), so a reading that is
@@ -142,11 +184,11 @@ do_resilience() {
   # carries, answered 500 "no pod labelled", the reply went to /dev/null, and
   # two green ticks were awarded per leg for a session that was never cut.
   local n_reconnect_before n_reconnect_after cut_proven=0
-  n_reconnect_before="$(grep -c "after reconnect" /tmp/resilience.out 2>/dev/null || true)"
+  n_reconnect_before="$(said_back "$rname")"
   plug_to "$ip_b" curl -s --max-time 10 "http://chaos:8095/restart-agent?svc=$ragent" >/tmp/restart.out 2>&1 || true
   if ! grep -q restarting /tmp/restart.out 2>/dev/null; then
     echo "--- resilience FAIL - chaos did not restart $ragent; it said: '$(head -c 200 /tmp/restart.out 2>/dev/null | tr -d '\r\n')'"
-    wait_bg "$res_pid" "the resilience session" 280
+    wait_bg "$res_pid" "the resilience session" 340
     sum "**resilience (agent crash mid-session)** ❌ - the agent was never restarted (chaos said \`$(head -c 80 /tmp/restart.out 2>/dev/null | tr -d '\r\n')\`)"; return 1
   fi
   # keepalive detects (~10-15s at 5s cadence), reconnect re-arms and re-parks;
@@ -158,12 +200,14 @@ do_resilience() {
   done
   # Proof that the transport actually died: the session says so itself when it
   # comes back ("re-provisioned and verified after reconnect", or one of the
-  # WARNING forms, every one of which carries "after reconnect"). Counted
-  # against what kill-sessions above already wrote, on the families where it
-  # ran. A local answer with no new reconnect line is a session that was never
-  # cut, whatever chaos answered, and this cell is about the cut.
+  # WARNING forms, every one of which carries "after reconnect"). Counted for
+  # $rname alone, against what the blip above already wrote for it: the two
+  # names each say their line, and the other name's, written late, must not
+  # stand for this one's. A local answer with no new reconnect line is a
+  # session that was never cut, whatever chaos answered, and this cell is
+  # about the cut.
   for _ in 1 2 3 4 5 6; do
-    n_reconnect_after="$(grep -c "after reconnect" /tmp/resilience.out 2>/dev/null || true)"
+    n_reconnect_after="$(said_back "$rname")"
     [ "${n_reconnect_after:-0}" -gt "${n_reconnect_before:-0}" ] && { cut_proven=1; break; }
     sleep 5
   done
@@ -226,11 +270,11 @@ do_resilience() {
 
   # Everything the live session had to show is read: end it now.
   : > "$res_stop"
-  # Bounded like the others: the -ttl is 240s, so 280 leaves room for a slow
+  # Bounded like the others: the -ttl is 300s, so 340 leaves room for a slow
   # teardown without ever becoming an unbounded wait. A session that ignores
   # its own ttl used to hold the leg until the job timeout, twenty-five
   # minutes later, with nothing in the log naming what it waited for.
-  wait_bg "$res_pid" "the resilience session" 280
+  wait_bg "$res_pid" "the resilience session" 340
 
   # The deployed workload is coming back from a stop, on a runner that has just
   # restarted an agent under it - a "connection reset by peer" here is that

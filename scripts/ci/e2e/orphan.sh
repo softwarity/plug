@@ -18,12 +18,6 @@
 # having missed a pass. The local echo carries a -ttl because on Windows a
 # TerminateProcess on plug.exe does not reach its native children, and a
 # leftover listener must not outlive the cell.
-hard_kill_tree() {
-  for hk_c in $(ps_all | awk -v p="$1" '$2==p {print $1}'); do
-    hard_kill_tree "$hk_c"
-  done
-  end_pid KILL "$1"
-}
 do_orphan() {
   local tname="$tko_name" tport="$tko_port"
   echo "=== orphan: take $tname over, kill the session with no unserve, wait for it to come back by itself ==="

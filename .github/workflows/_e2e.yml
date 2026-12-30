@@ -260,6 +260,12 @@ jobs:
         if: success() && inputs.full
         shell: bash
         run: bash scripts/ci/e2e-matrix.sh updatenotify "$A" "$B" 2222
+      # plug is removed from the machine and installed again here, once every
+      # cell beside the chain has ended: nothing else may use it while it is
+      # gone. The two cells below run on the launcher this one leaves.
+      - name: "Uninstall: plug leaves the machine, then installs again"
+        shell: bash
+        run: bash scripts/ci/e2e-matrix.sh uninstall "$A" "$B" 2222
       - name: "Launcher compat: latest published launcher, this branch's core"
         if: success() && inputs.full
         shell: bash

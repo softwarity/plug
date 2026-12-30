@@ -56,7 +56,7 @@ do_workloadenv() {
   # The escape hatch: the cluster wins by DEFAULT (r2), but --no-env=SHARED_KEY
   # holds that one key back to the caller's own value while the rest still comes
   # from the cluster.
-  r5="$(wenv "--no-env SHARED_KEY" "SHARED_KEY=from-the-caller")"
+  r5="$(wenv "--no-env=SHARED_KEY" "SHARED_KEY=from-the-caller")"
   # And without parking anything: a -c with --env-of reads the environment of
   # a workload that is RUNNING, found by its name rather than by a receipt.
   # The same three canaries, from the same service, with nothing taken over.

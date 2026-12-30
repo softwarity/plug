@@ -274,6 +274,26 @@ jobs:
           path: agent/agent.cov
           if-no-files-found: ignore
           retention-days: 1
+      # The parsers of what the other side sends, given to the fuzzing engine
+      # for a while: an agent's answers on the CLI, a client's hello on the
+      # agent. Their seeds already ran as tests; this looks for the input
+      # nobody wrote down, and a finding fails the build with that input
+      # (scripts/ci/fuzz.sh).
+      - name: Fuzz the parsers of what the other side sends
+        run: bash scripts/ci/fuzz.sh 20s
+      # A hundred rounds each: not a measurement, a benchmark nobody runs stops
+      # compiling the day its subject changes, and is then no use to whoever
+      # reaches for it (cli/internal/tun/dns_bench_test.go).
+      - name: The benchmarks still run
+        working-directory: cli
+        run: go test -run '^$' -bench . -benchtime 100x ./...
+      # The harness has tests of its own where it decides something: what the
+      # chaos service prints of an agent's last minutes is what tells a restart
+      # from a death in a red cell, and how long it freezes an agent is what a
+      # cell's blip is worth.
+      - name: The chaos service's own tests
+        working-directory: e2e/services/chaos
+        run: go vet ./... && go test ./...
 
   # The number, and what it is worth. It runs after the tests rather than beside
   # them because it has nothing of its own to compute: it merges what they
@@ -357,6 +377,10 @@ jobs:
       # drift from each other; what can still drift is the cell list against
       # its files, and the names the other scripts read (see the script).
       - run: bash scripts/ci/check-e2e-cells.sh
+      # The step that names a release runs once per release, past the point
+      # where one can be taken back: here it runs against a registry that is a
+      # script, which refuses, answers late, or answers wrong.
+      - run: bash scripts/ci/test-name-release.sh
       # The cluster idle loop decides which caller job ends it from the corr id;
       # a wrong family or attempt there means six runners held to their TTL.
       - run: IDLE_SELFTEST=1 bash scripts/ci/idle-until-caller-done.sh
@@ -658,14 +682,26 @@ jobs:
   # same Dockerfile; the version string is the one thing that differs from the
   # build the legs ran. The old release path rebuilt too, in a second pipeline.
   #
-  # THE PUSH IS THE LAST THING THIS JOB DOES, and it says [skip ci]. The
-  # version commit changes RELEASE_NOTES.md and nothing else; a pipeline on it
-  # would rebuild and publish the same tags a second time, and its arrival
-  # would cancel this very job while it ran its final steps. release-flow is
-  # asked not to push; the commit message is amended, the tag moved onto the
-  # amended commit, both pushed, and the GitHub Release created from the notes
-  # release-flow extracted. The tag lands on the notes commit, one past the
-  # tested one; the image's revision label names the tested commit.
+  # NOTHING HAS A NAME BEFORE THE TAG IS ON MAIN. The two images are pushed by
+  # digest, checked and signed by digest; then the version commit and the tag
+  # reach main in one atomic push; only then are the names put on the digests
+  # (x.y.z, x.y, x, latest, and the hosted ones), and the GitHub Release, which
+  # is what the site and Meerkat follow, comes last. Whatever stops the job
+  # before the push leaves nothing to take back: an image nobody can name is
+  # an image nobody pulls. The names used to be the FIRST thing published, so
+  # a job that then failed to push left `latest` on a version with no tag, no
+  # notes, and a number the next attempt would build again under the same name.
+  # Past the push, the remaining steps run even if the run is cancelled (a push
+  # to main cancels the run in progress): each is short, and can be done again.
+  #
+  # THE PUSH SAYS [skip ci]. The version commit changes RELEASE_NOTES.md and
+  # nothing else; a pipeline on it would rebuild and publish the same tags a
+  # second time, and its arrival would cancel this very job while it ran its
+  # final steps. release-flow is asked not to push; the commit message is
+  # amended, the tag moved onto the amended commit, both pushed, and the GitHub
+  # Release created from the notes release-flow extracted. The tag lands on the
+  # notes commit, one past the tested one; the image's revision label names the
+  # tested commit.
   #
   # Two things can stand between a green run and its release, and both stop
   # the job before it touches anything: main moved by more than release notes
@@ -745,6 +781,15 @@ jobs:
         run: |
           set -e
           head=$(git rev-parse HEAD)
+          # A version commit at the head of main is a release that already went
+          # past its push: this job run again would not finish it, it would cut
+          # the NEXT version, from nothing, and leave that one half done.
+          tagged=$(git tag --points-at HEAD --list 'v[0-9]*.[0-9]*.[0-9]*' | head -1)
+          if [ -n "$tagged" ]; then
+            echo "::error::main is at $tagged already: a release went past its push from here. Running this job again would cut another version, not finish that one."
+            echo "         Finish $tagged by hand: RELEASING.md, 'A release that stopped after its tag'."
+            exit 1
+          fi
           if [ "$head" != "$TESTED" ]; then
             moved=$(git diff --name-only "$TESTED" "$head")
             if [ -z "$moved" ] || [ "$moved" != "RELEASE_NOTES.md" ]; then
@@ -812,25 +857,25 @@ jobs:
       # the build platform (a Go cross-compile), so only the final stage's apk
       # runs under QEMU. Same build-args as _docker.yml's "Resolve version"
       # would pass for a tagged commit: the version, no GIT_REV.
-      - name: Build and publish the standalone image as ${{ steps.next.outputs.version }}
+      #
+      # Pushed BY DIGEST, with no name: nobody can pull what has no tag, so
+      # until the version commit and its tag are on main (below) this release
+      # exists for no one, and a job that stops anywhere before that leaves
+      # nothing to take back. The names come after the push, onto these digests.
+      - name: Build the standalone image of ${{ steps.next.outputs.version }}, pushed by digest
+        id: std
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: agent/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
           build-args: |
             VERSION=${{ steps.next.outputs.version }}
             GIT_REV=
             FLAVOUR=
           secrets: |
             release_key=${{ secrets.PLUG_RELEASE_KEY }}
-          tags: |
-            ${{ env.IMAGE }}:${{ steps.next.outputs.version }}
-            ${{ env.IMAGE }}:${{ steps.next.outputs.minor }}
-            ${{ env.IMAGE }}:${{ steps.next.outputs.major }}
-            ${{ env.IMAGE }}:latest
-            ${{ env.IMAGE }}:main
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ steps.main.outputs.sha }}
@@ -838,25 +883,20 @@ jobs:
             org.opencontainers.image.created=${{ steps.next.outputs.date }}
           cache-from: type=gha,scope=release-std
           cache-to: type=gha,scope=release-std,mode=min
-      - name: Build and publish the hosted image as ${{ steps.next.outputs.version }}-hosted
+      - name: Build the hosted image of ${{ steps.next.outputs.version }}-hosted, pushed by digest
+        id: hosted
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: agent/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
           build-args: |
             VERSION=${{ steps.next.outputs.version }}
             GIT_REV=
             FLAVOUR=hosted
           secrets: |
             release_key=${{ secrets.PLUG_RELEASE_KEY }}
-          tags: |
-            ${{ env.IMAGE }}:${{ steps.next.outputs.version }}-hosted
-            ${{ env.IMAGE }}:${{ steps.next.outputs.minor }}-hosted
-            ${{ env.IMAGE }}:${{ steps.next.outputs.major }}-hosted
-            ${{ env.IMAGE }}:hosted
-            ${{ env.IMAGE }}:main-hosted
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ steps.main.outputs.sha }}
@@ -867,13 +907,22 @@ jobs:
       # Asserted, not assumed, as the image job does: the binaries inside must
       # say the version the tag says, and the signatures must be there (an
       # image built without the key would serve binaries no launcher runs).
-      - name: The published images are stamped and signed
+      - name: The built images are stamped and signed
         env:
           VERSION: ${{ steps.next.outputs.version }}
+          STD: ${{ steps.std.outputs.digest }}
+          HOSTED: ${{ steps.hosted.outputs.digest }}
         run: |
           set -e
+          for d in "$STD" "$HOSTED"; do
+            case "$d" in
+              sha256:*) ;;
+              *) echo "::error::a build gave no digest ('$d'): nothing to check, nothing to name"; exit 1 ;;
+            esac
+          done
           for suffix in "" "-hosted"; do
-            ref="$IMAGE:$VERSION$suffix"
+            ref="$IMAGE@$STD"
+            [ -z "$suffix" ] || ref="$IMAGE@$HOSTED"
             # Asked of the download account, as a launcher asks it (the image
             # has no shell): the version it serves, and the signature it hands
             # out with the digest a launcher checks before running a core.
@@ -888,14 +937,16 @@ jobs:
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       # The release builds new digests (the version is compiled in, see the job
       # comment), so the image job's signature does not reach them: they are
-      # signed here, before the tag exists, and read back the way a user checks
-      # them. A release that cannot be signed stops before it is announced.
-      - name: Sign the published images, and check what was signed
+      # signed here, by digest, before they have a name and before the tag
+      # exists, and read back the way a user checks them. A release that cannot
+      # be signed stops with nothing published.
+      - name: Sign the built images, and check what was signed
         env:
-          VERSION: ${{ steps.next.outputs.version }}
+          STD: ${{ steps.std.outputs.digest }}
+          HOSTED: ${{ steps.hosted.outputs.digest }}
         run: |
-          scripts/ci/signatures.sh sign "$IMAGE:$VERSION" "$IMAGE:$VERSION-hosted"
-          scripts/ci/signatures.sh verify "$IMAGE:$VERSION" "$IMAGE:$VERSION-hosted" "$IMAGE:latest" "$IMAGE:hosted"
+          scripts/ci/signatures.sh sign "$IMAGE@$STD" "$IMAGE@$HOSTED"
+          scripts/ci/signatures.sh verify "$IMAGE@$STD" "$IMAGE@$HOSTED"
       # Notes, version commit, tag: computed and written, pushed below by hand
       # so the commit can say [skip ci] (see the job comment). Given the same
       # bump, from the same tags: the step after checks it arrived at the
@@ -907,7 +958,74 @@ jobs:
           bump: ${{ steps.bump.outputs.bump }}
           push: "false"
           create-release: "false"
-      - name: Push the version commit and the tag, create the GitHub Release
+      # THE POINT OF NO RETURN, and it is one push: the version commit and the
+      # tag reach main together or not at all (--atomic). A main that moved
+      # since the checkout refuses both, and the job stops with nothing
+      # published, since the images still have no name.
+      - name: Push the version commit and the tag, together
+        id: push
+        env:
+          VERSION: ${{ steps.next.outputs.version }}
+          TAG: ${{ steps.flow.outputs.tag }}
+        run: |
+          set -e
+          [ "$TAG" = "v$VERSION" ] || { echo "::error::release-flow tagged $TAG, the images say $VERSION"; exit 1; }
+          git commit --amend --reset-author -m "$VERSION [skip ci]"
+          git tag -f "$TAG"
+          git push --atomic origin HEAD:main "refs/tags/$TAG"
+      # Whether the point of no return was passed is asked of the REMOTE, not of
+      # the step above: a job cancelled, or a connection lost, while git waited
+      # for the server's report leaves that step failed and the tag on main all
+      # the same, and a release whose tag exists must be named.
+      - name: Is the tag on main?
+        id: tagged
+        if: always() && steps.flow.outcome == 'success'
+        env:
+          TAG: ${{ steps.flow.outputs.tag }}
+        run: |
+          want=$(git rev-parse "refs/tags/$TAG^{commit}" 2>/dev/null || true)
+          got=""
+          for _ in 1 2 3; do
+            if got=$(git ls-remote origin "refs/tags/$TAG" | awk '{print $1; exit}'); then break; fi
+            sleep 5
+          done
+          if [ -n "$want" ] && [ "$got" = "$want" ]; then
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+            echo "$TAG is on the remote at ${got::7}: past the point of no return"
+          else
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            echo "$TAG is not on the remote (it answers '${got:-nothing}', this job made '${want:-nothing}'): nothing was published"
+          fi
+      # Only now do the images get their names: the version, its x.y and x, and
+      # the moving ones (scripts/ci/name-release.sh, which says why it asks the
+      # registry several times and reads the names back; its test runs in
+      # ci-shape, against a registry that is a script).
+      - name: Put the release's names on the two digests
+        id: names
+        if: always() && steps.tagged.outputs.pushed == 'true'
+        env:
+          VERSION: ${{ steps.next.outputs.version }}
+          MINOR: ${{ steps.next.outputs.minor }}
+          MAJOR: ${{ steps.next.outputs.major }}
+          STD: ${{ steps.std.outputs.digest }}
+          HOSTED: ${{ steps.hosted.outputs.digest }}
+        run: bash scripts/ci/name-release.sh "$IMAGE" "$VERSION" "$MINOR" "$MAJOR" "$STD" "$HOSTED"
+      # The signatures, read once more through the names. Said, never a reason
+      # to stop: each signature was verified on its digest before the push, the
+      # names were just read back as those digests, and a release that is
+      # tagged and named must be announced.
+      - name: The names carry the signatures
+        if: always() && steps.names.outcome == 'success'
+        env:
+          VERSION: ${{ steps.next.outputs.version }}
+        run: |
+          scripts/ci/signatures.sh verify "$IMAGE:$VERSION" "$IMAGE:$VERSION-hosted" "$IMAGE:latest" "$IMAGE:hosted" \
+            || echo "::warning::the signatures did not verify through the names of $VERSION just now; they did on the digests, before the push. Check again: scripts/ci/signatures.sh verify $IMAGE:$VERSION $IMAGE:$VERSION-hosted"
+      # Announced last: the GitHub Release is what redeploys the site and what
+      # Meerkat's bump follows, and both go and fetch the images by name.
+      - name: Create the GitHub Release
+        id: release
+        if: always() && steps.names.outcome == 'success'
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           VERSION: ${{ steps.next.outputs.version }}
@@ -916,10 +1034,6 @@ jobs:
           TESTED: ${{ steps.main.outputs.sha }}
         run: |
           set -e
-          [ "$TAG" = "v$VERSION" ] || { echo "::error::release-flow tagged $TAG, the images say $VERSION"; exit 1; }
-          git commit --amend --reset-author -m "$VERSION [skip ci]"
-          git tag -f "$TAG"
-          git push origin HEAD:main "refs/tags/$TAG"
           printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
           {
@@ -928,6 +1042,43 @@ jobs:
             echo "- images: \`$IMAGE:$VERSION\`, \`$IMAGE:$VERSION-hosted\` (also latest, hosted, and the x.y / x tags)"
             echo "- built from ${TESTED::7}, tagged $TAG on the notes commit $(git rev-parse --short HEAD)"
           } >> "$GITHUB_STEP_SUMMARY"
+      # A release that stopped past its tag says where it stands, in the summary
+      # and in the log: what exists, what is missing, and what to type. The
+      # states are few and none of them is fixed by running this job again.
+      - name: Where a release that stopped after its tag stands
+        if: always() && steps.tagged.outputs.pushed == 'true' && (steps.names.outcome != 'success' || steps.release.outcome != 'success')
+        env:
+          VERSION: ${{ steps.next.outputs.version }}
+          MINOR: ${{ steps.next.outputs.minor }}
+          MAJOR: ${{ steps.next.outputs.major }}
+          STD: ${{ steps.std.outputs.digest }}
+          HOSTED: ${{ steps.hosted.outputs.digest }}
+          TAG: ${{ steps.flow.outputs.tag }}
+          NAMES: ${{ steps.names.outcome }}
+          RELEASE: ${{ steps.release.outcome }}
+        run: |
+          {
+            echo "## $TAG is on main and its release did not finish"
+            echo
+            echo "- the version commit and the tag: pushed"
+            if [ "$NAMES" = success ]; then
+              echo "- the images: named ($IMAGE:$VERSION, $IMAGE:$VERSION-hosted and the others)"
+            else
+              echo "- the images: in the registry by digest, signed, NOT named ($NAMES). Logged in to Docker Hub:"
+              echo
+              echo '  ```'
+              bash scripts/ci/name-release.sh --commands "$IMAGE" "$VERSION" "$MINOR" "$MAJOR" "$STD" "$HOSTED" | sed 's/^/  /'
+              echo '  ```'
+            fi
+            echo "- the GitHub Release: missing ($RELEASE). Once the images are named, from its section of RELEASE_NOTES.md:"
+            echo
+            echo '  ```'
+            echo "  gh release create $TAG --verify-tag --title $TAG --notes-file <its notes>"
+            echo '  ```'
+            echo "- Meerkat: told by its own daily run once the release exists"
+            echo
+            echo "Do not run this job again: it would cut the next version (RELEASING.md, 'A release that stopped after its tag')."
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       # Meerkat hands out the hosted client and links the agent: it is told, and
       # its own workflow (plug-bump.yml) moves its pin, tests it and commits it.
       # Same App as the push above, a token for that one repository; a dispatch

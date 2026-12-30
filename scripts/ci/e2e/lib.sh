@@ -207,6 +207,28 @@ helper_bin() {
   ( cd "$root/e2e/$1" && go build -o "$root/$1$ext" . )
 }
 
+# install_plug installs plug FROM the cluster, the real one-liner (the installer
+# grants the privilege the real way: setcap, the setuid helper, the SCM SYSTEM
+# service), and leaves its path in $PLUG. Shared by setup, which runs it first,
+# and by the uninstall cell, which runs it again on a machine plug just left.
+install_plug() {
+  case "$os" in
+    win)
+      ssh -n $SSH_OPTS "get@$ip" install-windows | bash -s -- "$ip" "$port" e2e-a || { echo "windows install failed" >&2; return 1; }
+      PLUG="$(cygpath "$LOCALAPPDATA")/Programs/plug/plug.exe"
+      ;;
+    *)
+      # No -n: the unix installer reads the cluster host off this live ssh command.
+      ssh $SSH_OPTS "get@$ip" install e2e-a </dev/null | sh || { echo "install failed" >&2; return 1; }
+      PLUG=""
+      for c in "$(command -v plug 2>/dev/null || true)" "$HOME/.local/bin/plug" /usr/local/bin/plug; do
+        [ -n "$c" ] && [ -x "$c" ] && PLUG="$c" && break
+      done
+      ;;
+  esac
+  [ -n "$PLUG" ] && [ -x "$PLUG" ] || { echo "plug not found after install" >&2; return 1; }
+}
+
 # --- wait for a cluster over the tailnet (echoes its IP once its agent answers) ---
 # 200×3s ≈ 10min: the cluster run boots its runner, joins the mesh and PULLS the
 # image ci.yml publishes for this commit (built in parallel, so the pull may
@@ -252,7 +274,7 @@ agent_state() {
   as_ip="$1"; as_svc="$2"
   echo "    --- state of $as_svc, from inside the cluster ---"
   plug_to "$as_ip" curl -s --max-time 15 "http://chaos:8095/agent-state?svc=$as_svc" 2>/dev/null \
-    | tr -d '\r' | sed 's/^/    /' | tail -35
+    | tr -d '\r' | sed 's/^/    /' | tail -60
 }
 
 # Per-cell timeout: a client with no timeout of its own must not hang the job.
@@ -522,6 +544,16 @@ end_pid() {
     return 0
   fi
   kill "-$ep_sig" "$ep_pid" 2>/dev/null
+}
+
+# hard_kill_tree PID is the session that dies WITHOUT saying so: kill -9 on the
+# whole tree, depth-first, so nothing in it gets to run a teardown. A closed
+# lid, a crashed terminal, a network gone at the moment of Ctrl-C.
+hard_kill_tree() {
+  for hk_c in $(ps_all | awk -v p="$1" '$2==p {print $1}'); do
+    hard_kill_tree "$hk_c"
+  done
+  end_pid KILL "$1"
 }
 
 # stop_bg ends a backgrounded session and SAYS what it found, because the two
