@@ -29,14 +29,25 @@ do_uninstall() {
   }
   fail() { echo "--- uninstall FAIL - $1"; ok=1; }
 
-  # The machine as its user leaves it: just used. A session a moment ago means
-  # a core in the store and, on macOS and Windows, a datapath still held.
+  # The machine as its user leaves it: just used. A session a moment ago means,
+  # on macOS and Windows, a datapath still held.
   if ! retry_until 3 3 200 reach; then
     echo "--- uninstall FAIL - baseline: a session before the uninstall got '${ru_out:-nothing}' from httpbin (want 200)"
     sum "**uninstall, then install again** ❌ - baseline"; return 1
   fi
-  if [ -z "$(ls -A "$store" 2>/dev/null)" ]; then
-    echo "--- uninstall FAIL - baseline: no cached core under $store, so the cell would prove nothing about the store"
+  # A cached core in the store, as a launcher leaves one once it has run a
+  # version other than its own. The build under test runs its own, so the
+  # store is empty on a leg: one is planted where plug keeps them, with the
+  # owner plug gives them. On macOS that is root, and removing a root-owned
+  # store without sudo is what the setuid helper is there for.
+  local planted="$store/0.0.0-e2e"
+  if [ "$os" = mac ]; then
+    sudo mkdir -p "$planted" && sudo sh -c "printf x > '$planted/plug'" && sudo chown -R root:wheel /var/db/plug
+  else
+    mkdir -p "$planted" && printf x > "$planted/plug"
+  fi
+  if [ ! -e "$planted/plug" ]; then
+    echo "--- uninstall FAIL - baseline: could not put a cached core under $store, so the cell would prove nothing about the store"
     sum "**uninstall, then install again** ❌ - baseline"; return 1
   fi
   case "$os" in
