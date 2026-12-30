@@ -98,6 +98,8 @@ type sshServer struct {
 	execFor func(user string) []string // argv for this account's ForceCommand
 	logf    func(string, ...any)
 	verbEnv []string // embedder decisions the verb subprocess cannot ask for
+	// version is what a hello is answered with (sessions.go); "" says nothing.
+	version string
 	// installEnv is what the download account's installer is told by the
 	// embedder (KeyInstruction in Config), and nothing else is.
 	installEnv []string
@@ -573,6 +575,13 @@ func (s *sshServer) handle(nc net.Conn, releaseSlot func()) {
 		s.note("ssh: %s was revoked while it connected - closed", st.key)
 		s.tellClosed(conn, revokedReason(""))
 		return
+	}
+	// A host key that outlives this agent is said to whoever was let in: from
+	// then on their plug refuses another key at this address (KeptHostKey).
+	// Only past the admission above, so only to a client the host accepted,
+	// and never to the anonymous account, which checks nothing it could keep.
+	if kept, ok := s.host.(KeptHostKey); ok && user == tunnelUser && kept.HostKeyKept() {
+		_, _, _ = conn.SendRequest(hostKeyKeptRequest, false, nil)
 	}
 	// Who the Host says this key belongs to, empty when the key authenticates
 	// the SOFTWARE rather than a person (see Host.Verify). It rides into the

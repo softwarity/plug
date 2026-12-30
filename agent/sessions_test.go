@@ -5,6 +5,8 @@ package agent
 // does, so what is proven is the wire and not a helper's reading of it.
 
 import (
+	"encoding/json"
+	"errors"
 	"net"
 	"path/filepath"
 	"runtime"
@@ -406,4 +408,314 @@ func TestAReplicaThatNeverSawTheSessionStillRefusesIt(t *testing.T) {
 		t.Errorf("the closed run reached this replica and was answered %q", refused)
 	}
 	noEvent(t, h.opened, "a closed session opened", 100*time.Millisecond)
+}
+
+// A yes says which version this agent is, on the first hello of a connection
+// and on any later one: the client reads it there instead of running the
+// version verb on every connection it opens. An agent with no version to
+// report says yes and nothing else, which is what a client from before reads.
+func TestAHelloIsAnsweredWithTheAgentsVersion(t *testing.T) {
+	key, pub := newTestKey(t)
+	fp := ssh.FingerprintSHA256(pub)
+	for _, c := range []struct{ version string }{{"3.2.0"}, {""}} {
+		addr := hardeningServer(t, func(s *sshServer) {
+			s.version = c.version
+			s.host.(*fakeHost).allowed[fp] = "alice"
+		})
+		rc, _ := connect(t, addr, key, "")
+		for i := 1; i <= 2; i++ {
+			ok, payload, err := rc.cl.SendRequest(sessionHelloRequest, true, ssh.Marshal(helloPayload{ID: runID, Version: "9.9.9"}))
+			if err != nil || !ok {
+				t.Fatalf("version %q, hello %d: ok=%v err=%v", c.version, i, ok, err)
+			}
+			var said struct{ Version string }
+			if len(payload) > 0 {
+				if err := ssh.Unmarshal(payload, &said); err != nil {
+					t.Fatalf("version %q, hello %d: the answer does not read: %v", c.version, i, err)
+				}
+			}
+			if said.Version != c.version || (c.version == "" && len(payload) != 0) {
+				t.Errorf("version %q, hello %d: answered %q (%d bytes)", c.version, i, said.Version, len(payload))
+			}
+		}
+		rc.cl.Close()
+	}
+}
+
+// keptHost is a host whose key outlives the agent, or says it does not.
+type keptHost struct {
+	fakeHost
+	kept bool
+}
+
+func (h *keptHost) HostKeyKept() bool { return h.kept }
+
+// heard connects as user and reports whether the agent said its host key is
+// kept before wait ran out.
+func heard(t *testing.T, addr, user string, wait time.Duration, auth ...ssh.AuthMethod) bool {
+	t.Helper()
+	nc, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	sc, chans, reqs, err := ssh.NewClientConn(nc, addr, &ssh.ClientConfig{
+		User: user, Auth: auth, HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("handshake as %s: %v", user, err)
+	}
+	defer sc.Close()
+	go func() {
+		for nch := range chans {
+			_ = nch.Reject(ssh.Prohibited, "no")
+		}
+	}()
+	deadline := time.After(wait)
+	for {
+		select {
+		case r, ok := <-reqs:
+			if !ok {
+				return false
+			}
+			if r.Type == hostKeyKeptRequest {
+				if r.WantReply {
+					t.Errorf("the notice asks for an answer: a client from before it existed would refuse it out loud")
+				}
+				if len(r.Payload) != 0 {
+					t.Errorf("the notice carries %d byte(s): the protocol says it carries none", len(r.Payload))
+				}
+				return true
+			}
+			if r.WantReply {
+				_ = r.Reply(false, nil)
+			}
+		case <-deadline:
+			return false
+		}
+	}
+}
+
+// An agent whose host key outlives it says so to the clients it lets in, and
+// to nobody else: not when its key is made afresh at each start, where every
+// restart would then read as an impostor, and not to the anonymous account,
+// which keeps no pin a notice could harden.
+func TestAnAgentThatKeepsItsHostKeySaysSoToWhoItLetsIn(t *testing.T) {
+	key, pub := newTestKey(t)
+	fp := ssh.FingerprintSHA256(pub)
+	serve := func(host func(signer ssh.Signer) Host) string {
+		return hardeningServer(t, func(s *sshServer) { s.host = host(s.hostKey) })
+	}
+	allowed := map[string]string{fp: "alice"}
+
+	kept := serve(func(k ssh.Signer) Host { return &keptHost{fakeHost: fakeHost{signer: k, allowed: allowed}, kept: true} })
+	if !heard(t, kept, tunnelUser, 3*time.Second, ssh.PublicKeys(key)) {
+		t.Error("a member of an agent that keeps its host key was not told so")
+	}
+	if heard(t, kept, downloadUser, 200*time.Millisecond) {
+		t.Error("the anonymous account was told about the host key")
+	}
+
+	notKept := serve(func(k ssh.Signer) Host {
+		return &keptHost{fakeHost: fakeHost{signer: k, allowed: allowed}, kept: false}
+	})
+	if heard(t, notKept, tunnelUser, 200*time.Millisecond, ssh.PublicKeys(key)) {
+		t.Error("an agent whose key does not outlive it said it does")
+	}
+
+	plain := serve(func(k ssh.Signer) Host { return &fakeHost{signer: k, allowed: allowed} })
+	if heard(t, plain, tunnelUser, 200*time.Millisecond, ssh.PublicKeys(key)) {
+		t.Error("a host that says nothing about its key was announced as keeping it")
+	}
+}
+
+// The agent that admits by approval keeps its key with its members, and says
+// so only from a start that FOUND the key in the store: told on the run that
+// made it, its clients would refuse this very agent the day the store turned
+// out not to have held it (see HostKeyKept).
+func TestTheInviteAgentSaysItsKeyIsKeptOnceAStartFoundItInTheStore(t *testing.T) {
+	store := &memStore{}
+	quiet := func(string, ...any) {}
+	h, err := newInviteHost(nil, store, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.HostKeyKept() {
+		t.Error("kept, before there is a key at all")
+	}
+	first, err := h.HostKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.roster(t).HostKey == "" {
+		t.Fatal("the key was not written with the roster")
+	}
+	if h.HostKeyKept() {
+		t.Error("the run that made the key says it is kept: it has never been read back")
+	}
+	again, err := newInviteHost(nil, store, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.HostKeyKept() {
+		t.Error("kept, before this start answered with a key")
+	}
+	second, err := again.HostKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(first.PublicKey().Marshal()) != string(second.PublicKey().Marshal()) {
+		t.Error("the next start does not answer with the kept key")
+	}
+	if !again.HostKeyKept() {
+		t.Error("a start that found its key in the store does not say it is kept")
+	}
+	var _ KeptHostKey = h
+}
+
+// A store that cannot be written never holds the key, whatever the run does.
+func TestAnInviteAgentWhoseStoreRefusesWritesNeverSaysItsKeyIsKept(t *testing.T) {
+	store := &gatedStore{saveErr: errors.New("forbidden")}
+	h, err := newInviteHost(nil, store, func(string, ...any) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.HostKey(); err != nil {
+		t.Fatalf("an agent must still start on a store it cannot write: %v", err)
+	}
+	if h.HostKeyKept() {
+		t.Error("the key could not be written and is said to be kept")
+	}
+}
+
+// The store is shared with whoever else writes it. An agent from before the
+// key lived there rewrites the members without it (the old pod, while a
+// rollout overlaps the two): the key is put back, and is not said to be kept
+// while it is missing. Another key there is another agent's: never ours to
+// claim.
+func TestAnInviteAgentStopsSayingItsKeyIsKeptWhenTheStoreLosesIt(t *testing.T) {
+	quiet := func(string, ...any) {}
+	started := func(t *testing.T) (*inviteHost, *memStore, *time.Time) {
+		t.Helper()
+		store := &memStore{}
+		maker, err := newInviteHost(nil, store, quiet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := maker.HostKey(); err != nil {
+			t.Fatal(err)
+		}
+		h, err := newInviteHost(nil, store, quiet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		h.now = func() time.Time { return now }
+		if _, err := h.HostKey(); err != nil {
+			t.Fatal(err)
+		}
+		if !h.HostKeyKept() {
+			t.Fatal("a start that found its key does not say it is kept")
+		}
+		return h, store, &now
+	}
+	// rewrite puts back a roster as another writer would leave it, and lets
+	// the host's next look at its members read it.
+	rewrite := func(t *testing.T, h *inviteHost, store *memStore, now *time.Time, hostKey string) {
+		t.Helper()
+		r := store.roster(t)
+		r.HostKey = hostKey
+		b, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.save(b); err != nil {
+			t.Fatal(err)
+		}
+		*now = now.Add(2 * rosterFresh)
+		_, pub := newTestKey(t)
+		h.Verify(pub)
+	}
+
+	t.Run("rewritten without it, it is written back", func(t *testing.T) {
+		h, store, now := started(t)
+		mine := store.roster(t).HostKey
+		rewrite(t, h, store, now, "")
+		// Written back on its own, without anybody waiting for the store.
+		deadline := time.Now().Add(5 * time.Second)
+		for store.roster(t).HostKey == "" && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if got := store.roster(t).HostKey; got != mine {
+			t.Fatalf("the key was not written back (the store holds %d bytes of key)", len(got))
+		}
+		deadline = time.Now().Add(5 * time.Second)
+		for !h.HostKeyKept() && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if !h.HostKeyKept() {
+			t.Error("the key is back in the store and is not said to be kept again")
+		}
+	})
+	t.Run("while it is missing, it is not said to be kept", func(t *testing.T) {
+		h, _, now := started(t)
+		gated := &gatedStore{}
+		gated.b = append([]byte(nil), h.store.(*memStore).text()...)
+		h.store = gated
+		gated.shut()
+		defer gated.open()
+		r := gated.roster(t)
+		r.HostKey = ""
+		b, _ := json.Marshal(r)
+		_ = gated.memStore.save(b)
+		*now = now.Add(2 * rosterFresh)
+		_, pub := newTestKey(t)
+		h.Verify(pub)
+		if h.HostKeyKept() {
+			t.Error("the store was read back without the key, the write that puts it back has not gone through, and it is said to be kept")
+		}
+	})
+	t.Run("another key there is never ours to claim", func(t *testing.T) {
+		h, store, now := started(t)
+		other, err := newInviteHost(nil, &memStore{}, quiet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := other.HostKey(); err != nil {
+			t.Fatal(err)
+		}
+		rewrite(t, h, store, now, other.store.(*memStore).roster(t).HostKey)
+		if h.HostKeyKept() {
+			t.Error("the store holds another agent's key and ours is said to be kept")
+		}
+	})
+}
+
+// The real host behind the real server: a member of an agent that found its
+// key in the store hears that it is kept, and a member of the run that made
+// the key does not.
+func TestAMemberOfAnInviteAgentHearsItsKeyIsKeptFromTheSecondStart(t *testing.T) {
+	key, _ := newTestKey(t)
+	me := &admissionClient{name: "alice"}
+	store := &memStore{}
+	serve := func() string {
+		h := newTestInviteHost(t, store)
+		// What Start does first: the agent answers with the key the host keeps.
+		if _, err := h.HostKey(); err != nil {
+			t.Fatal(err)
+		}
+		return startServer(t, h)
+	}
+	first := serve()
+	// The first key to connect becomes the member.
+	if heard(t, first, tunnelUser, 300*time.Millisecond, ssh.PublicKeys(key), me.auth()) {
+		t.Error("the run that made the key told its member it is kept")
+	}
+	if n := len(store.roster(t).Members); n != 1 {
+		t.Fatalf("the first key did not become the member: %d member(s)", n)
+	}
+	second := serve()
+	if !heard(t, second, tunnelUser, 3*time.Second, ssh.PublicKeys(key), me.auth()) {
+		t.Error("the member of an agent that found its key in the store was not told it is kept")
+	}
 }

@@ -24,6 +24,31 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// KeptHostKey is implemented by a Host whose HostKey outlives the agent: the
+// same key at every start, for as long as what it is kept with exists.
+//
+// The agent then says so to every client it admits (hostKeyKeptRequest), and a
+// client that was told refuses, from then on, an agent that answers at the
+// same address with another key. Until now a client could only ever pin
+// whatever answered again: a key that changes at every start teaches it that a
+// changed key is normal, which is exactly what somebody sitting between it and
+// the cluster needs it to believe.
+//
+// A Host that makes its key afresh at each start must not implement it (the
+// standalone one, whose key is a file in a container): every restart would
+// read as an impostor. Optional, so a Host written before it existed keeps
+// compiling and keeps the behaviour it had.
+type KeptHostKey interface {
+	// HostKeyKept reports whether the key HostKey returned is one the next
+	// start will return too. Asked after HostKey, then once for every
+	// connection the Host admits on the tunnel account, from that connection's
+	// own goroutine and before it serves anything: it must be safe to call
+	// from several at once, and quick, since a slow answer is a delay on every
+	// session that starts. Say yes only for a key that has already come back
+	// from where it is kept: a client that was told refuses any other.
+	HostKeyKept() bool
+}
+
 // Host is what the agent asks of its surroundings. Small on purpose: every
 // method here is something the agent genuinely cannot decide alone.
 type Host interface {

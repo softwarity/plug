@@ -89,6 +89,8 @@ func TestAnEmbedderDrivesTheAgentThroughTheInterface(t *testing.T) {
 			VerbCommand:     []string{"/bin/sh", "-c", `printf 'dynamic parked cmd:%s who:%s' "$SSH_ORIGINAL_COMMAND" "$PLUG_WHO"`},
 			DownloadCommand: []string{"/bin/sh", "-c", `printf 'dl:%s' "$SSH_ORIGINAL_COMMAND"`},
 			Logf:            func(string, ...any) {},
+			// The embedder's own version, which the agent says to a session.
+			Version: "7.7.7",
 			// A gateway must keep running without orchestrator access: this is
 			// the flag that makes a forgotten RBAC rule a degraded feature
 			// instead of a process that refuses to boot.
@@ -160,6 +162,25 @@ func TestAnEmbedderDrivesTheAgentThroughTheInterface(t *testing.T) {
 	if !ev.Parked {
 		t.Error("the verb answered \"dynamic parked\" and the event does not say so")
 	}
+
+	// The version the embedder gave is what a session is told with the yes to
+	// its hello: plug reads it there, and says so when it moves under a
+	// session. On a connection of its own, so the one above stays what it was.
+	cl2, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{
+		User:            tunnelUser,
+		Auth:            []ssh.AuthMethod{ssh.PublicKeys(clientSigner)},
+		HostKeyCallback: ssh.FixedHostKey(hostSigner.PublicKey()),
+		Timeout:         2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("a second connection: %v", err)
+	}
+	ok, said, err := cl2.SendRequest(sessionHelloRequest, true, ssh.Marshal(helloPayload{ID: "0123456789abcdef", Version: "9.9.9"}))
+	var answer struct{ Version string }
+	if err != nil || !ok || ssh.Unmarshal(said, &answer) != nil || answer.Version != "7.7.7" {
+		t.Errorf("a hello was answered ok=%v with version %q (%v), want the Config's 7.7.7", ok, answer.Version, err)
+	}
+	cl2.Close()
 
 	// Closing the connection withdraws it, which is what a killed session or a
 	// sleeping laptop looks like from here.

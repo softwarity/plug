@@ -37,6 +37,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -176,8 +177,17 @@ type inviteHost struct {
 	r      roster
 	readAt time.Time
 	// hostKey is the agent's identity as the store keeps it, held apart from r
-	// so a roster read back without one does not lose it.
-	hostKey string
+	// so a roster read back without one does not lose it. served is the key
+	// this run answers with, and found says it was in the store when this run
+	// started; stored is the key the store is known to hold, as last read from
+	// it or written to it. The three together are HostKeyKept. lostSaid and
+	// otherSaid keep each of the two ways the store can stop holding it to one
+	// line of log.
+	hostKey             string
+	served              string
+	found               bool
+	stored              atomic.Value // string
+	lostSaid, otherSaid bool
 	// seq orders the snapshots taken of the roster; flushing and dirty are the
 	// state of the notes waiting to be saved (writeLater).
 	seq             uint64
@@ -224,6 +234,7 @@ func newInviteHost(shared []ssh.PublicKey, store rosterStore, logf func(string, 
 		return nil, fmt.Errorf("this agent admits by approval (%s=invite) and cannot read its members from %s: %w",
 			admissionEnv, store.where(), err)
 	}
+	h.found = h.r.HostKey != ""
 	if len(h.r.Members) == 0 {
 		logf("admission by approval, no member yet: the first key to connect becomes one")
 	} else {
@@ -246,12 +257,45 @@ func (h *inviteHost) read() error {
 			return fmt.Errorf("the roster does not parse: %w", err)
 		}
 	}
+	h.stored.Store(r.HostKey)
 	if r.HostKey != "" {
 		h.hostKey = r.HostKey
 	}
 	h.r = r
 	h.readAt = h.now()
+	h.checkKeptKey(r.HostKey)
 	return nil
+}
+
+// checkKeptKey looks at the host key a read of the store just brought back,
+// once this run answers with one. Called with mu held.
+//
+// The store is written by whoever shares it. An agent from before the key
+// lived there rewrites the members without it, which is what the old pod does
+// while a rollout to this version overlaps it: the key is written back at
+// once, since this run still has it, and is not said to be kept until it is
+// there again. Another key means another agent made its own on the same
+// store: whichever the store holds is what the next start answers with, and
+// it is not this one.
+func (h *inviteHost) checkKeptKey(inStore string) {
+	if h.served == "" {
+		return
+	}
+	switch {
+	case inStore == "":
+		if !h.lostSaid {
+			h.lostSaid = true
+			h.logf("the host key is no longer in %s (an older agent rewrote the members): it is written back", h.store.where())
+		}
+		h.writeLater()
+	case inStore != h.served:
+		if !h.otherSaid {
+			h.otherSaid = true
+			h.logf("%s now holds another host key than the one this agent answers with: another agent shares this store, and this one no longer says its key is kept", h.store.where())
+		}
+	default:
+		h.lostSaid = false
+	}
 }
 
 // fresh re-reads a roster older than rosterFresh. A store that fails now,
@@ -306,6 +350,15 @@ func (h *inviteHost) save(b []byte, seq uint64) error {
 		return err
 	}
 	h.saved = seq
+	// What the store holds now is what was just written, read off the bytes
+	// themselves rather than off the host, which may have moved on since the
+	// snapshot was taken.
+	var written struct {
+		HostKey string `json:"host_key"`
+	}
+	if json.Unmarshal(b, &written) == nil {
+		h.stored.Store(written.HostKey)
+	}
 	return nil
 }
 
@@ -364,6 +417,7 @@ func (h *inviteHost) HostKey() (ssh.Signer, error) {
 	if h.hostKey != "" {
 		signer, err := ssh.ParsePrivateKey([]byte(h.hostKey))
 		if err == nil {
+			h.served = h.hostKey
 			return signer, nil
 		}
 		h.logf("the host key kept in %s does not parse (%v): a new one is made, and clients are told the key changed", h.store.where(), err)
@@ -373,12 +427,31 @@ func (h *inviteHost) HostKey() (ssh.Signer, error) {
 		return nil, err
 	}
 	h.hostKey = string(kept)
+	h.served, h.found = h.hostKey, false
 	if err := h.write(); err != nil {
 		// Served with it all the same, as before: it lasts this run, and the
 		// next write of the roster carries it.
 		h.logf("the host key could not be kept in %s: it changes again at the next start unless a later write goes through", h.store.where())
 	}
 	return signer, nil
+}
+
+// HostKeyKept: this run found its key in the store when it started, and the
+// store still holds it, so the next start answers with it too (KeptHostKey).
+//
+// Not on the run that MADE the key, even once it is written. Clients told a
+// key is kept refuse any other at this address, so the claim has to be true
+// across a restart, and a key that has never been read back has not shown it
+// is: an agent from before the key lived in the store rewrites the members
+// without it for as long as a rollout overlaps the two, and two agents
+// started on one empty store each write their own. A start that finds the key
+// there is the proof, and the agent says so from that start on. And not while
+// the store no longer holds it (checkKeptKey), for the same reason.
+func (h *inviteHost) HostKeyKept() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	stored, _ := h.stored.Load().(string)
+	return h.found && h.served != "" && stored == h.served
 }
 
 // Verify lets a member in, under its name. Free of side effects but the

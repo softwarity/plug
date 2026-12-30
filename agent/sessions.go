@@ -47,6 +47,12 @@ const (
 	// agent -> client: {Reason}. The client stops its command and does not
 	// reconnect.
 	sessionClosedRequest = "plug-closed@softwarity.io"
+
+	// hostKeyKeptRequest tells a client that was let in that this agent
+	// answers with the same host key at every start (KeptHostKey). Sent
+	// without asking for an answer, on every connection of the tunnel
+	// account: a client from before it existed drops it unread.
+	hostKeyKeptRequest = "plug-hostkey-kept@softwarity.io"
 )
 
 const (
@@ -284,6 +290,17 @@ func oneLine(s string, n int) string {
 	return strings.TrimSpace(b.String())
 }
 
+// helloAnswer is what a yes carries: this agent's version. A client reads it
+// there instead of opening a session channel and running the version verb on
+// every connection it makes, four or five of them for one run. One that
+// predates it reads the yes and nothing else.
+func (s *sshServer) helloAnswer() []byte {
+	if s.version == "" {
+		return nil
+	}
+	return ssh.Marshal(struct{ Version string }{s.version})
+}
+
 // hello attaches a connection to the session it presents, opening the session
 // when it is the first. The answer is the reply: true, or false with the reason
 // the session was closed, after which the connection is cut.
@@ -307,7 +324,7 @@ func (s *sshServer) hello(conn *ssh.ServerConn, st *connState, r *ssh.Request) {
 	}
 	if st.session != "" {
 		s.mu.Unlock()
-		_ = r.Reply(true, nil)
+		_ = r.Reply(true, s.helloAnswer())
 		return
 	}
 	sess := s.sessions[p.ID]
@@ -344,7 +361,7 @@ func (s *sshServer) hello(conn *ssh.ServerConn, st *connState, r *ssh.Request) {
 	st.session = p.ID
 	ev := sess.ev
 	s.mu.Unlock()
-	_ = r.Reply(true, nil)
+	_ = r.Reply(true, s.helloAnswer())
 	if opened {
 		if sh, ok := s.host.(SessionHost); ok {
 			s.post(func() { sh.SessionOpened(ev) })

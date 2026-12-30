@@ -236,7 +236,8 @@ func Start(ctx context.Context, cfg Config) error {
 			}
 			return nil
 		},
-		logf: cfg.Logf,
+		logf:    cfg.Logf,
+		version: cfg.Version,
 		// What a verb subprocess cannot ask the Host for, because it runs in
 		// another process: everything the embedder decided.
 		verbEnv: []string{

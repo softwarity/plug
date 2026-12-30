@@ -1,0 +1,26 @@
+# The session protocol between plug and its agent, as the bytes on the wire.
+#
+# The CLI and the agent are two Go modules that share no code: each writes
+# these requests and reads the other's with structs of its own. This file is
+# what both are held to, by a test on each side (cli/internal/tunnel/wire_test.go,
+# agent/wire_test.go): change a payload on one side and that side's test fails
+# here, where the other side's bytes are, instead of in a session between a
+# new plug and an old agent.
+#
+# One line per message: the request's name, which message, and its payload in
+# hex ("-" when it carries none). An SSH string is four bytes of length and the
+# text, a boolean one byte. A field may be ADDED after the last one, on either
+# side, and the other side reads on; nothing here may change or move.
+#
+# hello         plug -> agent   {ID "0123456789abcdef", Version "3.2.0", Serves true, Docker false}
+# hello-2.29    plug -> agent   {ID, Version "2.29.0"}: what a plug from before Serves sends
+# hello-answer  agent -> plug   {Version "3.2.0"}, with the yes
+# closed        agent -> plug   {Reason "your key was removed"}: the notice, and a refused hello
+# bye           plug -> agent   no payload: this connection is closed on purpose
+# kept          agent -> plug   no payload: this agent's host key is the same at every start
+plug-session@softwarity.io	hello	000000103031323334353637383961626364656600000005332e322e300100
+plug-session@softwarity.io	hello-2.29	000000103031323334353637383961626364656600000006322e32392e30
+plug-session@softwarity.io	hello-answer	00000005332e322e30
+plug-closed@softwarity.io	closed	00000014796f7572206b6579207761732072656d6f766564
+plug-bye@softwarity.io	bye	-
+plug-hostkey-kept@softwarity.io	kept	-
