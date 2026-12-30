@@ -36,7 +36,9 @@ do_mount() {
     mp="${RUNNER_TEMP:-/tmp}/plug-vol-$leg"; rm -rf "$mp"; mkdir -p "$mp"
   fi
   still_mounted() { # anything of plug's left mounted, printed
-    if [ "$os" = win ]; then net use 2>/dev/null | grep -i "plug-mnt"; else mount | grep "plug-vol-"; fi
+    # Not W: on Windows: the resilience cell runs beside this one and holds a
+    # share there across its agent's restart, which is its to judge.
+    if [ "$os" = win ]; then net use 2>/dev/null | grep -i "plug-mnt" | grep -vi " W: "; else mount | grep "plug-vol-"; fi
   }
   vol_served() { plug curl -s --max-time 10 "http://$vname:$vport/$1" 2>/dev/null | tr -d '\r'; }
   served() { # $1 = file, $2 = want: the workload serves the file written through the mount

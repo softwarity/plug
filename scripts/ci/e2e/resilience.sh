@@ -27,6 +27,49 @@ do_resilience() {
     sum "**resilience (agent crash)** ❌ - baseline"; return 1
   fi
 
+  # A MOUNT held through the same agent for the whole cell: this leg's volume
+  # on cluster B (vol-<os>, in the agent's own namespace on Kubernetes),
+  # mounted before the takeover session starts, so that its start costs that
+  # session's clock nothing. It goes through the blip and the restart below
+  # like the names do, and at the end the command that held it all along reads
+  # the seed and writes a file AT THE SAME PLACE, which a workload in the
+  # cluster is then served: a volume somebody was working in is still there
+  # when the agent comes back. On Windows the share is held by the helper's
+  # NAME, and a helper asked for again has another one: the letter must have
+  # been put back on it.
+  #
+  # Nothing here reads the path between a cut and the session's own word that
+  # the mount is served again: on macOS a stat on a share with nobody behind
+  # it waits ten minutes in the kernel.
+  local mvol="$vol_name" mvport="$vol_port" mvq="$vol_name" mmp mgo mpid="" mnt_bad=0 mnt_why="" mnt_said=""
+  local mtag="restart-by-$leg-$$"
+  [ "$family" = k8s ] && mvq="$vol_name.plug-res-$leg.svc.cluster.local"
+  if [ "$os" = win ]; then
+    mmp="W:"
+  else
+    mmp="${RUNNER_TEMP:-/tmp}/plug-res-mount-$leg"; rm -rf "$mmp"; mkdir -p "$mmp"
+  fi
+  mgo="$(stop_file resmount)"
+  mserved()     { prober_fetch "http://$mvq:$mvport/from-restart.txt" "$ip_b"; }
+  mounted_res() { if [ "$os" = win ]; then net use 2>/dev/null | tr -d '\r' | grep -i " $mmp "; else mount | grep -F " $mmp "; fi; }
+  mback()       { grep -cF "served again after reconnect" /tmp/resmount.out 2>/dev/null || true; }
+  mnt_fail()    { echo "--- resilience FAIL - $1"; tail -8 /tmp/resmount.out 2>/dev/null | sed 's/^/    /'; mnt_bad=1; [ -n "$mnt_why" ] || mnt_why="$1"; }
+  # The command: say the mount is held, wait to be asked (up to nine minutes,
+  # so the session ends on its own whatever becomes of the cell), then read
+  # and write, for up to a minute: the OS's own client reconnects in its time.
+  local mcmd="cat '$mmp/seed.txt' && echo && echo HELD; n=0; while [ ! -e '$mgo' ] && [ \$n -lt 540 ]; do sleep 1; n=\$((n + 1)); done; [ -e '$mgo' ] || { echo NEVER-ASKED; exit 3; }; t=0; while [ \$t -lt 30 ]; do if cat '$mmp/seed.txt' >/dev/null 2>&1 && printf '%s' '$mtag' > '$mmp/from-restart.txt' 2>/dev/null; then echo \"WROTE after \$((t * 2))s\"; exit 0; fi; sleep 2; t=\$((t + 1)); done; echo NOT-BACK; exit 4"
+  : > /tmp/resmount.out
+  PLUG_KEEPALIVE_SECS=5 "$PLUG" --host "$ip_b" --port "$rsshport" -c --mount "$mvol:/data:$mmp" bash -c "$mcmd" >/tmp/resmount.out 2>&1 &
+  mpid=$!
+  local mn=0
+  while [ "$mn" -lt 120 ] && ! grep HELD /tmp/resmount.out >/dev/null 2>&1 && kill -0 "$mpid" 2>/dev/null; do
+    sleep 1; mn=$((mn + 1))
+  done
+  if ! grep HELD /tmp/resmount.out >/dev/null 2>&1; then
+    mnt_fail "the mount to hold across the restart was never made at $mmp"
+    hard_kill_tree "$mpid"; wait "$mpid" 2>/dev/null || true; mpid=""
+  fi
+
   # Hold the takeover THROUGH THIS LEG'S OWN AGENT, with a tight keepalive so
   # the dead transport is detected in seconds; -ttl ends the session naturally
   # (Windows: kill would skip the teardown - see do_takeover).
@@ -53,11 +96,13 @@ do_resilience() {
   # frozen for 30s and the session has to notice, reconnect and re-provision
   # before the crash that follows, where it used to sit out 20s in which
   # nothing happened (see /kill-sessions in the chaos service).
+  # 330s and a 310s deadline since the mount above is waited for after the
+  # blip, up to 30s on a leg where its helper is slow to come back.
   local res_stop; res_stop="$(stop_file resilience)"
   PLUG_KEEPALIVE_SECS=5 "$PLUG" --host "$ip_b" --port "$rsshport" -s "$rname:$rport:18180" -s "$vipname:9099:18180" \
-    "$root/echo-local$ext" -addr 127.0.0.1:18180 -text "local-res-$leg" -ttl 300s -stop-file "$res_stop" >/tmp/resilience.out 2>&1 &
+    "$root/echo-local$ext" -addr 127.0.0.1:18180 -text "local-res-$leg" -ttl 330s -stop-file "$res_stop" >/tmp/resilience.out 2>&1 &
   local res_pid=$! during="" after_crash="" after="" t0 res_deadline
-  t0=$(date +%s); res_deadline=$((t0 + 280)); aa_clock=$t0
+  t0=$(date +%s); res_deadline=$((t0 + 310)); aa_clock=$t0
   sleep 8
   retry_until 10 3 "local-res-$leg" bprobe; during="$ru_out"
   # Five reads, all ours, while the session lives (see assert_all): one
@@ -111,14 +156,16 @@ do_resilience() {
   said_back() { grep -F "after reconnect" /tmp/resilience.out 2>/dev/null | grep -cF "$1" || true; }
   local n_blip_base; n_blip_base="$(grep -c "after reconnect" /tmp/resilience.out 2>/dev/null || true)"
   local vip_base; vip_base="$(healed "$vipname")"
+  local mback_base; mback_base="$(mback)"
   plug_to "$ip_b" curl -s --max-time 10 "http://chaos:8095/kill-sessions?svc=$ragent" >/tmp/killsess.out 2>&1 || true
   # Did the kill actually happen? On k8s it answers 501 (a pod cannot be frozen),
   # so NOTHING reconnects - and an unchanged address would then read as proof
   # when it is merely the absence of an event. Say that, rather than let a
   # reader take silence for evidence.
   if ! grep -q killing /tmp/killsess.out 2>/dev/null; then
-    # chaos's own answer is the last line: plug's lines come before it.
-    echo "live-reconnect: NOT EXERCISED here - $(tr -d '\r' < /tmp/killsess.out 2>/dev/null | tail -1 | cut -c1-120)"
+    # chaos's own answer, among plug's lines: those all start with [plug], and
+    # on Windows one of them comes after it.
+    echo "live-reconnect: NOT EXERCISED here - $(tr -d '\r' < /tmp/killsess.out 2>/dev/null | grep -v '^\[plug\]' | grep . | tail -1 | cut -c1-120)"
     sum "**name keeps its address across a live reconnect** · not exercised on this family"
   else
   # The blip is believed on the session's own word, never on chaos's: it says
@@ -156,6 +203,18 @@ do_resilience() {
     echo "    --- session output ---"; tail -8 /tmp/resilience.out 2>/dev/null | sed 's/^/    /'
     sum "**name keeps its address across a live reconnect** ❌ - the takeover did not come back after the blip"
     addr_bad=1
+  fi
+  # The mount went through the same blip, and says so once its helper answers
+  # again. Waited for here, briefly: the restart below must find a mount that
+  # is back, and its own line must not be taken for this one.
+  if [ -n "$mpid" ] && [ "${n_blip_after:-0}" -gt "${n_blip_base:-0}" ]; then
+    local mb=0
+    while [ "$mb" -lt 15 ] && [ "$(mback)" -le "${mback_base:-0}" ]; do sleep 2; mb=$((mb + 1)); done
+    if [ "$(mback)" -le "${mback_base:-0}" ]; then
+      mnt_fail "the mount at $mmp was not said served again after the blip"
+    else
+      mnt_said=" and after the blip"
+    fi
   fi
   raddr_after="$(cresolve)"
   if ! is_addr "${raddr_before:-}" || ! is_addr "${raddr_after:-}"; then
@@ -199,10 +258,12 @@ do_resilience() {
   # two green ticks were awarded per leg for a session that was never cut.
   local n_reconnect_before n_reconnect_after cut_proven=0
   n_reconnect_before="$(said_back "$vipname")"
+  local mback_pre; mback_pre="$(mback)"
   plug_to "$ip_b" curl -s --max-time 10 "http://chaos:8095/restart-agent?svc=$ragent" >/tmp/restart.out 2>&1 || true
   if ! grep -q restarting /tmp/restart.out 2>/dev/null; then
     echo "--- resilience FAIL - chaos did not restart $ragent; it said: '$(head -c 200 /tmp/restart.out 2>/dev/null | tr -d '\r\n')'"
-    wait_bg "$res_pid" "the resilience session" 340
+    wait_bg "$res_pid" "the resilience session" 370
+    [ -z "$mpid" ] || { : > "$mgo"; wait_bg "$mpid" "the session holding the mount" 120; }
     sum "**resilience (agent crash mid-session)** ❌ - the agent was never restarted (chaos said \`$(head -c 80 /tmp/restart.out 2>/dev/null | tr -d '\r\n')\`)"; return 1
   fi
   # keepalive detects (~10-15s at 5s cadence), reconnect re-arms and re-parks;
@@ -283,11 +344,48 @@ do_resilience() {
 
   # Everything the live session had to show is read: end it now.
   : > "$res_stop"
-  # Bounded like the others: the -ttl is 300s, so 340 leaves room for a slow
+  # The mount, after the restart. Its session says it is served again (the
+  # helper the boot sweep removed was asked for again and answers), and only
+  # then is its command let read the path.
+  local mnt_ok=""
+  if [ -n "$mpid" ]; then
+    local mr=0
+    while [ "$mr" -lt 60 ] && [ "$(mback)" -le "${mback_pre:-0}" ] && kill -0 "$mpid" 2>/dev/null; do sleep 2; mr=$((mr + 1)); done
+    if [ "$(mback)" -le "${mback_pre:-0}" ]; then
+      mnt_fail "the mount at $mmp was not said served again after the agent restart"
+    else
+      : > "$mgo"
+    fi
+  fi
+  # Bounded like the others: the -ttl is 330s, so 370 leaves room for a slow
   # teardown without ever becoming an unbounded wait. A session that ignores
   # its own ttl used to hold the leg until the job timeout, twenty-five
   # minutes later, with nothing in the log naming what it waited for.
-  wait_bg "$res_pid" "the resilience session" 340
+  wait_bg "$res_pid" "the resilience session" 370
+  if [ -n "$mpid" ] && [ -e "$mgo" ]; then
+    local mw=0
+    while [ "$mw" -lt 90 ] && ! grep -E "WROTE|NOT-BACK|NEVER-ASKED" /tmp/resmount.out >/dev/null 2>&1 && kill -0 "$mpid" 2>/dev/null; do
+      sleep 1; mw=$((mw + 1))
+    done
+    if ! grep WROTE /tmp/resmount.out >/dev/null 2>&1; then
+      mnt_fail "after the agent restart the command holding the mount could not read and write at $mmp"
+    elif ! retry_until 6 2 "$mtag" mserved; then
+      mnt_fail "the file written at $mmp after the agent restart is not what the workload serves (got '${ru_out:-nothing}', want '$mtag')"
+    else
+      mnt_ok="$(grep WROTE /tmp/resmount.out | tr -d '\r' | tail -1)"
+    fi
+  fi
+  if [ -n "$mpid" ]; then
+    if [ -n "$mnt_ok" ]; then
+      # It ends on its own, its command being done, and unmounts.
+      wait_bg "$mpid" "the session holding the mount" 90
+      if [ "$wb_stuck" = 0 ] && left="$(mounted_res)" && [ -n "$left" ]; then
+        mnt_fail "still mounted after its session: $left"
+      fi
+    else
+      hard_kill_tree "$mpid"; wait "$mpid" 2>/dev/null || true
+    fi
+  fi
 
   # The deployed workload is coming back from a stop, on a runner that has just
   # restarted an agent under it - a "connection reset by peer" here is that
@@ -302,11 +400,17 @@ do_resilience() {
     assert_all bprobe "deployed-res-$leg" 10 "deployed- local-" || after="$aa_why"
   fi
 
-  if [ "$during" = "local-res-$leg" ] && [ "$after_crash" = "local-res-$leg" ] && [ "$after" = "deployed-res-$leg" ] && [ "$addr_bad" = 0 ] && [ "$cut_proven" = 1 ]; then
-    echo "resilience OK - parked, agent restarted (the session logged its reconnect), RE-parked (self-heal + boot-gc + re-arm), restored"
+  if [ "$mnt_bad" = 0 ]; then
+    echo "mount kept across the agent restart - $mvol at $mmp, said served again after it$mnt_said, then read and written in place ($mnt_ok) and served by the workload"
+    sum "**a mount is still there after an agent restart** ✅ \`$mmp\`"
+  else
+    sum "**a mount is still there after an agent restart** ❌ - $mnt_why"
+  fi
+  if [ "$during" = "local-res-$leg" ] && [ "$after_crash" = "local-res-$leg" ] && [ "$after" = "deployed-res-$leg" ] && [ "$addr_bad" = 0 ] && [ "$cut_proven" = 1 ] && [ "$mnt_bad" = 0 ]; then
+    echo "resilience OK - parked, agent restarted (the session logged its reconnect), RE-parked (self-heal + boot-gc + re-arm), restored, and the mount held through it read and written after"
     sum "**resilience (agent crash mid-session)** ✅"; return 0
   fi
-  echo "--- resilience FAIL - during='$during' after_crash='$after_crash' (want local-res-$leg, every read) after='$after' (want deployed-res-$leg, every read) reconnect-logged=$cut_proven (want 1)"
+  echo "--- resilience FAIL - during='$during' after_crash='$after_crash' (want local-res-$leg, every read) after='$after' (want deployed-res-$leg, every read) reconnect-logged=$cut_proven (want 1) mount='${mnt_why:-kept}'"
   [ "$cut_proven" = 1 ] || echo "    the session never logged a reconnect after chaos said 'restarting': the agent was not cut under it, so nothing above tested a recovery"
   echo "    --- session output ---"; tail -15 /tmp/resilience.out 2>/dev/null | sed 's/^/    /'
   # The agent it restarted is what restores the parked service through its boot

@@ -546,3 +546,150 @@ subjects:
   - kind: ServiceAccount
     name: chaos
     namespace: default
+---
+# The volume each crash-test agent's leg holds MOUNTED across the restart of
+# that agent (the resilience cell): the same busybox as the mount cell's
+# vol-<os> in `default`, serving its PersistentVolumeClaim over http, here in
+# the agent's own namespace, the only one it may read. What the leg writes
+# through the mount after the restart is read back by the prober, by the
+# Service's full name.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vol-linux
+  namespace: plug-res-linux
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 64Mi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vol-linux
+  namespace: plug-res-linux
+  labels: { app: vol-linux }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: vol-linux }
+  template:
+    metadata:
+      labels: { app: vol-linux }
+    spec:
+      containers:
+        - name: vol
+          image: busybox:1.38
+          env: [{ name: VOL_DIR, value: /data }]
+          command: ["sh", "-c", "mkdir -p /data && printf seed-from-vol-linux > /data/seed.txt && exec httpd -f -p 8120 -h /data"]
+          ports:
+            - containerPort: 8120
+          volumeMounts:
+            - { name: data, mountPath: /data }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: vol-linux } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vol-linux
+  namespace: plug-res-linux
+  labels: { app: vol-linux }
+spec:
+  selector: { app: vol-linux }
+  ports:
+    - port: 8120
+      targetPort: 8120
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vol-mac
+  namespace: plug-res-mac
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 64Mi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vol-mac
+  namespace: plug-res-mac
+  labels: { app: vol-mac }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: vol-mac }
+  template:
+    metadata:
+      labels: { app: vol-mac }
+    spec:
+      containers:
+        - name: vol
+          image: busybox:1.38
+          env: [{ name: VOL_DIR, value: /data }]
+          command: ["sh", "-c", "mkdir -p /data && printf seed-from-vol-mac > /data/seed.txt && exec httpd -f -p 8121 -h /data"]
+          ports:
+            - containerPort: 8121
+          volumeMounts:
+            - { name: data, mountPath: /data }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: vol-mac } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vol-mac
+  namespace: plug-res-mac
+  labels: { app: vol-mac }
+spec:
+  selector: { app: vol-mac }
+  ports:
+    - port: 8121
+      targetPort: 8121
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vol-win
+  namespace: plug-res-win
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 64Mi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vol-win
+  namespace: plug-res-win
+  labels: { app: vol-win }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: vol-win }
+  template:
+    metadata:
+      labels: { app: vol-win }
+    spec:
+      containers:
+        - name: vol
+          image: busybox:1.38
+          env: [{ name: VOL_DIR, value: /data }]
+          command: ["sh", "-c", "mkdir -p /data && printf seed-from-vol-win > /data/seed.txt && exec httpd -f -p 8122 -h /data"]
+          ports:
+            - containerPort: 8122
+          volumeMounts:
+            - { name: data, mountPath: /data }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: vol-win } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vol-win
+  namespace: plug-res-win
+  labels: { app: vol-win }
+spec:
+  selector: { app: vol-win }
+  ports:
+    - port: 8122
+      targetPort: 8122

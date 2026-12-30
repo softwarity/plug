@@ -202,6 +202,10 @@ done
 for ns in $leg_namespaces; do
   kubectl -n "$ns" rollout status --timeout=180s deploy/plug || failed="$failed $ns/plug"
 done
+# The volume each crash-test agent's leg holds mounted across the restart.
+for o in linux mac win; do
+  kubectl -n "plug-res-$o" rollout status --timeout=180s "deploy/vol-$o" || failed="$failed plug-res-$o/vol-$o"
+done
 for ns in $adm_namespaces; do
   kubectl -n "$ns" rollout status --timeout=180s deploy/adm-echo || failed="$failed $ns/adm-echo"
 done
