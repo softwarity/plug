@@ -196,7 +196,9 @@ func (a *countingAgent) session(sc *ssh.ServerConn, nc ssh.NewChannel, learn fun
 		case verb == "mount-workload":
 			out = "none"
 		case verb == "mount-volume":
-			out = "mounted host=plug-mnt-" + words[1] + " port=445 share=vol user=plug"
+			// Named after the session's port, as the agent names a helper: asked
+			// for again after a reconnect, it is another name.
+			out = "mounted host=plug-mnt-" + words[1] + "-" + words[3] + " port=445 share=vol user=plug"
 		case verb == "mount-status":
 			out = "status running"
 		case verb == "env-ofz":

@@ -604,6 +604,11 @@ type liveMount struct {
 	// agentPort is the liveness port the helper was provisioned under: the
 	// sweep keeps the helper while THAT port answers.
 	agentPort string
+	// host is the helper's name the share was mounted under. Where the OS
+	// reaches the helper by that name and not through a forward (Windows), a
+	// helper asked for again after a reconnect has another name, and the
+	// share is mounted again on it (servedAgain).
+	host string
 	// leaveOut is, for a workload's share, the paths --no-mount=/a,/b left
 	// out, files and volumes alike, as the verb takes them ("" for none).
 	leaveOut string
@@ -611,6 +616,15 @@ type liveMount struct {
 
 // share: this mount is a workload's share (mount-workload), not one volume.
 func (m *liveMount) share() bool { return m.spec.volume == workloadShareVolume }
+
+// what names the mount in a line the session says: "/data of geo", or a
+// workload's share.
+func (m *liveMount) what() string {
+	if m.share() {
+		return m.spec.name + "'s files and volumes"
+	}
+	return m.spec.volume + " of " + m.spec.name
+}
 
 // startMounts provisions every --mount before the command runs and returns
 // the teardown that unmounts them all after it. It asks on the run's own
@@ -705,6 +719,9 @@ type mountSession struct {
 	mounts []*liveMount
 	kick   chan struct{} // the re-provisioner's (rearm)
 	done   atomic.Bool
+	// mu holds the teardown and a mount made again after a reconnect apart:
+	// a share mounted again once the session has unmounted would stay.
+	mu sync.Mutex
 	// refused is why a workload's share ends the session rather than falling
 	// back (errNetworkVolumes): the copy and the per-volume mounts would be
 	// refused the same way, or hand the command something else.
@@ -715,6 +732,8 @@ type mountSession struct {
 // records, and remove the session directory once nothing is mounted under it.
 func (s *mountSession) stop() {
 	s.done.Store(true)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for i := len(s.mounts) - 1; i >= 0; i-- {
 		m := s.mounts[i]
 		if m.mounted {
@@ -845,6 +864,7 @@ func (s *mountSession) mountOne(spec mountSpec) error {
 	}
 	m.spec.path = at
 	m.mounted = true
+	m.host = reply.host
 	m.unmark = markMounted(m.spec, t.local, net.JoinHostPort(s.cfg.host, s.cfg.port))
 	if spec.auto {
 		a := autoMounts[spec.name]
@@ -866,7 +886,8 @@ func (s *mountSession) rearm() {
 // armRearm installs the re-provisioner. A reconnect re-allocates the liveness
 // port: every helper is re-provisioned under the new one, or the sweep reaps
 // them within the minute. The hook must not block (see Exposed.OnRearm); the
-// work happens on its own.
+// work happens on its own. Every helper is asked for first, then each is
+// waited for (servedAgain): a helper slow to start holds no other one back.
 func (s *mountSession) armRearm() {
 	poke, kick := s.rearm, s.kick
 	s.live.OnRearm(poke)
@@ -884,6 +905,12 @@ func (s *mountSession) armRearm() {
 			if s.done.Load() {
 				return
 			}
+			type asked struct {
+				m     *liveMount
+				reply mountReply
+				port  string
+			}
+			var again []asked
 			for _, m := range s.mounts {
 				port := s.live.AgentPort()
 				reply, err := provisionMount(s.tr, m, port)
@@ -896,9 +923,76 @@ func (s *mountSession) armRearm() {
 				if m.fw != nil {
 					m.fw.Retarget(net.JoinHostPort(reply.host, reply.port))
 				}
+				again = append(again, asked{m, reply, port})
+			}
+			for _, a := range again {
+				s.servedAgain(a.m, a.reply, a.port)
 			}
 		}
 	}()
+}
+
+// mountBackBudget bounds the wait for a helper asked for again after a
+// reconnect, as mountHelperBudget bounds its first start.
+var mountBackBudget = mountHelperBudget
+
+// servedAgain is the second half of a re-provision: it waits for the helper
+// that was asked for and says the mount is back, as a name says it is reached
+// again. Where the OS reaches the helper through plug's forward, the forward
+// already points at it and the OS's client reconnects on its own. Where it
+// reaches the helper by its NAME (Windows, which has no forward), the helper
+// asked for again has another name, the agent naming a helper after the
+// session's port: the share is mounted again on it, at the same letter or
+// link, so the paths the command holds keep their meaning.
+func (s *mountSession) servedAgain(m *liveMount, reply mountReply, port string) {
+	stale := func() bool { return s.done.Load() || s.live.AgentPort() != port }
+	back, err := helperBack(s.tr, net.JoinHostPort(reply.host, reply.port), mountBackBudget, stale)
+	if err != nil {
+		info("WARNING %s: not served after reconnect: %v", m.what(), err)
+		return
+	}
+	if !back {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.done.Load() {
+		return
+	}
+	if m.mounted && m.fw == nil && m.host != reply.host {
+		if err := unmountSMB(m.spec.path); err != nil {
+			info("WARNING %s: still mounted on the helper that is gone, after reconnect: %v", m.what(), err)
+			return
+		}
+		if _, err := mountSMB(mountTarget{mountReply: reply, pass: m.pass}, m.spec.path); err != nil {
+			info("WARNING %s: could not be mounted again at %s after reconnect: %v", m.what(), m.spec.path, err)
+			return
+		}
+		m.host = reply.host
+	}
+	info("%s: served again after reconnect", m.what())
+}
+
+// helperBack waits for a helper asked for again after a reconnect to answer,
+// for as long as it is still the one the session wants: stale says a later
+// reconnect asked for another, or the session is over, and then there is
+// nothing to say of this one (false, nil).
+func helperBack(tr sessionTransport, addr string, budget time.Duration, stale func() bool) (bool, error) {
+	deadline := time.Now().Add(budget)
+	for {
+		if stale() {
+			return false, nil
+		}
+		c, err := tr.DialClusterTimeout(addr, 2*time.Second)
+		if err == nil {
+			c.Close()
+			return true, nil
+		}
+		if time.Now().After(deadline) {
+			return false, fmt.Errorf("its helper at %s did not answer within %s: %v", addr, budget, err)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 }
 
 // autoMountNames are the workloads whose volumes are mounted by default: the

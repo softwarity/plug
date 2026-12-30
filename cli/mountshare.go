@@ -285,6 +285,7 @@ func (s *mountSession) shareWorkload(name, dir string) bool {
 	}
 	m.spec.path = at
 	m.mounted = true
+	m.host = reply.host
 	m.unmark = markMounted(m.spec, t.local, net.JoinHostPort(s.cfg.host, s.cfg.port))
 	s.mounts = append(s.mounts, m)
 	sh := workloadShare{root: at, files: reply.files, volumes: reply.volumes}

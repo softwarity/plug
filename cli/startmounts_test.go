@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -40,10 +41,20 @@ func mountAgent(cmd string) (string, error) {
 // unmount and answers a path of its own on Windows, where the real one picks
 // a drive letter.
 type fakeSMB struct {
+	// mu: a session mounts again on its own after a reconnect, while the test
+	// that cut it is reading.
+	mu        sync.Mutex
 	mounted   []mountTarget
 	at        []string
 	unmounted []string
 	err       error
+}
+
+// seen is what was mounted and unmounted so far, copies.
+func (s *fakeSMB) seen() (mounted []mountTarget, at, unmounted []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]mountTarget{}, s.mounted...), append([]string{}, s.at...), append([]string{}, s.unmounted...)
 }
 
 func installFakeSMB(t *testing.T) *fakeSMB {
@@ -52,6 +63,8 @@ func installFakeSMB(t *testing.T) *fakeSMB {
 	t.Cleanup(func() { mountSMB, unmountSMB = savedMount, savedUnmount })
 	s := &fakeSMB{}
 	mountSMB = func(target mountTarget, path string) (string, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		if s.err != nil {
 			return "", s.err
 		}
@@ -62,7 +75,12 @@ func installFakeSMB(t *testing.T) *fakeSMB {
 		s.at = append(s.at, path)
 		return path, nil
 	}
-	unmountSMB = func(path string) error { s.unmounted = append(s.unmounted, path); return nil }
+	unmountSMB = func(path string) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.unmounted = append(s.unmounted, path)
+		return nil
+	}
 	return s
 }
 
