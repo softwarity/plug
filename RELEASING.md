@@ -100,6 +100,22 @@ is refused ("Tag "vX.Y.Z" is not allowed to deploy to github-pages") and the
 site keeps showing the previous version, since the version
 commit itself is pushed with `[skip ci]` and starts no deploy.
 
+### What protects main and the version tags (two rulesets)
+
+Settings > Rules > Rulesets, both active:
+
+- **`main: no force-push, no deletion`**, on `refs/heads/main`: a push that
+  rewrites main, or deletes it, is refused, for everybody. It asks for no pull
+  request: an ordinary push to main goes as before. Rewriting history on
+  purpose means disabling this ruleset for the time it takes.
+- **`v* tags: the release job only`**, on `refs/tags/v*`: creating, moving or
+  deleting a version tag is the release App's alone (it is the ruleset's one
+  bypass actor, by its App id, the `RELEASE_APP_ID` of the `release`
+  environment). A tag is the point of no return of a release and nobody puts
+  one by hand; an App replaced by another one must be put in that list, or the
+  job's push of the version commit and its tag is refused, with nothing
+  published.
+
 ## The release signing key
 
 plug runs the core with the privilege it holds: root on macOS, `CAP_SYS_ADMIN`
