@@ -156,8 +156,7 @@ Options:
                          line is left out, the session ends with plug.
   -h, --help             show this help
 
-  Options may be written in ANY ORDER, and a long one takes its value either way
-  (--profile prod or --profile=prod). They all come BEFORE your command; from
+  Options may be written in ANY ORDER. They all come BEFORE your command; from
   your command on, every word is its own, flags included. Use -- if your own
   command's name starts with a dash.
 `
