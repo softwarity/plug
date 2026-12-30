@@ -113,7 +113,9 @@ whose receipt cannot be read does not keep the others from being put back, and
 a takeover that cannot undo itself leaves its receipt for the sweep. On Swarm
 the service a takeover parks is always one that shares a network with the
 agent. A reader pod stays for as long as it is read through, with the Role the
-manifest ships.
+manifest ships. An agent keeps running when nobody reads its log any more: a
+container runtime that lets go of the log for a moment no longer takes the
+agent with it at its next line, nor the sessions it holds.
 
 ### Less work per packet
 
@@ -145,6 +147,15 @@ A session whose connection drops comes back by itself and serves its names
 again. On Swarm, a name that replaces no deployed service now keeps its
 address through that, and through a restart of the agent, as it already did on
 Kubernetes: whoever cached the address keeps reaching the name.
+
+### A mounted volume is still there after a reconnect
+
+A volume mounted on your machine comes back with the session: after a network
+that dropped or an agent that restarted, plug asks for the share again and says
+so once it answers, `/data of geo: served again after reconnect`, and your
+command goes on reading and writing at the same place. On macOS and Linux the
+system's own client reconnects to it. On Windows the drive letter, or the link,
+is put back on the share, so the paths your command holds keep their meaning.
 
 ---
 
