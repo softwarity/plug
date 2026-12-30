@@ -2,6 +2,10 @@
 
 ## NEXT RELEASE
 
+---
+
+## 3.2.0
+
 ### Options: one way to write a value
 
 A short option takes its value as the next word (`-s web:80:3000`), a long one
