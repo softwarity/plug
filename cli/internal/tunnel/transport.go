@@ -807,6 +807,14 @@ func (t *Transport) ExecAll(cmd string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
+// execCeiling is the line past which an agent's verb is not slow, it is stuck.
+// The slowest one waits three minutes for a workload's pods to roll (a
+// stand-in on Kubernetes), and on a busy agent a verb waits its turn behind
+// others; ten minutes is past both. Without it a verb that never answered
+// held a session's start, or its end, for as long as the connection lived,
+// with nothing said.
+var execCeiling = 10 * time.Minute
+
 func (t *Transport) execRaw(cmd string) (string, error) {
 	if ce := t.closedBy.Load(); ce != nil {
 		return "", ce
@@ -818,12 +826,41 @@ func (t *Transport) execRaw(cmd string) (string, error) {
 			return "", err
 		}
 	}
-	s, err := cl.NewSession()
-	if err != nil {
-		return "", err
+	// Asked aside, so that the wait has an end (execCeiling). The session is
+	// closed either way: by this goroutine once the verb answered, by the
+	// timeout below when it did not, which is also what ends the goroutine.
+	type answer struct {
+		out []byte
+		err error
 	}
-	defer s.Close()
-	out, cerr := s.CombinedOutput(cmd)
+	var asked atomic.Pointer[ssh.Session]
+	done := make(chan answer, 1)
+	go func() {
+		s, err := cl.NewSession()
+		if err != nil {
+			done <- answer{nil, err}
+			return
+		}
+		asked.Store(s)
+		defer s.Close()
+		out, err := s.CombinedOutput(cmd)
+		done <- answer{out, err}
+	}()
+	late := time.NewTimer(execCeiling)
+	defer late.Stop()
+	var out []byte
+	var cerr error
+	select {
+	case a := <-done:
+		out, cerr = a.out, a.err
+	case <-late.C:
+		if s := asked.Load(); s != nil {
+			_ = s.Close()
+		}
+		// The verb alone: what follows it can be a credential.
+		verb, _, _ := strings.Cut(strings.TrimSpace(cmd), " ")
+		return "", fmt.Errorf("the agent did not answer %q within %s", verb, execCeiling)
+	}
 	// The agent answers its own errors as an "error: …" line and exits non-zero,
 	// so a non-empty answer IS the answer - cerr adds nothing. But an empty one
 	// with an error means the session died before the agent said anything (a
