@@ -91,6 +91,10 @@ is the same, and so is everything it does.
 - A core or an update written on a filesystem that refuses a file its mode is
   reported there, by name, where it used to surface later as "permission
   denied" on a binary plug had just installed.
+- The cache of cores trims itself. A version no session launched for thirty
+  days leaves when a new one is downloaded, and the launch that does it says so
+  in one line. `plug prune` remains the way to remove at once what no cluster
+  runs any more.
 
 ---
 
