@@ -853,6 +853,10 @@ func (s *mountSession) mountOne(spec mountSpec) error {
 		p.done("served for the container through " + t.local)
 		return nil
 	}
+	if err := orphanLetGo(spec.path); err != nil {
+		p.done("failed")
+		return fmt.Errorf("mounting %s of %s: %w", spec.volume, spec.name, err)
+	}
 	at, err := mountSMB(t, spec.path)
 	if err != nil {
 		p.done("failed")
@@ -1289,14 +1293,16 @@ func retireOrphanMount(path string) (was bool, err error) {
 	}
 	unmount := unmountOrphan // read here: the goroutine may outlive the call
 	if orphanUnmountWait <= 0 {
-		if !mountedAt(path) {
+		if !mountHeld(path) {
 			return false, nil
 		}
 		return true, unmount(path)
 	}
 	done := make(chan result, 1)
+	gone := make(chan struct{})
 	go func() {
-		if !mountedAt(path) {
+		defer close(gone)
+		if !mountHeld(path) {
 			done <- result{}
 			return
 		}
@@ -1306,6 +1312,38 @@ func retireOrphanMount(path string) (was bool, err error) {
 	case r := <-done:
 		return r.was, r.err
 	case <-time.After(orphanUnmountWait):
+		// Left to finish, and remembered: a mount asked for at this very path
+		// waits for it rather than for the system's refusal (orphanLetGo).
+		orphansPending.Store(filepath.Clean(path), gone)
 		return true, fmt.Errorf("its server is gone and the system is still giving up on it after %s", orphanUnmountWait)
+	}
+}
+
+// orphansPending are the dead sessions' mounts whose unmount outlived its
+// wait: the path, and what closes once the system has let go of it.
+var orphansPending sync.Map
+
+// orphanLastWait is what a mount still gives the system to let go of a dead
+// session's share at its path, once its helper is ready.
+var orphanLastWait = 3 * time.Second
+
+// orphanLetGo is asked just before a mount: is a dead session's share still
+// being let go of at this path? The unmount the sweep started goes on beside
+// the session, and the seconds a helper takes to start are often all it
+// needed. Mounting before it returns is refused by the system ("Resource
+// busy") with nothing to tell the developer why, so the mount waits for it a
+// moment more, and past that says what is in the way and what to do.
+func orphanLetGo(path string) error {
+	key := filepath.Clean(path)
+	v, pending := orphansPending.Load(key)
+	if !pending {
+		return nil
+	}
+	select {
+	case <-v.(chan struct{}):
+		orphansPending.Delete(key)
+		return nil
+	case <-time.After(orphanLastWait):
+		return fmt.Errorf("a previous session's share is still mounted at %s: its server is gone and the system has not let go of it yet. Run the command again in a moment, or plug doctor --fix", path)
 	}
 }
