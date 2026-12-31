@@ -390,6 +390,50 @@ jobs:
       # a wrong family or attempt there means six runners held to their TTL.
       - run: IDLE_SELFTEST=1 bash scripts/ci/idle-until-caller-done.sh
 
+  # What the vulnerability database knows about the code as it is built: the
+  # modules the two binaries link, and the standard library of the toolchain
+  # that builds them. govulncheck reports what the code CALLS, not what it
+  # merely imports, so a red here is a call to a function with a known flaw and
+  # the answer is an update: of the module, or of Go (this job runs on the same
+  # `stable` the tests do, and a patch release of Go is how its library is
+  # fixed). Every target the binaries are built for, since the CLI's three
+  # systems do not compile the same files.
+  #
+  # `image` needs it: nothing is published from a commit this job did not pass.
+  #
+  # The tool's version is written here and moved by hand. It is a module of
+  # neither binary, so nothing proposes its updates.
+  vuln:
+    name: Known vulnerabilities (govulncheck)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: true
+          # Two modules are read here, so both go.sums decide the key.
+          cache-dependency-path: |
+            cli/go.sum
+            agent/go.sum
+      - name: Warm the module cache (a flaky proxy must not fail a leg)
+        shell: bash
+        run: bash scripts/ci/go-mod-download.sh cli agent
+      - name: govulncheck, on every target the binaries are built for
+        shell: bash
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          for goos in linux darwin windows; do
+            echo "::group::cli, $goos"
+            ( cd cli && GOOS=$goos govulncheck ./... )
+            echo "::endgroup::"
+          done
+          echo "::group::agent, linux"
+          ( cd agent && GOOS=linux govulncheck ./... )
+          echo "::endgroup::"
+
   # The e2e clients, built ONCE for every leg.
   #
   # Measured on the Windows swarm leg: 493s of a 769s setup went into building
@@ -540,7 +584,7 @@ jobs:
     # markers those jobs wrote, which is the only record that cannot lie: without
     # it the image of 33f8c40 shipped with a red Windows selftest, past a comment
     # promising the opposite.
-    needs: [image-build, image-build-hosted, build, selftest, platforms, ci-shape, e2e-compose, e2e-k8s, e2e-swarm, e2e-arm64, okd, standin]
+    needs: [image-build, image-build-hosted, build, selftest, platforms, ci-shape, vuln, e2e-compose, e2e-k8s, e2e-swarm, e2e-arm64, okd, standin]
     if: success() && needs.platforms.outputs.verdict == 'pass' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 120
