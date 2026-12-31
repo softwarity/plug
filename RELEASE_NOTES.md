@@ -2,6 +2,10 @@
 
 ## NEXT RELEASE
 
+---
+
+## 3.2.1
+
 ### On Linux, the core that runs is a copy nothing else can rewrite
 
 When the cluster is at another version than your plug, plug runs that
