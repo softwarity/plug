@@ -94,7 +94,7 @@ plug rm staging          # remove a profile</app-code>
     <ul>
       <li><strong>Each cluster runs its own version.</strong> A cluster on 1.1 and one on 1.3 both work - no in-place replacement, no upgrade churn on the binary you installed.</li>
       <li><strong>Correct by construction.</strong> The CLI can never drift from the agent it talks to, because it literally runs the agent's version.</li>
-      <li><strong>Cheap.</strong> Cached binaries are a few MB each; the first connect to a new version pays one small download.</li>
+      <li><strong>Cheap.</strong> Cached binaries are around ten MB each; the first connect to a new version pays one small download, and a version no session launched for 30 days leaves the cache by itself.</li>
     </ul>
     <app-code lang="bash">plug version         # the launcher's own version
 plug versions        # launcher + every cached cluster version</app-code>

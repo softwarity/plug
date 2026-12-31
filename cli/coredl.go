@@ -85,6 +85,7 @@ func ensureVersion(v string, cfg config) (*os.File, error) {
 				return nil, serr
 			}
 			own()
+			markCoreUsed(dir)
 			ensureWintunBeside(bin, cfg)
 			return privateCore(f, want, v)
 		case errors.Is(herr, errCoreDigest):
@@ -144,6 +145,10 @@ func ensureVersion(v string, cfg config) (*os.File, error) {
 		return nil, err
 	}
 	own()
+	// The store just grew by this core, so this is when it is trimmed: what no
+	// session has launched for thirty days leaves (see coreused.go).
+	markCoreUsed(dir)
+	pruneUnusedCores(v)
 	ensureWintunBeside(bin, cfg)
 	// Verified again, through a descriptor this time: the bytes were checked in
 	// memory before the write, but what gets RUN is what is on disk now.

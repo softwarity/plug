@@ -11,7 +11,9 @@ import (
 
 // cmdPrune implements `plug prune`: delete every cached core no cluster runs
 // any more. The cache under ~/.plug/versions grows one directory per version
-// ever met - releases and dev builds alike - and nothing ever shrank it.
+// ever met - releases and dev builds alike. What no session has launched for
+// thirty days leaves by itself when a new core arrives (coreused.go); this is
+// the exact and immediate form of it.
 //
 // What is "in use" is the AGENTS' answer, not a guess from mtimes: each
 // profile's agent is asked which version it runs, and those versions stay.

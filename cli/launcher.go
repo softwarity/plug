@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -115,6 +116,10 @@ func launcherRun(args []string) {
 		return
 	}
 	info("using cluster version v%s", shortVersion(remote))
+	// This process waits for the core until the session ends: it keeps the core
+	// dated as in use meanwhile, so that a session older than thirty days does
+	// not see its own file trimmed from under it.
+	defer keepCoreMarked(filepath.Join(versionsDir(), remote))()
 	// Linux: file capabilities do not survive exec'ing the downloaded core, so
 	// they are re-raised as AMBIENT ones, which do. Both halves of that -
 	// capset() and PR_CAP_AMBIENT_RAISE - apply to the calling THREAD, not the

@@ -156,8 +156,9 @@ plug [-p profile] -c psql -h postgres                     # a pure client: DB to
       <tr>
         <td><code>plug prune</code></td>
         <td>
-          delete the cached cores no cluster runs any more: each profile's agent is asked which
-          version it runs, and those stay
+          delete at once the cached cores no cluster runs any more: each profile's agent is asked
+          which version it runs, and those stay. Without it the cache still trims itself: a core no
+          session launched for 30 days leaves when a new one is downloaded
         </td>
         <td><a routerLink="/profiles">Versions</a></td>
       </tr>
