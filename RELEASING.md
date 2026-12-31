@@ -13,11 +13,13 @@ approves it, in the run's page (Review deployments) or from a terminal:
 ```bash
 gh run list -R softwarity/plug --branch main --status waiting
 gh api -X POST repos/softwarity/plug/actions/runs/<run-id>/pending_deployments \
-  -f 'environment_ids[]=<env-id>' -f state=approved -f comment=minor
+  -F 'environment_ids[]=<env-id>' -f state=approved -f comment=minor
 ```
 
 `<env-id>` is the `release` environment's id:
 `gh api repos/softwarity/plug/environments --jq '.environments[] | select(.name=="release") | .id'`.
+It goes with `-F`, which sends it as a number: with `-f` the API answers that it
+is not an integer and approves nothing.
 The job takes about ten minutes, and its summary names the images and the tag.
 
 The bump rides in the approval's comment: empty is a patch, `minor` or `major`
