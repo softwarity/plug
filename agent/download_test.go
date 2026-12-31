@@ -214,12 +214,19 @@ func TestDownloadSaysTheKeySentenceAsTheScriptDid(t *testing.T) {
 	}
 }
 
-// withoutSignatures takes out of an installer the one thing the script never
+// withoutSignatures takes out of an installer the two things the script never
 // emitted: the sig_<os>_<arch> line after each binary, which the installer
-// checks before granting privilege. Everything around it is still held to the
-// script byte for byte; TestTheInstallerCarriesEachSignature holds the lines.
+// checks before granting privilege, and the unix installer's first command
+// (blockReader), which hands a piped installer to a shell that reads in blocks.
+// Everything around them is still held to the script byte for byte;
+// TestTheInstallerCarriesEachSignature holds the lines, and the reader is held
+// where it stands by the prefixes asserted below and run by
+// TestTheInstallerIsHandedToAShellThatReadsItInBlocks.
 func withoutSignatures(a downloadAnswer) downloadAnswer {
 	a.stdout = signatureLineRe.ReplaceAllString(a.stdout, "")
+	if rest, found := strings.CutPrefix(a.stdout, "#!/bin/sh\n"+blockReader+"\n"); found {
+		a.stdout = "#!/bin/sh\n" + rest
+	}
 	return a
 }
 
@@ -294,7 +301,7 @@ func TestTheInstallerCarriesTheBinariesWhole(t *testing.T) {
 			t.Fatalf("emit_%s decodes to %d bytes that are not plug-%s (%d)", fn, len(raw), file, len(served))
 		}
 	}
-	if !strings.HasPrefix(got.stdout, "#!/bin/sh\n_name=\n_keyhint=''\n_hosted=\n#!/bin/sh\nset -e\n") {
+	if !strings.HasPrefix(got.stdout, "#!/bin/sh\n"+blockReader+"\n_name=\n_keyhint=''\n_hosted=\n#!/bin/sh\nset -e\n") {
 		t.Fatalf("the installer starts %q", got.stdout[:60])
 	}
 	if strings.Contains(got.stdout, binariesMarker) {
@@ -383,7 +390,7 @@ func TestTheInstallerKnowsTheAgentAdmitsByApproval(t *testing.T) {
 	}
 	t.Setenv(admissionEnv, "invite")
 	got := runDownload("install demo", "", dir)
-	if !strings.HasPrefix(got.stdout, "#!/bin/sh\n_name=demo\n_keyhint=''\n_hosted=\n_admission=invite\n#!/bin/sh\n") {
+	if !strings.HasPrefix(got.stdout, "#!/bin/sh\n"+blockReader+"\n_name=demo\n_keyhint=''\n_hosted=\n_admission=invite\n#!/bin/sh\n") {
 		t.Fatalf("an invite agent's installer starts:\n%.120s", got.stdout)
 	}
 	if !strings.Contains(got.stdout, `"$dest/plug" -p "$_pname" requests </dev/null`) {

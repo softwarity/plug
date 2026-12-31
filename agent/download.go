@@ -56,6 +56,20 @@ var unixInstaller string
 
 const binariesMarker = "# @@ the emit_<os>_<arch> functions, one per binary, go here @@\n"
 
+// blockReader is the unix installer's first command. A shell given its script
+// on a pipe must not read past the command it runs, and bash holds to that by
+// reading one byte at a time: the 73 MB of the four binaries took it 25 s on a
+// Mac, where sh is bash, before the installer's first line did anything. dash
+// reads the same pipe in blocks, in half a second. So a bash that reads the
+// installer from its standard input hands the rest of it to dash, where there
+// is one, with the arguments it was given. The variables come after this line,
+// and are dash's to set.
+//
+// Not a bash that runs the installer from a FILE: it reads a file in blocks
+// already, and its standard input is not the installer. BASH_SOURCE names the
+// file then, and is empty on a pipe.
+const blockReader = `[ -z "${BASH_VERSION:-}" ] || [ -n "${BASH_SOURCE:-}" ] || [ ! -x /bin/dash ] || exec /bin/dash -s -- "$@"`
+
 // The binaries `install` embeds, in the order the installer lists them.
 var unixBinaries = []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"}
 
@@ -127,7 +141,7 @@ func serveDownload(original, keyInstruction, dir string, stdout, stderr io.Write
 	// developer's side to pick one, so the command stays a bare
 	// `ssh get@host install | sh`. The second word is the profile to save.
 	case "install":
-		vars, ok := installVars("#!/bin/sh", arg, keyInstruction, dir, stderr)
+		vars, ok := installVars("#!/bin/sh\n"+blockReader, arg, keyInstruction, dir, stderr)
 		if !ok {
 			return 1
 		}
