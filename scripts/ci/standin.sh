@@ -508,11 +508,26 @@ argo_install() {
   # public.ecr.aws refused redis twice in two days, and the stand-in job with
   # it ("ImagePullBackOff", argocd-redis). Here a pull is tried three times.
   # Not dex: it is scaled to nothing just below.
-  local img try
+  # And where the registry itself refuses, the same image under its other
+  # names: public.ecr.aws/docker/library is a copy of Docker Hub's official
+  # images, and it answered "toomanyrequests: Rate exceeded" three times in a
+  # row to the runner, where mirror.gcr.io and Docker Hub served the same
+  # digest. What a refusal said is kept for the message.
+  local img try lib said
   for img in $(grep -oE '^ +image: +[^ ]+' "$WORK/argo.yaml" | awk '{print $2}' | sort -u | grep -v /dex:); do
     for try in 1 2 3; do
-      docker pull -q --platform "$PLATFORM" "$img" >/dev/null 2>&1 && break
-      [ "$try" != 3 ] || die "argocd: $img could not be pulled, three times"
+      said=$(docker pull -q --platform "$PLATFORM" "$img" 2>&1 >/dev/null) && break
+      case "$img" in
+        public.ecr.aws/docker/library/*)
+          lib=${img#public.ecr.aws/docker/library/}
+          if docker pull -q --platform "$PLATFORM" "mirror.gcr.io/library/$lib" >/dev/null 2>&1; then
+            docker tag "mirror.gcr.io/library/$lib" "$img" && break
+          fi
+          if docker pull -q --platform "$PLATFORM" "$lib" >/dev/null 2>&1; then
+            docker tag "$lib" "$img" && break
+          fi ;;
+      esac
+      [ "$try" != 3 ] || die "argocd: $img could not be pulled, three times, nor under its other names: $(printf '%s' "$said" | tail -1 | cut -c1-160)"
       sleep 15
     done
     kind_load "$img"
