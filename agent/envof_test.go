@@ -81,10 +81,29 @@ func TestFormatEnvReplyNULCarriesNewlines(t *testing.T) {
 		t.Fatalf("PEM record altered: %q", got)
 	}
 
-	// Legacy: newline-separated, notes first. The PEM's newlines are now
-	// indistinguishable from separators - the limitation the NUL form removes.
+	// Legacy: newline-separated, notes first, and one line a record. A value
+	// that runs over several lines stops at its first: the lines after it would
+	// be read as variables of their own by the plug this form is kept for.
 	nl := formatEnvReply(entries, notes, false)
-	if nl != "# a note\nPGPASSWORD=s3cret\nCA="+pemVal {
+	if nl != "# a note\nPGPASSWORD=s3cret\nCA=-----BEGIN-----" {
 		t.Fatalf("legacy frame: %q", nl)
+	}
+}
+
+// What a line break inside a value could become in the newline form: a variable
+// the workload never had, or a note. Neither crosses.
+func TestTheLegacyAnswerIsOneLineAVariable(t *testing.T) {
+	entries := []string{
+		"TLS_KEY=-----BEGIN-----\nMIIB\nLD_AUDIT=/tmp/x.so\n# not a note\n-----END-----",
+		"PORT=8080",
+		"BANNER=hello\r\nPATH=/tmp",
+	}
+	got := formatEnvReply(entries, []string{"a note\nEXTRA=1"}, false)
+	want := "# a note\nTLS_KEY=-----BEGIN-----\nPORT=8080\nBANNER=hello"
+	if got != want {
+		t.Fatalf("legacy frame:\n got %q\nwant %q", got, want)
+	}
+	if lines := strings.Split(got, "\n"); len(lines) != 1+len(entries) {
+		t.Errorf("%d lines for a note and %d variables", len(lines), len(entries))
 	}
 }

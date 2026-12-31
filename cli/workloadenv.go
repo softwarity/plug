@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/softwarity/plug/cli/internal/tun"
@@ -137,6 +138,17 @@ type envExecer interface {
 // workloadEnvReply is what the agent answered for one env-of: the KEY=VALUE
 // lines and the "# " notes, already split, or agentErr when the agent could
 // answer but refused ("error: …", e.g. a right it lacks).
+// legacyEnvName is what a variable's name looks like in the newline form of an
+// old agent's answer, where it is all that tells a variable from the rest of a
+// value that ran over several lines.
+var legacyEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
+
+// legacyEnvLine reports whether a line of that form starts a variable.
+func legacyEnvLine(line string) bool {
+	k, _, ok := strings.Cut(line, "=")
+	return ok && legacyEnvName.MatchString(k)
+}
+
 type workloadEnvReply struct {
 	vars     []string
 	notes    []string
@@ -170,6 +182,10 @@ func readWorkloadEnv(tr envExecer, name string) (workloadEnvReply, error) {
 		case rec == "":
 		case strings.HasPrefix(rec, "# "):
 			r.notes = append(r.notes, strings.TrimPrefix(rec, "# "))
+		case sep == "\n" && !legacyEnvLine(rec):
+			// The rest of a value an old agent did not cut at its first line
+			// break (a PEM, a config blob): it is not a variable, and read as
+			// one it gave the command variables the workload never had.
 		default:
 			r.vars = append(r.vars, rec)
 		}

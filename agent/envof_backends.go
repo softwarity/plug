@@ -64,11 +64,25 @@ func formatEnvReply(entries, notes []string, nul bool) string {
 		recs = append(recs, entries...)
 		return strings.Join(recs, "\x00")
 	}
+	// One line a record, and that is the whole grammar a plug from before
+	// env-ofz reads: what follows a line break inside a value would be read as
+	// a variable of its own, or as a note. So each record stops at its first.
+	firstLine := func(s string) string {
+		if i := strings.IndexAny(s, "\r\n"); i >= 0 {
+			return s[:i]
+		}
+		return s
+	}
 	var b strings.Builder
 	for _, n := range notes {
-		b.WriteString("# " + n + "\n")
+		b.WriteString("# " + firstLine(n) + "\n")
 	}
-	b.WriteString(strings.Join(entries, "\n"))
+	for i, e := range entries {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(firstLine(e))
+	}
 	return b.String()
 }
 

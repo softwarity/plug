@@ -88,3 +88,31 @@ func TestReadWorkloadEnvSurfacesAgentError(t *testing.T) {
 		t.Fatalf("a real error is not the unknown-verb fallback; must not retry: %v", f.asked)
 	}
 }
+
+// An agent from before the newline form was held to one line a variable lets a
+// value run over several. What follows the first is not a variable: a line of
+// a certificate, of a key, of a configuration. It is left out, where it used
+// to reach the command as variables the workload never had.
+func TestReadWorkloadEnvLeavesOutTheRestOfAValueAnOldAgentDidNotCut(t *testing.T) {
+	f := &fakeExec{replies: map[string]string{
+		"env-of svc": strings.Join([]string{
+			"# note",
+			"A=1",
+			"CA=-----BEGIN CERTIFICATE-----",
+			"MIIDwzCCAqug+AwIBAgIUby/x",
+			"-----END CERTIFICATE-----",
+			"key with a space=1",
+			"=no name",
+			"my.setting-2=kept",
+			"B=2",
+		}, "\n"),
+	}}
+	r, err := readWorkloadEnv(f, "svc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"A=1", "CA=-----BEGIN CERTIFICATE-----", "my.setting-2=kept", "B=2"}
+	if !reflect.DeepEqual(r.vars, want) || !reflect.DeepEqual(r.notes, []string{"note"}) {
+		t.Fatalf("vars %q notes %q, want %q", r.vars, r.notes, want)
+	}
+}
