@@ -77,9 +77,10 @@ is the same, and so is everything it does.
   helper starts, then mounts. If the system still holds it, the session says
   what is in the way and what to do, where it used to end on "Resource busy".
 - On Windows, the directory the plug service runs from is writable by
-  administrators and SYSTEM alone, whatever had been granted there before, and
-  the service puts that back at each start: an installation made by an older
-  plug is covered with nothing to run.
+  administrators and SYSTEM alone, whatever had been granted there before.
+  `plug update` puts that back when it replaces the binary, and so does
+  installing again: an installation made by an older plug is covered by its
+  next update.
 - A variable whose value runs over several lines (a certificate, a key) reaches
   an older plug, which reads the answer line by line, as one variable cut at
   its first line, and never as several.
