@@ -51,6 +51,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1481,7 +1482,16 @@ func nameOwners(name string, nets []string) ([]owner, error) {
 			Networks map[string]struct{} `json:"Networks"`
 		} `json:"NetworkSettings"`
 	}
-	if _, err := dockerAPI("GET", "/containers/json", nil, &list); err != nil {
+	// Only the containers on a network the agent is on can hold the name, and
+	// the engine is asked for those alone: on a host that runs a few hundred
+	// containers the whole list is megabytes to decode in a verb that lives
+	// within the agent's memory, for a name that at most a handful can answer.
+	// The check below stays: the filter narrows what is read, it decides nothing.
+	if len(nets) == 0 {
+		return nil, nil
+	}
+	on := slices.Sorted(slices.Values(nets))
+	if _, err := dockerAPI("GET", "/containers/json?filters="+dockerFilters(map[string][]string{"network": on}), nil, &list); err != nil {
 		return nil, err
 	}
 	var owners []owner

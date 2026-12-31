@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -236,6 +237,10 @@ func (fe *fakeEngine) listContainers(w http.ResponseWriter, q url.Values) {
 	out := []map[string]any{}
 	for _, c := range fe.sortedContainers() {
 		if !all && !c.Running || !labelsMatch(c.Labels, f["label"]) {
+			continue
+		}
+		// The engine's network filter: any of the names asked for, whole.
+		if want := f["network"]; len(want) > 0 && !slices.ContainsFunc(want, func(n string) bool { return c.Networks[n] != nil }) {
 			continue
 		}
 		nets := map[string]any{}

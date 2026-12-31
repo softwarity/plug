@@ -543,7 +543,10 @@ func swarmStandins() ([]swarmStandinHeld, error) {
 		ID   string         `json:"ID"`
 		Spec map[string]any `json:"Spec"`
 	}
-	if _, err := dockerAPI("GET", "/services", nil, &list); err != nil {
+	// A stand-in's receipt is a label of its service, so the manager is asked
+	// for the services that carry it: the whole spec of each is decoded here,
+	// and a Swarm's every service was a lot to read for the few a session holds.
+	if _, err := dockerAPI("GET", "/services?filters="+dockerFilters(map[string][]string{"label": {standinAnn}}), nil, &list); err != nil {
 		return nil, err
 	}
 	var out []swarmStandinHeld
