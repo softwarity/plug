@@ -283,14 +283,15 @@ func TestTheConnectionPastTheCeilingIsToldWhy(t *testing.T) {
 		t.Error("the connection past the ceiling was left open")
 	}
 
-	// The download account reads the reason where it opens its session.
+	// The anonymous account is counted apart: with every place of the tunnel
+	// account taken, a download still gets in.
 	get, err := dial(t, g.addr, downloadUser)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer get.Close()
-	if _, err := get.NewSession(); err == nil || !strings.Contains(err.Error(), "already holds 3 connections") {
-		t.Errorf("a download past the ceiling: %v", err)
+	if r := askVerb(get); r.err != nil || r.out != "got" {
+		t.Errorf("a download while the tunnel account is full: %q, %v", r.out, r.err)
 	}
 
 	// Nothing already open was touched, and a place freed is a place to take.
@@ -318,5 +319,106 @@ func TestTheConnectionPastTheCeilingIsToldWhy(t *testing.T) {
 			t.Fatalf("no connection accepted once a place was free: %v", r.err)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// The anonymous account lets anybody in. Its connections have a ceiling of
+// their own, so that they are never the ones that turn a member away, and the
+// one past it reads why where it opens its session.
+func TestDownloadConnectionsNeverTakeAMembersPlace(t *testing.T) {
+	g := startGated(t, func(s *sshServer) { s.maxConns, s.maxGetAll = 2, 2 })
+	g.open()
+	for range 2 {
+		get, err := dial(t, g.addr, downloadUser)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer get.Close()
+		if r := askVerb(get); r.err != nil || r.out != "got" {
+			t.Fatalf("a download under its ceiling: %q, %v", r.out, r.err)
+		}
+	}
+	past, err := dial(t, g.addr, downloadUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer past.Close()
+	if _, err := past.NewSession(); err == nil || !strings.Contains(err.Error(), "already holds 2 connections") {
+		t.Errorf("a download past its ceiling: %v", err)
+	}
+	// Every download place is taken, and a member gets in all the same.
+	member, why := connect(t, g.addr, g.key, "")
+	if why != "" {
+		t.Fatal(why)
+	}
+	defer member.cl.Close()
+	if r := askVerb(member.cl); r.err != nil || r.out != "done" {
+		t.Errorf("a member while the download account is full: %q, %v", r.out, r.err)
+	}
+}
+
+// What a download connection may hold is a place for the time of a download.
+// One with nothing open is closed after the grace, a session that asks nothing
+// is closed after the same grace, and a download that takes longer than the
+// grace is left to finish.
+func TestADownloadConnectionThatDoesNothingIsClosed(t *testing.T) {
+	const grace = 400 * time.Millisecond
+	g := startGated(t, func(s *sshServer) {
+		s.getIdle = grace
+		tunnel := s.execFor
+		s.execFor = func(user string) []string {
+			if user == downloadUser {
+				return []string{"/bin/sh", "-c", "sleep 1; printf got"}
+			}
+			return tunnel(user)
+		}
+	})
+	closedWithin := func(what string, cl *ssh.Client, d time.Duration) {
+		t.Helper()
+		gone := make(chan struct{})
+		go func() { _ = cl.Wait(); close(gone) }()
+		select {
+		case <-gone:
+		case <-time.After(d):
+			t.Errorf("%s: still open after %s, the grace is %s", what, d, grace)
+		}
+	}
+
+	idle, err := dial(t, g.addr, downloadUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idle.Close()
+	closedWithin("a download connection with nothing open", idle, 10*grace)
+
+	silent, err := dial(t, g.addr, downloadUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	if _, err := silent.NewSession(); err != nil {
+		t.Fatal(err)
+	}
+	closedWithin("a download connection whose session asks nothing", silent, 20*grace)
+
+	busy, err := dial(t, g.addr, downloadUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	if r := askVerb(busy); r.err != nil || r.out != "got" {
+		t.Errorf("a download longer than the grace was cut: %q, %v", r.out, r.err)
+	}
+
+	// The tunnel account is not on that clock: a member's connection may sit.
+	member, why := connect(t, g.addr, g.key, "")
+	if why != "" {
+		t.Fatal(why)
+	}
+	defer member.cl.Close()
+	time.Sleep(3 * grace)
+	g.open()
+	if r := askVerb(member.cl); r.err != nil || r.out != "done" {
+		t.Errorf("a member's connection that sat idle: %q, %v", r.out, r.err)
 	}
 }

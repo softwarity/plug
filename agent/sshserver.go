@@ -123,8 +123,12 @@ type sshServer struct {
 	verbOnce     sync.Once
 	verbSlots    chan struct{}
 	verbsWaiting atomic.Int32
-	// Connections holding one of the maxConnections slots.
-	liveConns atomic.Int32
+	// Connections holding one of the maxConnections slots, and the anonymous
+	// account's, counted apart (maxDownloadConnections).
+	liveConns, liveGetConns atomic.Int32
+	// maxDownloadConnections and getIdleGrace, each 0 for its default.
+	maxGetAll int
+	getIdle   time.Duration
 
 	// `get` connections holding one of the maxGetConnections slots. Counted
 	// here, across connections; sessions are counted per connection.
@@ -412,8 +416,14 @@ const (
 // channel, so the line is bounded too; past it a verb is refused with "retry
 // shortly", at a depth only a loop reaches.
 //
-// maxConnections is connections past the handshake, both accounts, across the
-// agent. An idle one is some 45 KiB here (83 measured for the client and the
+// maxConnections is the tunnel account's connections past the handshake, across
+// the agent, and maxDownloadConnections the anonymous account's. Two counts and
+// not one: the anonymous account lets anybody in, and on a shared count the
+// connections of nobody in particular would be the ones that turn a member
+// away. A download connection is also closed once it has gone getIdleGrace
+// with nothing open on it, and a session it opens must say what it wants
+// within the same grace: what it may hold is a place for the time of a
+// download. An idle connection is some 45 KiB here (83 measured for the client and the
 // server together, three hundred of them): a thousand that say nothing would be
 // a third of the allowance. Five hundred is sessions by the hundred on one
 // agent; the connection past it is told why and closed, and nothing already
@@ -425,6 +435,9 @@ const (
 	maxVerbs          = 16
 	maxVerbsWaiting   = 256
 	maxConnections    = 512
+	// Twice the 64 that may hold sessions: the others wait for a slot, or leave.
+	maxDownloadConnections = 128
+	getIdleGrace           = 60 * time.Second
 )
 
 func (s *sshServer) forwardCeiling() int {
@@ -462,11 +475,24 @@ func (s *sshServer) verbWaitCeiling() int {
 	return maxVerbsWaiting
 }
 
-func (s *sshServer) connCeiling() int {
-	if s.maxConns > 0 {
+// connCeiling is the ceiling of an account's connections.
+func (s *sshServer) connCeiling(user string) int {
+	switch {
+	case user == downloadUser && s.maxGetAll > 0:
+		return s.maxGetAll
+	case user == downloadUser:
+		return maxDownloadConnections
+	case s.maxConns > 0:
 		return s.maxConns
 	}
 	return maxConnections
+}
+
+func (s *sshServer) downloadIdleGrace() time.Duration {
+	if s.getIdle > 0 {
+		return s.getIdle
+	}
+	return getIdleGrace
 }
 
 // errVerbClientLeft is a verb whose client left while it waited for its turn.
@@ -498,15 +524,20 @@ func (s *sshServer) takeVerbSlot(left <-chan struct{}, from net.Addr) (func(), e
 	}
 }
 
-// takeConnSlot claims one of the connection slots, or says there is none.
-func (s *sshServer) takeConnSlot() bool {
+// takeConnSlot claims one of an account's connection slots and returns what
+// gives it back, or nil when there is none.
+func (s *sshServer) takeConnSlot(user string) func() {
+	count := &s.liveConns
+	if user == downloadUser {
+		count = &s.liveGetConns
+	}
 	for {
-		n := s.liveConns.Load()
-		if int(n) >= s.connCeiling() {
-			return false
+		n := count.Load()
+		if int(n) >= s.connCeiling(user) {
+			return nil
 		}
-		if s.liveConns.CompareAndSwap(n, n+1) {
-			return true
+		if count.CompareAndSwap(n, n+1) {
+			return func() { count.Add(-1) }
 		}
 	}
 }
@@ -635,10 +666,12 @@ func (s *sshServer) handle(nc net.Conn, releaseSlot func()) {
 	// open a session, and it reads the reason there. It is turned away before
 	// it counts for anything: a refused connection that held a place while it
 	// was shown out would keep the next one out in its turn.
-	if !s.takeConnSlot() {
-		why := fmt.Sprintf("this agent already holds %d connections, the most it takes: retry shortly", s.connCeiling())
-		s.note("ssh: %d connections already open, refusing %s", s.connCeiling(), conn.RemoteAddr())
-		if conn.Permissions.Extensions["user"] == tunnelUser {
+	account := conn.Permissions.Extensions["user"]
+	freeSlot := s.takeConnSlot(account)
+	if freeSlot == nil {
+		why := fmt.Sprintf("this agent already holds %d connections, the most it takes: retry shortly", s.connCeiling(account))
+		s.note("ssh: %d connections of the %s account already open, refusing %s", s.connCeiling(account), account, conn.RemoteAddr())
+		if account == tunnelUser {
 			s.tellClosed(conn, why)
 			return
 		}
@@ -651,7 +684,7 @@ func (s *sshServer) handle(nc net.Conn, releaseSlot func()) {
 		}
 		return
 	}
-	defer s.liveConns.Add(-1)
+	defer freeSlot()
 	// Closed when this connection is over, for what must not outlive it.
 	gone := make(chan struct{})
 	defer close(gone)
@@ -741,6 +774,31 @@ func (s *sshServer) handle(nc net.Conn, releaseSlot func()) {
 			s.getConns.Add(-1)
 		}
 	}()
+	// A download connection with nothing open on it is of no use to anybody,
+	// and it holds a place: it is closed once it has stayed so for the grace.
+	if user == downloadUser {
+		go func() {
+			defer s.absorb("idle download connection", nil)()
+			grace := s.downloadIdleGrace()
+			tick := time.NewTicker(grace / 4)
+			defer tick.Stop()
+			idleSince := time.Now()
+			for {
+				select {
+				case <-gone:
+					return
+				case now := <-tick.C:
+					if sessions.Load() > 0 {
+						idleSince = now
+					} else if now.Sub(idleSince) >= grace {
+						s.note("ssh: the download connection from %s has had nothing open for %s, closing it", conn.RemoteAddr(), grace)
+						_ = conn.Close()
+						return
+					}
+				}
+			}
+		}()
+	}
 
 	for nch := range chans {
 		switch nch.ChannelType() {
@@ -1079,7 +1137,26 @@ func (s *sshServer) session(nch ssh.NewChannel, user, who string, fwd *forwardSe
 	}
 	defer ch.Close()
 
-	for req := range reqs {
+	// The anonymous account's session says what it wants within the grace, or
+	// it is closed: an open channel that asks nothing held a download slot for
+	// as long as its owner liked.
+	var sayBy <-chan time.Time
+	if user == downloadUser {
+		t := time.NewTimer(s.downloadIdleGrace())
+		defer t.Stop()
+		sayBy = t.C
+	}
+	for {
+		var req *ssh.Request
+		select {
+		case r, open := <-reqs:
+			if !open {
+				return
+			}
+			req = r
+		case <-sayBy:
+			return
+		}
 		switch req.Type {
 		case "exec":
 			var payload struct{ Command string }
