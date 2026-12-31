@@ -69,20 +69,6 @@ func (s *plugService) Execute(_ []string, r <-chan svc.ChangeRequest, changes ch
 	reconcileOnce(ct, tunnels) // open the starting cluster's tunnel before RUNNING
 	changes <- svc.Status{State: svc.Running, Accepts: accepts}
 	info("service: global datapath up (multicluster), %d cluster(s)", len(tunnels))
-	// The directory this binary runs from, put back under lock at each start.
-	// The lock is made when the service is created, so an installation from
-	// before it was complete kept what its owner could still write there; the
-	// service is SYSTEM and closes that itself, with nobody asked to run
-	// anything. Beside the start, which does not wait for it.
-	go func() {
-		exe, err := os.Executable()
-		if err != nil {
-			return
-		}
-		if owner, perms := lockServiceDir(filepath.Dir(exe)); owner != nil || perms != nil {
-			info("service: %s could not be put back under lock (owner: %v, permissions: %v)", filepath.Dir(exe), owner, perms)
-		}
-	}()
 
 	stop := make(chan struct{})
 	reconciled := reconcileLoop(ct, tunnels, stop)
@@ -294,6 +280,30 @@ func lockServiceDir(dir string) (owner, perms error) {
 		"/grant:r", "*S-1-5-18:(OI)(CI)F",
 		"/grant:r", "*S-1-5-11:(OI)(CI)RX",
 	)
+}
+
+// relockServiceDir puts the directory of a launcher that was just replaced back
+// under lock, when a service runs from it. The lock is made when the service is
+// created, so an installation from before it was complete kept what its owner
+// could still write there; `plug update` is where such an installation becomes
+// a current one, and it runs elevated on Windows (the directory is
+// administrators' to write): the moment to close it, once, with nothing asked.
+// Not at each start of the service: three programs started by a service, every
+// time a session wakes it, is a cost nobody measured.
+func relockServiceDir(exe string) {
+	m, err := mgr.Connect()
+	if err != nil {
+		return
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(tun.ServiceName)
+	if err != nil {
+		return // no service runs from there: the directory is its owner's
+	}
+	s.Close()
+	if owner, perms := lockServiceDir(filepath.Dir(exe)); owner != nil || perms != nil {
+		info("warning: %s could not be put back under lock (owner: %v, permissions: %v)", filepath.Dir(exe), owner, perms)
+	}
 }
 
 // removeService deletes the SCM service (`plug remove-service`, elevated).

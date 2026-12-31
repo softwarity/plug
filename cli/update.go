@@ -481,6 +481,9 @@ func updateLauncher(cfg config, remote string) error {
 		if err := refreshWintun(cfg, filepath.Dir(self)); err != nil {
 			info("wintun.dll was not refreshed (the one already installed stays): %v", err)
 		}
+		// And the directory, with what was just written in it, back under lock
+		// when a service runs from it (relockServiceDir).
+		relockServiceDir(self)
 	}
 	// Granted inside replaceBinary, on the new file before it is moved into place.
 	// Doing it here, on the target path after the rename, was the window this
