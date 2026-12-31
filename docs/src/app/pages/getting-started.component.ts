@@ -97,7 +97,7 @@ ssh -n -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null get&#
   | bash -s -- $cluster 2222</app-code>
     } @else {
       <p>A single <code>sudo</code>, inside the installer:</p>
-      <app-code lang="bash"># the agent regenerates its host key each start (not a secret here) - skip the check
+      <app-code lang="bash"># the agent makes its own host key on first start (not a secret here) - skip the check
 ssh -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null get&#64;&lt;cluster-host&gt; install | sh</app-code>
     }
     <p>

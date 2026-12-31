@@ -918,9 +918,9 @@ jobs:
           git config user.name "${SLUG}[bot]"
           git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
       # Both architectures in one build: the Dockerfile's build stage runs on
-      # the build platform (a Go cross-compile), so only the final stage's apk
-      # runs under QEMU. Same build-args as _docker.yml's "Resolve version"
-      # would pass for a tagged commit: the version, no GIT_REV.
+      # the build platform (a Go cross-compile) and its final stage has no RUN,
+      # so nothing runs under QEMU. Same build-args as _docker.yml's "Resolve
+      # version" would pass for a tagged commit: the version, no GIT_REV.
       #
       # Pushed BY DIGEST, with no name: nobody can pull what has no tag, so
       # until the version commit and its tag are on main (below) this release

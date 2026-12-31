@@ -138,7 +138,7 @@ import { MatIconModule } from '@angular/material/icon';
     </div>
     </app-pausable>
     <p class="cap">
-      One SSH tunnel carries both directions: your process reaches the cluster by name, and the
+      SSH carries both directions: your process reaches the cluster by name, and the
       cluster reaches your process by the name you serve with <code>-s</code>. Already deployed?
       plug <strong>stops</strong> the in-cluster <code>service1</code> for the session - your
       process takes its place, down to its logs, and it is restored when the session ends.

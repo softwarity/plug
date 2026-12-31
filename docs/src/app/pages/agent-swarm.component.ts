@@ -10,11 +10,12 @@ import { FileComponent } from '../file/file.component';
     <h2>Docker, Compose and Swarm</h2>
 
     <p>
-      The agent is deliberately boring: a small image holding one static Go binary and no shell at
-      all, an SSH server with nothing behind it to reach. By default it needs no data volume and no
-      configuration: the state it keeps, its host key, lives in the container. Its only job is to
-      <em>be inside</em> the overlay networks and dial services on the CLI's behalf
-      (<code>direct-tcpip</code>). The
+      The agent is deliberately boring: a small image holding one static Go binary, the binaries
+      it serves and no shell at all, an SSH server with nothing behind it to reach. By default it
+      needs no data volume and no configuration: the state it keeps, its host key, lives in the
+      container. Its job is to <em>be inside</em> the overlay networks and act there on the CLI's
+      behalf: it dials services (<code>direct-tcpip</code>), and for a session that serves a name
+      it creates the name, stops the service deployed under it and mounts its volumes. The
       same image runs on <a routerLink="/kubernetes">Kubernetes</a> too.
     </p>
 

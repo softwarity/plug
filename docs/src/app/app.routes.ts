@@ -53,7 +53,7 @@ export const routes: Routes = [
   {
     path: 'how-it-works',
     title: 'plug - How it works',
-    data: { description: 'How plug works: one SSH connection carries both directions, a deployed service is parked for the session, its volumes are mounted live, and the session cleans up after itself.' },
+    data: { description: 'How plug works: SSH carries both directions, a deployed service is parked for the session, its volumes are mounted live, and the session cleans up after itself.' },
     loadComponent: () => import('./pages/how-it-works.component').then((m) => m.HowItWorksComponent),
   },
   {

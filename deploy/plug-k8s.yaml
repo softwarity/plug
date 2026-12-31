@@ -12,7 +12,7 @@
 #
 # How the data path works (for context): the `plug` CLI captures the child
 # process's cluster traffic at the IP layer with a userspace TUN (gVisor
-# netstack), then splices each flow - by name - through a single SSH tunnel to
+# netstack), then splices each flow - by name - through an SSH tunnel to
 # this agent, which does the actual name resolution and dialing from inside the
 # cluster. There is no SOCKS proxy: the agent is its own SSH server (over
 # golang.org/x/crypto/ssh, no sshd) together with the code behind its verbs,

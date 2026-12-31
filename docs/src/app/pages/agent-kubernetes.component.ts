@@ -87,7 +87,7 @@ import { FileComponent } from '../file/file.component';
     <p>
       When your command ends, the workload is put back <strong>exactly as it was</strong>, from a
       receipt kept on the object itself; a new image deployed in the meantime is kept. If your
-      machine disappears, the agent does it, within a minute or so. An agent that restarts
+      machine disappears, the agent does it, within a few minutes. An agent that restarts
       during a session changes nothing for the stand-in: the session reaches it again.
     </p>
     <p>

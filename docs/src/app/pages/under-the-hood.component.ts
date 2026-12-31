@@ -36,7 +36,7 @@ import { RouterLink } from '@angular/router';
       and nothing but a private, reserved IP range is ever intercepted.
     </p>
 
-    <div class="diagram" role="img" aria-label="plug's datapath runs both ways over one SSH connection: outbound, your process reaches cluster services by name; inbound, a name you serve with -s is reachable from inside the cluster.">
+    <div class="diagram" role="img" aria-label="plug's datapath runs both ways over SSH connections opened from your machine: outbound, your process reaches cluster services by name; inbound, a name you serve with -s is reachable from inside the cluster.">
       <svg viewBox="0 0 820 400" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Segoe UI, Roboto, sans-serif">
         <defs>
           <marker id="hiw-out" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#a371f7" /></marker>
@@ -52,7 +52,7 @@ import { RouterLink } from '@angular/router';
         <text x="147" y="234" text-anchor="middle" class="mono" font-size="10" fill="#8b949e">plug -s service1:80:3000</text>
 
         <rect x="286" y="150" width="248" height="104" rx="10" fill="#0e141b" stroke="#30363d" />
-        <text x="410" y="140" text-anchor="middle" font-size="10.5" fill="#8b949e">one SSH connection · userspace TUN · DNS by name</text>
+        <text x="410" y="140" text-anchor="middle" font-size="10.5" fill="#8b949e">SSH connections · userspace TUN · DNS by name</text>
 
         <rect x="556" y="70" width="234" height="264" rx="12" fill="#0e141b" stroke="#30363d" />
         <text x="576" y="98" font-size="12" letter-spacing="2" fill="#8b949e" font-weight="700">THE CLUSTER</text>
@@ -104,7 +104,7 @@ import { RouterLink } from '@angular/router';
       <li>
         <strong>plug reads the packet and splices the flow.</strong> The <code>connect()</code>
         surfaces as a packet in plug's stack; because plug minted the stand-in IP, it knows the real
-        name, terminates the flow, and splices it onto the single SSH tunnel - carrying the
+        name, terminates the flow, and splices it onto the SSH tunnel - carrying the
         <em>name</em>, not an IP.
       </li>
       <li>

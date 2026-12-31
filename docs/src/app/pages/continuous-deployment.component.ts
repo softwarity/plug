@@ -198,7 +198,7 @@ data:
     <p>
       The workload is put back field by field from a receipt plug left on it, by the session as it
       ends, or by the agent when the session disappears without a word (a closed laptop, a
-      <code>kill -9</code>), within a minute or so. What the controller deployed in the meantime is kept.
+      <code>kill -9</code>), within a few minutes. What the controller deployed in the meantime is kept.
     </p>
 
     <p>
