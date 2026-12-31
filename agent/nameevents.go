@@ -94,7 +94,13 @@ func (s *sshServer) announce(fwd *forwardSet, who, command, reply string) {
 			return
 		}
 		name, ports := f[1], clusterPorts(f[2])
-		fwd.hold(name, ports)
+		if !fwd.hold(name, ports) {
+			// The connection ended while the verb ran: its names were
+			// withdrawn already, and a Served sent now would leave the Host
+			// with a name no teardown will ever take back. The agent's sweep
+			// retires what the verb made in the cluster.
+			return
+		}
 		sessionID := ""
 		if fwd.st != nil {
 			s.mu.Lock()
@@ -164,15 +170,25 @@ func clusterPorts(arg string) []string {
 type heldNames struct {
 	mu sync.Mutex
 	m  map[string][]string
+	// over: the connection's teardown has taken the set (takeAll). A verb that
+	// was still running then finishes after it, and what it served belongs to a
+	// connection that is gone: nothing is held for it, and nobody is told.
+	over bool
 }
 
-func (h *heldNames) hold(name string, ports []string) {
+// hold records a name this connection serves, and reports whether it was
+// recorded: false once the connection's teardown has passed.
+func (h *heldNames) hold(name string, ports []string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.over {
+		return false
+	}
 	if h.m == nil {
 		h.m = map[string][]string{}
 	}
 	h.m[name] = ports
+	return true
 }
 
 // drop forgets a name and reports whether this connection held it.
@@ -194,6 +210,7 @@ func (h *heldNames) takeAll() []string {
 		names = append(names, n)
 	}
 	h.m = nil
+	h.over = true
 	return names
 }
 
@@ -238,6 +255,13 @@ func (t *tailWriter) Write(p []byte) (int, error) {
 	}
 	t.buf = append(t.buf, p...)
 	return len(p), nil
+}
+
+// String is what was kept, for a caller that reads it all.
+func (t *tailWriter) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
 }
 
 // lastLine is the verb's answer: verbs print exactly one line, but a backend

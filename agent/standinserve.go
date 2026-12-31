@@ -321,9 +321,10 @@ func (p *shareServer) serve(h standinHello) error {
 	}
 	cmd := run()
 	// Its log is nobody's here; what it says when it does not start is the
-	// session's to read.
-	var said bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &said, &said
+	// session's to read. The end of it, and no more: it writes a line for each
+	// connection it refuses, for as long as the stand-in lives.
+	said := &tailWriter{max: 16 << 10}
+	cmd.Stdout, cmd.Stderr = said, said
 	if err := cmd.Start(); err != nil {
 		cancel()
 		return err

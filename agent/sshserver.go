@@ -126,9 +126,11 @@ type sshServer struct {
 	// Connections holding one of the maxConnections slots, and the anonymous
 	// account's, counted apart (maxDownloadConnections).
 	liveConns, liveGetConns atomic.Int32
-	// maxDownloadConnections and getIdleGrace, each 0 for its default.
+	// maxDownloadConnections, getIdleGrace and verbStallGrace, each 0 for its
+	// default.
 	maxGetAll int
 	getIdle   time.Duration
+	stall     time.Duration
 
 	// `get` connections holding one of the maxGetConnections slots. Counted
 	// here, across connections; sessions are counted per connection.
@@ -1263,7 +1265,8 @@ func (s *sshServer) runForced(ch ssh.Channel, user, who string, fwd *forwardSet,
 	// and the exit status tells them apart in neither case (answer() exits 0
 	// even for an error line).
 	tail := &tailWriter{max: 64 << 10}
-	cmd.Stdout = io.MultiWriter(ch, tail)
+	out := &stallWriter{w: ch}
+	cmd.Stdout = io.MultiWriter(out, tail)
 	cmd.Stderr = ch.Stderr()
 	// Stdin through a pipe of our own, not the channel itself. Handed the
 	// channel, exec.Cmd copies it in a goroutine that Wait waits for, and that
@@ -1285,7 +1288,14 @@ func (s *sshServer) runForced(ch ssh.Channel, user, who string, fwd *forwardSet,
 	}()
 
 	code := 0
-	if err := cmd.Run(); err != nil {
+	err = cmd.Start()
+	if err == nil {
+		over := make(chan struct{})
+		go s.endVerbNobodyReads(cmd, out, ch, over, remote)
+		err = cmd.Wait()
+		close(over)
+	}
+	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			code = ee.ExitCode()
@@ -1298,6 +1308,68 @@ func (s *sshServer) runForced(ch ssh.Channel, user, who string, fwd *forwardSet,
 		s.announce(fwd, who, original, tail.lastLine())
 	}
 	sendExit(ch, code)
+}
+
+// verbStallGrace is how long a verb's output may wait on a client that does
+// not read it. A slow reader is not concerned: what is measured is one write
+// that does not go through, not the time the whole answer takes.
+const verbStallGrace = 2 * time.Minute
+
+// stallWriter passes a verb's output on and knows since when a write waits.
+type stallWriter struct {
+	w     io.Writer
+	mu    sync.Mutex
+	since time.Time // zero when no write is waiting
+}
+
+func (s *stallWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	s.since = time.Now()
+	s.mu.Unlock()
+	n, err := s.w.Write(p)
+	s.mu.Lock()
+	s.since = time.Time{}
+	s.mu.Unlock()
+	return n, err
+}
+
+func (s *stallWriter) waiting() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.since.IsZero() {
+		return 0
+	}
+	return time.Since(s.since)
+}
+
+// endVerbNobodyReads ends a verb whose output the client has stopped reading.
+// The channel's window is then full, the verb's write waits on it, and with it
+// the process, and the place it holds: a verb slot, or a download slot the
+// anonymous account could keep for as long as it liked by asking for the
+// installer and reading none of it. The process is killed and the channel
+// closed, which is what lets the copy of its output return.
+func (s *sshServer) endVerbNobodyReads(cmd *exec.Cmd, out *stallWriter, ch ssh.Channel, over <-chan struct{}, from net.Addr) {
+	defer s.absorb("a verb nobody reads", nil)()
+	grace := s.stall
+	if grace <= 0 {
+		grace = verbStallGrace
+	}
+	tick := time.NewTicker(grace / 4)
+	defer tick.Stop()
+	for {
+		select {
+		case <-over:
+			return
+		case <-tick.C:
+			if out.waiting() < grace {
+				continue
+			}
+			s.note("ssh: %s has not read a verb's output for %s, ending the verb", from, grace)
+			_ = cmd.Process.Kill()
+			_ = ch.Close()
+			return
+		}
+	}
 }
 
 // revokedReason is what a revoked member's plug prints: by whom, when the
