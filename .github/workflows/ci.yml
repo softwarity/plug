@@ -394,10 +394,14 @@ jobs:
   # modules the two binaries link, and the standard library of the toolchain
   # that builds them. govulncheck reports what the code CALLS, not what it
   # merely imports, so a red here is a call to a function with a known flaw and
-  # the answer is an update: of the module, or of Go (this job runs on the same
-  # `stable` the tests do, and a patch release of Go is how its library is
-  # fixed). Every target the binaries are built for, since the CLI's three
-  # systems do not compile the same files.
+  # the answer is an update: of the module, or of Go (a patch release of Go is
+  # how its library is fixed). Every target the binaries are built for, since
+  # the CLI's three systems do not compile the same files.
+  #
+  # THE TOOLCHAIN JUDGED IS THE ONE THAT BUILDS WHAT SHIPS: the image the
+  # agent's Dockerfile compiles in, not the runner's Go, which may be a patch
+  # ahead of it or behind. Its version is read off the registry, nothing is
+  # pulled, and this job's Go is told to be that one.
   #
   # `image` needs it: nothing is published from a commit this job did not pass.
   #
@@ -424,6 +428,17 @@ jobs:
       - name: govulncheck, on every target the binaries are built for
         shell: bash
         run: |
+          builder=$(sed -n 's/^FROM --platform=\$BUILDPLATFORM \(golang:[^ ]*\) AS build$/\1/p' agent/Dockerfile)
+          [ -n "$builder" ] || { echo "::error::agent/Dockerfile no longer names its build image the way this job reads it"; exit 1; }
+          gov=""
+          for _ in 1 2 3; do
+            gov=$(docker buildx imagetools inspect "$builder" --format '{{range (index .Image "linux/amd64").Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^GOLANG_VERSION=//p') || true
+            [ -n "$gov" ] && break
+            sleep 10
+          done
+          [ -n "$gov" ] || { echo "::error::could not read which Go $builder carries"; exit 1; }
+          export GOTOOLCHAIN="go$gov"
+          echo "$builder builds with $(go version)"
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           for goos in linux darwin windows; do
             echo "::group::cli, $goos"
