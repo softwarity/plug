@@ -502,6 +502,24 @@ fi
 argo_install() {
   kubectl create namespace argocd >/dev/null
   curl -fsSL --retry 3 --retry-delay 2 -o "$WORK/argo.yaml" "https://raw.githubusercontent.com/argoproj/argo-cd/$ARGO_VERSION/manifests/install.yaml"
+  # The images its pods run, brought by the runner and loaded into the node
+  # BEFORE anything asks for them. A pod that pulls is one try at somebody
+  # else's registry and then a back-off longer than the wait below:
+  # public.ecr.aws refused redis twice in two days, and the stand-in job with
+  # it ("ImagePullBackOff", argocd-redis). Here a pull is tried three times.
+  # Not dex: it is scaled to nothing just below.
+  local img try
+  for img in $(grep -oE '^ +image: +[^ ]+' "$WORK/argo.yaml" | awk '{print $2}' | sort -u | grep -v /dex:); do
+    for try in 1 2 3; do
+      docker pull -q --platform "$PLATFORM" "$img" >/dev/null 2>&1 && break
+      [ "$try" != 3 ] || die "argocd: $img could not be pulled, three times"
+      sleep 15
+    done
+    kind_load "$img"
+  done
+  # And the node is told to use what it was given: the manifest asks to pull
+  # its own image at every start, which is one more call to a registry per pod.
+  sed -i.bak 's/imagePullPolicy: Always/imagePullPolicy: IfNotPresent/' "$WORK/argo.yaml" && rm -f "$WORK/argo.yaml.bak"
   kubectl -n argocd apply --server-side -f "$WORK/argo.yaml" >/dev/null
   # What syncs, and nothing else: no UI, no login, no notifications.
   kubectl -n argocd scale --replicas=0 deploy/argocd-server deploy/argocd-dex-server deploy/argocd-notifications-controller deploy/argocd-applicationset-controller >/dev/null
@@ -522,7 +540,6 @@ exec git -c safe.directory='*' http-backend
 CGI
   chmod +x "$WORK/git/www/cgi-bin/git"
   printf 'FROM alpine/git:latest\nRUN apk add --no-cache busybox-extras git-daemon\nCOPY www /www\nRUN git config --system safe.directory "*" && git init -q --bare -b main /srv/repo.git && git -C /srv/repo.git config http.receivepack true\nENTRYPOINT ["httpd", "-f", "-p", "3000", "-h", "/www"]\n' > "$WORK/git/Dockerfile"
-  local try
   for try in 1 2 3; do
     docker build -q -t plug-git:e2e "$WORK/git" >/dev/null && break
     [ "$try" != 3 ] || die "the git server's image could not be built (its base is pulled from Docker Hub)"
