@@ -53,11 +53,14 @@ do_resilience() {
   mserved()     { prober_fetch "http://$mvq:$mvport/from-restart.txt" "$ip_b"; }
   mounted_res() { if [ "$os" = win ]; then net use 2>/dev/null | tr -d '\r' | grep -i " $mmp "; else mount | grep -F " $mmp "; fi; }
   mback()       { grep -cF "served again after reconnect" /tmp/resmount.out 2>/dev/null || true; }
-  mnt_fail()    { echo "--- resilience FAIL - $1"; tail -8 /tmp/resmount.out 2>/dev/null | sed 's/^/    /'; mnt_bad=1; [ -n "$mnt_why" ] || mnt_why="$1"; }
+  mnt_fail()    { echo "--- resilience FAIL - $1"; tail -14 /tmp/resmount.out 2>/dev/null | cut -c1-200 | sed 's/^/    /'; mnt_bad=1; [ -n "$mnt_why" ] || mnt_why="$1"; }
   # The command: say the mount is held, wait to be asked (up to nine minutes,
   # so the session ends on its own whatever becomes of the cell), then read
   # and write, for up to a minute: the OS's own client reconnects in its time.
-  local mcmd="cat '$mmp/seed.txt' && echo && echo HELD; n=0; while [ ! -e '$mgo' ] && [ \$n -lt 540 ]; do sleep 1; n=\$((n + 1)); done; [ -e '$mgo' ] || { echo NEVER-ASKED; exit 3; }; t=0; while [ \$t -lt 30 ]; do if cat '$mmp/seed.txt' >/dev/null 2>&1 && printf '%s' '$mtag' > '$mmp/from-restart.txt' 2>/dev/null; then echo \"WROTE after \$((t * 2))s\"; exit 0; fi; sleep 2; t=\$((t + 1)); done; echo NOT-BACK; exit 4"
+  # What a read or a write that fails says is kept, in the session's output:
+  # "could not read" alone did not tell a share the OS had given up on from
+  # one it was still reconnecting to.
+  local mcmd="cat '$mmp/seed.txt' && echo && echo HELD; n=0; while [ ! -e '$mgo' ] && [ \$n -lt 540 ]; do sleep 1; n=\$((n + 1)); done; [ -e '$mgo' ] || { echo NEVER-ASKED; exit 3; }; t=0; while [ \$t -lt 30 ]; do if cat '$mmp/seed.txt' >/dev/null && printf '%s' '$mtag' > '$mmp/from-restart.txt'; then echo \"WROTE after \$((t * 2))s\"; exit 0; fi; sleep 2; t=\$((t + 1)); done; echo NOT-BACK; exit 4"
   : > /tmp/resmount.out
   PLUG_KEEPALIVE_SECS=5 "$PLUG" --host "$ip_b" --port "$rsshport" -c --mount "$mvol:/data:$mmp" bash -c "$mcmd" >/tmp/resmount.out 2>&1 &
   mpid=$!
@@ -368,6 +371,7 @@ do_resilience() {
       sleep 1; mw=$((mw + 1))
     done
     if ! grep WROTE /tmp/resmount.out >/dev/null 2>&1; then
+      echo "    what the OS lists at $mmp: $(mounted_res 2>/dev/null | head -1 | cut -c1-160 || true)"
       mnt_fail "after the agent restart the command holding the mount could not read and write at $mmp"
     elif ! retry_until 6 2 "$mtag" mserved; then
       mnt_fail "the file written at $mmp after the agent restart is not what the workload serves (got '${ru_out:-nothing}', want '$mtag')"
