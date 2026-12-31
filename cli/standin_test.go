@@ -227,6 +227,14 @@ func TestStandinAfterAReconnection(t *testing.T) {
 	f.exposed[0].reconnect("40077")
 	eventually(t, "the stand-in is told the new port", func() bool { return f.count("stand-in geo 80:40077 ") == 1 })
 	eventually(t, "it is said hello to again", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return len(f.hellos) == 2 })
+	// And the session's record names the port the name is now held on. Waited
+	// for: the session writes it once the stand-in was asked again, and a test
+	// that left before that had its home removed under a file being written
+	// ("directory not empty", once in a run of the whole package).
+	eventually(t, "the session's record names the new port", func() bool {
+		h := servedHolder("geo")
+		return h != nil && h.port == "40077"
+	})
 }
 
 // The cluster takes the workload back: the name is served the other way and
