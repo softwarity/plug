@@ -1291,9 +1291,9 @@ func retireOrphanMount(path string) (was bool, err error) {
 		was bool
 		err error
 	}
-	unmount := unmountOrphan // read here: the goroutine may outlive the call
+	unmount, held := unmountOrphan, mountHeld // read here: the goroutine may outlive the call
 	if orphanUnmountWait <= 0 {
-		if !mountHeld(path) {
+		if !held(path) {
 			return false, nil
 		}
 		return true, unmount(path)
@@ -1302,7 +1302,7 @@ func retireOrphanMount(path string) (was bool, err error) {
 	gone := make(chan struct{})
 	go func() {
 		defer close(gone)
-		if !mountHeld(path) {
+		if !held(path) {
 			done <- result{}
 			return
 		}
