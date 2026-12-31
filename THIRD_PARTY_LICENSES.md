@@ -69,5 +69,10 @@ license like FSL: BSD, MIT and Apache-2.0 are permissive (no obligation flows
 back onto plug), and the GPL of Debian's base files only reaches the aggregated
 image, not plug's own code: they are data files beside it (mere aggregation),
 not linked into plug's code. The WinTUN DLLs stand apart from that reasoning:
-they are upstream's prebuilt binaries, served unmodified, under the terms of
-the license file in their archive.
+they are upstream's prebuilt binaries, under WireGuard LLC's Prebuilt Binaries
+License. It forbids redistributing them without written consent, except
+alongside software that uses them only through the API of `wintun.h`. That is
+how plug ships them: unmodified (the archive is checked against a pinned
+SHA-256), served to plug's own Windows installer and launcher, which put them
+beside the `plug.exe` they are for, and reached only through upstream's Go
+binding (`golang.zx2c4.com/wintun`, by way of wireguard-go).
