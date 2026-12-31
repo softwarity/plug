@@ -115,6 +115,16 @@ type sshServer struct {
 	// maxForwards, maxGetSessions and maxGetConnections, each 0 for its
 	// default; the tests lower them for the same reason.
 	maxFwd, maxGetSess, maxGetConns int
+	// maxVerbs, maxVerbsWaiting and maxConnections, the same way.
+	maxVerb, maxVerbWait, maxConns int
+
+	// The tunnel account's verb slots (takeVerbSlot), made at the first verb,
+	// and how many verbs wait for one.
+	verbOnce     sync.Once
+	verbSlots    chan struct{}
+	verbsWaiting atomic.Int32
+	// Connections holding one of the maxConnections slots.
+	liveConns atomic.Int32
 
 	// `get` connections holding one of the maxGetConnections slots. Counted
 	// here, across connections; sessions are counted per connection.
@@ -387,10 +397,34 @@ const (
 // refused at the same scale either side of the handshake. A connection past
 // it is not dropped: its sessions are refused with "retry shortly", and the
 // first one it opens once a slot is free succeeds.
+//
+// maxVerbs is the tunnel account's verbs running at once, across the agent. A
+// verb is a process of this same binary, and what it costs was measured in a
+// container: 2 to 3 MiB at its peak for one that asks the orchestrator a single
+// question, 72 MiB for thirty-two of them at once, out of the 128 the shipped
+// Deployment allows the agent and everything it starts. Past that allowance
+// the kernel ends the agent, and every developer's session with it. Sixteen
+// leaves the verbs a third of it. A verb past the ceiling is not refused: it
+// WAITS its turn, so a team that starts at the same second sees a start that
+// takes a moment longer and nothing else.
+//
+// maxVerbsWaiting is how many may wait at once. Each is a goroutine and an open
+// channel, so the line is bounded too; past it a verb is refused with "retry
+// shortly", at a depth only a loop reaches.
+//
+// maxConnections is connections past the handshake, both accounts, across the
+// agent. An idle one is some 45 KiB here (83 measured for the client and the
+// server together, three hundred of them): a thousand that say nothing would be
+// a third of the allowance. Five hundred is sessions by the hundred on one
+// agent; the connection past it is told why and closed, and nothing already
+// open is touched.
 const (
 	maxForwards       = 256
 	maxGetSessions    = 8
 	maxGetConnections = 64
+	maxVerbs          = 16
+	maxVerbsWaiting   = 256
+	maxConnections    = 512
 )
 
 func (s *sshServer) forwardCeiling() int {
@@ -412,6 +446,69 @@ func (s *sshServer) getConnCeiling() int {
 		return s.maxGetConns
 	}
 	return maxGetConnections
+}
+
+func (s *sshServer) verbCeiling() int {
+	if s.maxVerb > 0 {
+		return s.maxVerb
+	}
+	return maxVerbs
+}
+
+func (s *sshServer) verbWaitCeiling() int {
+	if s.maxVerbWait > 0 {
+		return s.maxVerbWait
+	}
+	return maxVerbsWaiting
+}
+
+func (s *sshServer) connCeiling() int {
+	if s.maxConns > 0 {
+		return s.maxConns
+	}
+	return maxConnections
+}
+
+// errVerbClientLeft is a verb whose client left while it waited for its turn.
+var errVerbClientLeft = errors.New("the client left")
+
+// takeVerbSlot waits for one of the verb slots and returns what gives it back.
+// left is closed when the client's channel is: a verb nobody waits for any
+// more leaves the line. The error is for the client, except errVerbClientLeft.
+func (s *sshServer) takeVerbSlot(left <-chan struct{}, from net.Addr) (func(), error) {
+	s.verbOnce.Do(func() { s.verbSlots = make(chan struct{}, s.verbCeiling()) })
+	release := func() { <-s.verbSlots }
+	select {
+	case s.verbSlots <- struct{}{}:
+		return release, nil
+	default:
+	}
+	if int(s.verbsWaiting.Add(1)) > s.verbWaitCeiling() {
+		s.verbsWaiting.Add(-1)
+		s.note("ssh: %d commands running and %d waiting, refusing one from %s", s.verbCeiling(), s.verbWaitCeiling(), from)
+		return nil, fmt.Errorf("this agent already runs %d commands and %d more wait, retry shortly", s.verbCeiling(), s.verbWaitCeiling())
+	}
+	defer s.verbsWaiting.Add(-1)
+	s.note("ssh: %d commands already running, one from %s waits its turn", s.verbCeiling(), from)
+	select {
+	case s.verbSlots <- struct{}{}:
+		return release, nil
+	case <-left:
+		return nil, errVerbClientLeft
+	}
+}
+
+// takeConnSlot claims one of the connection slots, or says there is none.
+func (s *sshServer) takeConnSlot() bool {
+	for {
+		n := s.liveConns.Load()
+		if int(n) >= s.connCeiling() {
+			return false
+		}
+		if s.liveConns.CompareAndSwap(n, n+1) {
+			return true
+		}
+	}
 }
 
 // takeGetSlot claims one of the `get` connection slots, or says there is none.
@@ -533,6 +630,28 @@ func (s *sshServer) handle(nc net.Conn, releaseSlot func()) {
 	// session, and a long download is exactly that.
 	_ = nc.SetDeadline(time.Time{})
 	defer conn.Close()
+	// The connection past the ceiling is told why and closed (maxConnections).
+	// The tunnel account's plug prints the reason; a download's first act is to
+	// open a session, and it reads the reason there. It is turned away before
+	// it counts for anything: a refused connection that held a place while it
+	// was shown out would keep the next one out in its turn.
+	if !s.takeConnSlot() {
+		why := fmt.Sprintf("this agent already holds %d connections, the most it takes: retry shortly", s.connCeiling())
+		s.note("ssh: %d connections already open, refusing %s", s.connCeiling(), conn.RemoteAddr())
+		if conn.Permissions.Extensions["user"] == tunnelUser {
+			s.tellClosed(conn, why)
+			return
+		}
+		select {
+		case nch, open := <-chans:
+			if open {
+				_ = nch.Reject(ssh.ResourceShortage, why)
+			}
+		case <-time.After(closedNoticeWait):
+		}
+		return
+	}
+	defer s.liveConns.Add(-1)
 	// Closed when this connection is over, for what must not outlive it.
 	gone := make(chan struct{})
 	defer close(gone)
@@ -969,7 +1088,19 @@ func (s *sshServer) session(nch ssh.NewChannel, user, who string, fwd *forwardSe
 				return
 			}
 			_ = req.Reply(true, nil)
-			s.runForced(ch, user, who, fwd, payload.Command, remote, local)
+			// What the client asks of this channel from here on means nothing
+			// to a forced command. It is read all the same: the requests ending
+			// is how a client that left is seen, by a verb that waits its turn.
+			left := make(chan struct{})
+			go func() {
+				defer close(left)
+				for r := range reqs {
+					if r.WantReply {
+						_ = r.Reply(false, nil)
+					}
+				}
+			}()
+			s.runForced(ch, user, who, fwd, payload.Command, left, remote, local)
 			return
 		case "shell", "pty-req", "subsystem", "x11-req":
 			// No shell, ever. Same answer sshd gives with ForceCommand set,
@@ -985,7 +1116,7 @@ func (s *sshServer) session(nch ssh.NewChannel, user, who string, fwd *forwardSe
 
 // runForced executes the account's command with the client's request in
 // SSH_ORIGINAL_COMMAND, exactly as sshd does, and returns its exit status.
-func (s *sshServer) runForced(ch ssh.Channel, user, who string, fwd *forwardSet, original string, remote, local net.Addr) {
+func (s *sshServer) runForced(ch ssh.Channel, user, who string, fwd *forwardSet, original string, left <-chan struct{}, remote, local net.Addr) {
 	// The admission verbs of an invite agent are answered here, in the process
 	// that holds the roster: a subprocess writing it would race this one.
 	if ih, admits := s.host.(*inviteHost); admits && user == tunnelUser {
@@ -1006,6 +1137,20 @@ func (s *sshServer) runForced(ch ssh.Channel, user, who string, fwd *forwardSet,
 		fmt.Fprintf(ch.Stderr(), "plug: no command for %q\n", user)
 		sendExit(ch, 1)
 		return
+	}
+	// The tunnel account's verbs run sixteen at a time, the others wait here
+	// (maxVerbs). The download account has its own ceilings, in handle.
+	if user == tunnelUser {
+		release, err := s.takeVerbSlot(left, remote)
+		if errors.Is(err, errVerbClientLeft) {
+			return
+		}
+		if err != nil {
+			fmt.Fprintf(ch.Stderr(), "plug: %v\n", err)
+			sendExit(ch, 1)
+			return
+		}
+		defer release()
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	// SSH_CLIENT is not decoration: the name lease records it (sessionOrigin in
