@@ -80,12 +80,20 @@ import { CodeComponent } from '../code/code.component';
       <tbody>
         <tr><td><code>list_profiles</code></td><td>the clusters this machine knows: name, agent address, update policy, whether a personal key is enrolled</td></tr>
         <tr><td><code>doctor</code></td><td><code>plug doctor</code>, check by check: area, name, <code>ok</code> / <code>warn</code> / <code>fail</code>, the detail and the exact remedy. Optionally for one profile</td></tr>
-        <tr><td><code>env_of</code></td><td>the environment a deployed workload runs with, as a <code>-s</code> takeover would hand it to your command (see <a routerLink="/how-it-works">How it works</a>). Secret-looking values are masked; <code>reveal: true</code> asks for them in the clear</td></tr>
+        <tr><td><code>env_of</code></td><td>the environment a deployed workload runs with, as a <code>-s</code> takeover would hand it to your command (see <a routerLink="/how-it-works">How it works</a>). Secret-looking values are masked, by the variable's name and by the value's shape (a password inside a URL, a private key, a signed token); <code>reveal: true</code> asks for them in the clear, and is honoured only by a server you started with <code>--reveal</code></td></tr>
         <tr><td><code>resolve_name</code></td><td>whether a name exists in the cluster, through the cluster's own DNS: what <code>-s</code> would take over, or what a session would reach</td></tr>
         <tr><td><code>agent_info</code></td><td>the agent's report: version, backend, image, and on Kubernetes the RBAC grants it probed (<code>endpoints</code>, <code>exec</code>)</td></tr>
       </tbody>
     </table>
     </div>
+
+    <p>
+      Showing a workload's secrets is your decision, not the agent's. An argument of a tool call
+      is what the model writes, so <code>reveal</code> alone changes nothing: add
+      <code>--reveal</code> to the server's arguments (<code>"args": ["mcp", "--reveal"]</code>)
+      on the machines where the agent may read credentials. Without it the answer keeps its
+      mask, lists the variables it masked, and says in its notes how to lift it.
+    </p>
 
     <p>
       Every tool is a verb the CLI already speaks or the doctor it already runs; nothing is new

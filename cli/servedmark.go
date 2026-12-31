@@ -115,7 +115,9 @@ func remarkServed(name, agentPort string, cmdArgs []string, at servedAt) {
 // `PGPASSWORD=s3cret psql`. Those stay out of the record, which outlives the
 // session's own memory and sits in the user's home with every other file.
 var (
-	urlPassword = regexp.MustCompile(`(://[^/\s:@]*):[^@\s]*@`)
+	// No slash in the password: one in a URL is written %2F, and without that
+	// bound the port of http://host:8080/users/a@b.c read as a password.
+	urlPassword = regexp.MustCompile(`(://[^/\s:@]*):[^@/\s]*@`)
 	envSecret   = regexp.MustCompile(`(?i)\b([A-Z0-9_]*(PASSWORD|PASSWD|PASS|SECRET|TOKEN)[A-Z0-9_]*)=\S*`)
 )
 

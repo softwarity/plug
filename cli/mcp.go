@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -21,8 +22,16 @@ import (
 // spoken to over its own stdin/stdout. Nothing listens on a port.
 
 func cmdMCP(args []string) {
-	if len(args) > 0 {
-		fatal("usage: plug mcp   (an MCP server over stdio; add it to your editor's MCP config)")
+	// --reveal is the person's decision, taken where the person configures the
+	// server. Asked for in a tool call it would be the model's: an argument is
+	// what the model writes, and a mask the reader lifts by asking is no mask.
+	reveal := false
+	switch {
+	case len(args) == 1 && args[0] == "--reveal":
+		reveal = true
+	case len(args) > 0:
+		fatal("usage: plug mcp [--reveal]   (an MCP server over stdio; add it to your editor's MCP config.\n" +
+			"       --reveal lets env_of answer secret-looking values in the clear when asked to)")
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "plug", Version: version}, nil)
 
@@ -72,7 +81,7 @@ func cmdMCP(args []string) {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "env_of",
-		Description: "The environment a deployed workload runs with in the cluster, as plug hands it to a process that takes the workload's place with -s: KEY=VALUE pairs, the container's own plumbing (PATH, KUBERNETES_*) already left out. Values that look like secrets are masked unless reveal is true."},
+		Description: "The environment a deployed workload runs with in the cluster, as plug hands it to a process that takes the workload's place with -s: KEY=VALUE pairs, the container's own plumbing (PATH, KUBERNETES_*) already left out. Values that look like secrets are masked. reveal asks for them in the clear, and is honoured only when the person started this server with `plug mcp --reveal`: the answer's notes say so otherwise."},
 		func(_ context.Context, _ *mcp.CallToolRequest, in mcpEnvIn) (*mcp.CallToolResult, mcpEnvOut, error) {
 			cfg, err := readProfileSoft(in.Profile)
 			if err != nil {
@@ -93,15 +102,10 @@ func cmdMCP(args []string) {
 			if reply.agentErr != "" {
 				return nil, mcpEnvOut{}, fmt.Errorf("agent: %s", reply.agentErr)
 			}
-			out := mcpEnvOut{Name: in.Name, Vars: map[string]string{}, Notes: reply.notes}
-			for _, kv := range reply.vars {
-				if k, v, ok := strings.Cut(kv, "="); ok {
-					if !in.Reveal && looksSecret(k) {
-						v = "***"
-						out.Masked = append(out.Masked, k)
-					}
-					out.Vars[k] = v
-				}
+			out := mcpEnvOut{Name: in.Name, Notes: reply.notes}
+			out.Vars, out.Masked = maskedEnv(reply.vars, in.Reveal && reveal)
+			if in.Reveal && !reveal && len(out.Masked) > 0 {
+				out.Notes = append(out.Notes, "reveal was asked, and the values stay masked: showing them is decided by the person who configures this server, by starting it as `plug mcp --reveal`")
 			}
 			return nil, out, nil
 		})
@@ -194,7 +198,7 @@ type mcpNameIn struct {
 type mcpEnvIn struct {
 	Profile string `json:"profile" jsonschema:"the profile name, as -p takes it"`
 	Name    string `json:"name" jsonschema:"the deployed workload's name in the cluster"`
-	Reveal  bool   `json:"reveal,omitempty" jsonschema:"return secret-looking values in the clear; masked by default"`
+	Reveal  bool   `json:"reveal,omitempty" jsonschema:"ask for secret-looking values in the clear; honoured only by a server started with --reveal, masked otherwise"`
 }
 type mcpEnvOut struct {
 	Name   string            `json:"name"`
@@ -211,12 +215,61 @@ type mcpInfoOut struct {
 	Fields map[string]string `json:"fields"`
 }
 
+// maskedEnv is a workload's environment as an agent reads it: every variable,
+// with what looks like a secret replaced, and the names of those it touched.
+// Shown in the clear, nothing is touched.
+func maskedEnv(vars []string, clear bool) (map[string]string, []string) {
+	out, masked := map[string]string{}, []string(nil)
+	for _, kv := range vars {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if !clear {
+			if looksSecret(k) && v != "" {
+				v = "***"
+				masked = append(masked, k)
+			} else if hidden, was := secretInValue(v); was {
+				v = hidden
+				masked = append(masked, k)
+			}
+		}
+		out[k] = v
+	}
+	return out, masked
+}
+
+var (
+	jwtShaped = regexp.MustCompile(`^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*$`)
+	// What the issuers themselves print in front of a credential.
+	// Long enough to be one: sk-SK is a locale.
+	tokenPrefix = regexp.MustCompile(`^(ghp_|gho_|ghu_|ghs_|github_pat_|glpat-|xox[abprs]-|sk-)[A-Za-z0-9_-]{20,}$|^AKIA[0-9A-Z]{16}$`)
+)
+
+// secretInValue is the second mask rule, for a secret the variable's name does
+// not announce: a URL that carries its password (DATABASE_URL, AMQP_URI), a
+// private key, a signed token, a credential with its issuer's prefix. It reads
+// the shape and nothing else: a value it does not know comes through.
+func secretInValue(v string) (string, bool) {
+	switch {
+	case urlPassword.MatchString(v):
+		// scheme://user:password@host (servedmark.go): the password alone
+		// goes, the host and the database an agent is debugging stay readable.
+		return urlPassword.ReplaceAllString(v, "$1:***@"), true
+	case strings.Contains(v, "-----BEGIN") && strings.Contains(v, "PRIVATE KEY-----"):
+		return "***", true
+	case jwtShaped.MatchString(v), tokenPrefix.MatchString(v):
+		return "***", true
+	}
+	return v, false
+}
+
 // looksSecret is the mask rule: a key that names a password, a token, a key or
 // a secret is not shown to an agent by default. It errs on the side of masking;
-// reveal=true is one word away for the person who decides.
+// showing them is the person's decision (plug mcp --reveal).
 func looksSecret(key string) bool {
 	k := strings.ToUpper(key)
-	for _, m := range []string{"PASSWORD", "PASSWD", "PWD", "SECRET", "TOKEN", "API_KEY", "APIKEY", "PRIVATE_KEY", "CREDENTIAL", "AUTH"} {
+	for _, m := range []string{"PASSWORD", "PASSWD", "PWD", "PASSPHRASE", "SECRET", "TOKEN", "API_KEY", "APIKEY", "ACCESS_KEY", "PRIVATE_KEY", "CREDENTIAL", "AUTH", "DSN", "CONNECTION_STRING"} {
 		if strings.Contains(k, m) {
 			return true
 		}
