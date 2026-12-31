@@ -314,8 +314,16 @@ agent_yaml() {
 }
 kubernetes_up() {
   docker tag "$IMAGE" softwarity/plug:e2e
-  printf 'FROM alpine:latest\nRUN apk add --no-cache busybox-extras openssl && openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=orders -keyout /key.pem -out /cert.pem\nCMD ["sh", "-c", %s]\n' \
-    "$(jq -Rn --arg c "openssl s_server -quiet -www -accept 8443 -key /key.pem -cert /cert.pem & $WORKLOAD" '$c')" | docker build -q -t orders:e2e - >/dev/null
+  # Tried three times: the base comes from Docker Hub when the image is built,
+  # and one 502 from the registry ended a job in which nothing of plug's had
+  # run yet.
+  local try
+  for try in 1 2 3; do
+    printf 'FROM alpine:latest\nRUN apk add --no-cache busybox-extras openssl && openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=orders -keyout /key.pem -out /cert.pem\nCMD ["sh", "-c", %s]\n' \
+      "$(jq -Rn --arg c "openssl s_server -quiet -www -accept 8443 -key /key.pem -cert /cert.pem & $WORKLOAD" '$c')" | docker build -q -t orders:e2e - >/dev/null && break
+    [ "$try" != 3 ] || die "the workload's image could not be built (its base is pulled from Docker Hub)"
+    sleep 15
+  done
   kind create cluster --name $NAME --wait 120s >/dev/null 2>&1 || die "kind did not come up"
   kind_load softwarity/plug:e2e orders:e2e $BUSYBOX
   agent_yaml | k apply -f - >/dev/null
@@ -502,7 +510,12 @@ exec git -c safe.directory='*' http-backend
 CGI
   chmod +x "$WORK/git/www/cgi-bin/git"
   printf 'FROM alpine/git:latest\nRUN apk add --no-cache busybox-extras git-daemon\nCOPY www /www\nRUN git config --system safe.directory "*" && git init -q --bare -b main /srv/repo.git && git -C /srv/repo.git config http.receivepack true\nENTRYPOINT ["httpd", "-f", "-p", "3000", "-h", "/www"]\n' > "$WORK/git/Dockerfile"
-  docker build -q -t plug-git:e2e "$WORK/git" >/dev/null
+  local try
+  for try in 1 2 3; do
+    docker build -q -t plug-git:e2e "$WORK/git" >/dev/null && break
+    [ "$try" != 3 ] || die "the git server's image could not be built (its base is pulled from Docker Hub)"
+    sleep 15
+  done
   kind_load plug-git:e2e
   kubectl -n argocd create deployment git --image=plug-git:e2e >/dev/null
   kubectl -n argocd patch deploy git --type=json -p '[{"op":"add","path":"/spec/template/spec/containers/0/imagePullPolicy","value":"Never"}]' >/dev/null
