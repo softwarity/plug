@@ -49,7 +49,10 @@ case "$os-$arch" in
   darwin-arm64) emit_darwin_arm64 > "$dest/plug"; _sig=${sig_darwin_arm64:-} ;;
   *) echo "plug: unsupported platform $os-$arch (on Windows, use Git Bash: ssh get@<host> install-windows | bash -s -- <host> <port>)" >&2; exit 1 ;;
 esac
-chmod +x "$dest/plug"
+# The mode itself, not "+x": under a umask of 077 that gave a binary only its
+# owner could run, and once the owner was root (the setuid helper below) nobody
+# could run plug at all.
+chmod 755 "$dest/plug"
 # The release signature, checked before anything below grants privilege: the
 # binary just written verifies its own bytes against the key built into plug
 # (see cli/verify_release.go for what that proves, and what it cannot).
