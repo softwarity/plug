@@ -249,6 +249,7 @@ func TestStartExposesReprovisionsAfterAReconnectWithTheReallocatedPorts(t *testi
 	t.Cleanup(func() { rearmSettle = savedSettle })
 	f := newFakeSession(serveOK)
 	installFakeSession(t, f)
+	said := followStderr(t)
 
 	stop, err := startExposes(config{exposes: exposeSpecs("web:80:3000", "web:443:3001")})
 	if err != nil {
@@ -260,6 +261,15 @@ func TestStartExposesReprovisionsAfterAReconnectWithTheReallocatedPorts(t *testi
 	f.waitFor(t, "the re-provisioning", func(cmd string) bool {
 		return cmd == "serve-name web 80:41001,443:41002 takeover"
 	})
+	// Until the session has said the name is back: it proves the path after
+	// the verb and writes its line then, and a test that left before that line
+	// handed it to whichever test read stderr next.
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(said(), "web: re-provisioned and verified after reconnect"); {
+		if time.Now().After(deadline) {
+			t.Fatalf("the name was not said back after the reconnect: %q", said())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	// Let a second pass, if one was queued, go by: it must not happen.
 	time.Sleep(5 * rearmSettle)
 	if got := f.askedPrefixed("serve-name "); len(got) != 2 {
@@ -346,6 +356,7 @@ func TestStartExposesProvesASlowPathInTheBackground(t *testing.T) {
 		}
 	}
 	installFakeSession(t, f)
+	said := followStderr(t)
 
 	started := time.Now()
 	stop, err := startExposes(config{exposes: exposeSpecs("web:80:3000")})
@@ -356,17 +367,21 @@ func TestStartExposesProvesASlowPathInTheBackground(t *testing.T) {
 	if time.Since(started) > exposeVerifyBudget {
 		t.Errorf("startExposes blocked for %s on a name still coming up", time.Since(started))
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		mu.Lock()
-		n := probes
-		mu.Unlock()
-		if n >= 3 {
-			return
+	// Waited for until it has SAID so, and not only until the probe answered:
+	// the check in the background writes its line after that, and a test that
+	// left before it did handed that line to whichever test read stderr next.
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(said(), "web: path verified through the cluster") {
+		if time.Now().After(deadline) {
+			mu.Lock()
+			defer mu.Unlock()
+			t.Fatalf("the path was not proven in the background (probes = %d), said %q", probes, said())
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	t.Errorf("the path was not probed until it answered (probes = %d)", probes)
+	if probes < 3 {
+		t.Errorf("said verified after %d probe(s), the path answered at the third", probes)
+	}
 }
