@@ -2,6 +2,10 @@
 
 ## NEXT RELEASE
 
+---
+
+## 3.3.0
+
 ### Reading a workload does not open its stand-in
 
 While a session holds a workload's place, the stand-in that runs there knows
