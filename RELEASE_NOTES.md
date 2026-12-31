@@ -59,6 +59,14 @@ fine used to hold the session's start, or its end, for as long as the
 connection lived. It now ends after ten minutes, well past the slowest answer
 there is, and the session says which request it was.
 
+### Installing on a Mac starts at once
+
+`ssh get@host install | sh` carries the binaries in the script itself, and a
+Mac's `sh` read all of it one byte at a time before the installer's first line
+ran: the better part of a minute of nothing. The installer now hands itself to
+a shell that reads in blocks, and starts within a second. The command you type
+is the same, and so is everything it does.
+
 ### Smaller things
 
 - A core or an update written on a filesystem that refuses a file its mode is
