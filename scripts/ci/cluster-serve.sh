@@ -37,14 +37,26 @@ echo "=== up agent + all services ==="
 # The full protocol matrix: one service per protocol, plus `ident` (answers this
 # cluster's PLUG_CLUSTER_IDENT, the multicluster assert). grpc/wsserver are built
 # (compose build); the rest are pulled images. --wait blocks on the healthchecks.
-$compose up -d --build --wait \
+if ! $compose up -d --build --wait \
   agent httpbin postgres redis mongo rabbitmq mosquitto grpc wsserver ident \
   flaky-linux flaky-mac flaky-win tko-linux tko-mac tko-win tko-arm prober gateway \
   chaos res-tko-linux res-tko-mac res-tko-win \
   res-agent-linux res-agent-mac res-agent-win \
   prev-agent-linux prev-agent-mac prev-agent-win \
   adm-agent-linux adm-agent-mac adm-agent-win adm-echo \
-  vol-linux vol-mac vol-win
+  vol-linux vol-mac vol-win; then
+  # What did not come up, in its own words. `up --wait` names the container and
+  # its exit code and nothing else: a fixture that died at its start ("rabbitmq
+  # exited (1)", once, and the run with it) could not be told from an image
+  # that had changed under its tag.
+  echo "::error::the compose cluster did not come up; what is not running, and its last lines:"
+  for id in $($compose ps -a -q); do
+    [ "$(docker inspect -f '{{.State.Status}}' "$id")" = running ] && continue
+    echo "--- $(docker inspect -f '{{.Name}}: {{.State.Status}}, exit {{.State.ExitCode}}' "$id") ---"
+    docker logs --tail 60 "$id" 2>&1 || true
+  done
+  exit 1
+fi
 $compose ps
 
 # The agent as the site's download deploys it, for the published cell.
