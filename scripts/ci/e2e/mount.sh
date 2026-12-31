@@ -110,17 +110,38 @@ do_mount() {
     sleep 2
     was="$(mounted_crash || true)"
     tag="crash-by-$leg-$$"
-    : > /tmp/mount-crash.err
-    out="$(perl -e 'alarm 150; exec @ARGV or exit 127' "$PLUG" --host "$ip" --port "$port" -c --mount "$vname:/data:$cmp" \
-      bash -c "cat '$cmp/seed.txt' && echo && printf '%s' '$tag' > '$cmp/from-crash.txt' && echo WROTE" 2>/tmp/mount-crash.err | tr -d '\r')"
-    cat /tmp/mount-crash.err >> /tmp/mount.err
+    # The next session. On macOS the system may still be giving up on the dead
+    # share when it starts: a forced unmount of smbfs waits for that, plug
+    # gives it ten seconds, then says so with what to do, and does not mount
+    # over it. The developer runs the command again a moment later. So does
+    # this cell, for as long as that is what plug said, and it says how many
+    # runs it took. (Two macOS legs in five on 31 December, the day after this
+    # part was written, where one run had always been enough.)
+    local ctry=1
+    : > /tmp/mount-crash.all
+    while :; do
+      : > /tmp/mount-crash.err
+      out="$(perl -e 'alarm 150; exec @ARGV or exit 127' "$PLUG" --host "$ip" --port "$port" -c --mount "$vname:/data:$cmp" \
+        bash -c "cat '$cmp/seed.txt' && echo && printf '%s' '$tag' > '$cmp/from-crash.txt' && echo WROTE" 2>/tmp/mount-crash.err | tr -d '\r')"
+      cat /tmp/mount-crash.err >> /tmp/mount.err
+      cat /tmp/mount-crash.err >> /tmp/mount-crash.all
+      echo "$out" | grep "WROTE" >/dev/null && break
+      grep "still giving up on it" /tmp/mount-crash.err >/dev/null || break
+      [ "$ctry" -lt 4 ] || break
+      ctry=$((ctry + 1)); sleep 15
+    done
     echo "$out" | grep "seed-from-$vname" >/dev/null || { echo "--- mount FAIL - crash: after a session was killed, the next one did not read the seed at $cmp (got: ${out:-nothing})"; ok=1; }
     echo "$out" | grep "WROTE" >/dev/null || { echo "--- mount FAIL - crash: after a session was killed, the next one could not write at $cmp"; ok=1; }
     served from-crash.txt "$tag" || ok=1
     if [ -n "$was" ]; then
       # It outlived its session: the next one must have said it cleaned it.
-      if grep "left by a previous session" /tmp/mount-crash.err >/dev/null; then
+      if grep "left by a previous session" /tmp/mount-crash.all >/dev/null; then
         crashed=", and a killed session's share (still mounted: $(printf '%s' "$was" | head -1 | cut -c1-60)) unmounted by the next"
+        [ "$ctry" = 1 ] || crashed="$crashed, at run $ctry of the command"
+      elif [ "$ctry" -gt 1 ] && echo "$out" | grep "WROTE" >/dev/null; then
+        # The system finished giving up between two runs: the unmount the
+        # first one had asked for went through after its ten seconds.
+        crashed=", and a killed session's share the system took over 10s to let go (plug said so), mounted at the same place at run $ctry of the command"
       else
         echo "--- mount FAIL - crash: $cmp was still mounted after the kill, and the next session did not say it unmounted it"
         echo "    it was: $was"; ok=1
