@@ -940,6 +940,10 @@ var (
 	mountAgainEvery = 2 * time.Second
 )
 
+// mountHeld reports whether the system still holds what is mounted at a path:
+// a var over the per-OS reader of the mount table, for the tests.
+var mountHeld = mountedAt
+
 // servedAgain is the second half of a re-provision: it waits for the helper
 // that was asked for and says the mount is back, as a name says it is reached
 // again. Where the OS reaches the helper through plug's forward, the forward
@@ -948,6 +952,12 @@ var (
 // asked for again has another name, the agent naming a helper after the
 // session's port: the share is mounted again on it, at the same letter or
 // link, so the paths the command holds keep their meaning.
+//
+// A system may also let a mount go while its server is away (macOS does, of a
+// share whose server stayed silent too long). What is left at the path is then
+// the empty directory the share was mounted on, where the command would read
+// nothing and write files that never reach the cluster. So a mount the system
+// no longer holds is mounted again, in place, through the same forward.
 func (s *mountSession) servedAgain(m *liveMount, reply mountReply, port string) {
 	stale := func() bool { return s.done.Load() || s.live.AgentPort() != port }
 	back, err := helperBack(s.tr, net.JoinHostPort(reply.host, reply.port), mountBackBudget, stale)
@@ -958,7 +968,8 @@ func (s *mountSession) servedAgain(m *liveMount, reply mountReply, port string) 
 	if !back {
 		return
 	}
-	if !m.mounted || m.fw != nil || m.host == reply.host {
+	byName := m.fw == nil
+	if !m.mounted || byName && m.host == reply.host || !byName && mountHeld(m.spec.path) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if !s.done.Load() {
@@ -973,6 +984,13 @@ func (s *mountSession) servedAgain(m *liveMount, reply mountReply, port string) 
 	// try, on a helper that was up). So the mount is tried until it holds, for
 	// as long as the helper is still the session's. The old mapping goes
 	// first, once; the teardown is let in between two tries.
+	//
+	// Let go by the system: there is no mapping to undo, and the mount goes
+	// back where it was, through the forward that already leads to the helper.
+	target := mountTarget{mountReply: reply, pass: m.pass}
+	if !byName {
+		target.local = m.fw.Addr()
+	}
 	deadline := time.Now().Add(mountBackBudget)
 	undone := false
 	for {
@@ -981,18 +999,22 @@ func (s *mountSession) servedAgain(m *liveMount, reply mountReply, port string) 
 			s.mu.Unlock()
 			return
 		}
-		if !undone {
+		if !undone && byName {
 			if err := unmountSMB(m.spec.path); err != nil {
 				s.mu.Unlock()
 				info("WARNING %s: still mounted on the helper that is gone, after reconnect: %v", m.what(), err)
 				return
 			}
-			undone = true
 		}
-		_, err := mountSMB(mountTarget{mountReply: reply, pass: m.pass}, m.spec.path)
+		undone = true
+		_, err := mountSMB(target, m.spec.path)
 		if err == nil {
 			m.host = reply.host
-			info("%s: served again after reconnect", m.what())
+			if byName {
+				info("%s: served again after reconnect", m.what())
+			} else {
+				info("%s: served again after reconnect, mounted again at %s (the system had let it go while its server was away)", m.what(), m.spec.path)
+			}
 			s.mu.Unlock()
 			return
 		}

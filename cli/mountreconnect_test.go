@@ -192,7 +192,9 @@ func TestAMountIsServedAgainOnTheHelperAskedForAgain(t *testing.T) {
 		notYet    int        // the machine does not find the helper's name for that many tries
 		moved     bool       // a later reconnect moved the session's port meanwhile
 		ended     bool       // the session is over
+		letGo     bool       // the system no longer holds the mount
 		remounted bool
+		inPlace   bool // mounted again where it was, nothing unmounted first
 		undone    bool // unmounted, and not mounted again
 		says      string
 	}{
@@ -201,6 +203,11 @@ func TestAMountIsServedAgainOnTheHelperAskedForAgain(t *testing.T) {
 		{name: "held by name, a name the machine finds at the third try", reply: now, notYet: 2, remounted: true, says: "[plug] /data of geo: served again after reconnect\n"},
 		{name: "held by name, the same helper", reply: was, says: "[plug] /data of geo: served again after reconnect\n"},
 		{name: "held through plug's forward", forward: true, reply: now, says: "[plug] /data of geo: served again after reconnect\n"},
+		{name: "held through plug's forward, let go by the system", forward: true, letGo: true, reply: now, inPlace: true, says: "[plug] /data of geo: served again after reconnect, mounted again at "},
+		{name: "held through plug's forward, let go, a workload's share", forward: true, share: true, letGo: true, reply: now, inPlace: true, says: "[plug] geo's files and volumes: served again after reconnect, mounted again at "},
+		{name: "held through plug's forward, let go, mounted at the third try", forward: true, letGo: true, reply: now, notYet: 2, inPlace: true, says: "[plug] /data of geo: served again after reconnect, mounted again at "},
+		{name: "held through plug's forward, let go, and it cannot be mounted again", forward: true, letGo: true, reply: now, mountErr: errors.New("mount_smbfs: server connection failed"), says: "[plug] WARNING /data of geo: could not be mounted again at "},
+		{name: "held by name, the same helper, whatever the mount table says", reply: was, letGo: true, says: "[plug] /data of geo: served again after reconnect\n"},
 		{name: "the helper never answers", reply: now, noAnswer: true, says: "[plug] WARNING /data of geo: not served after reconnect: its helper at plug-mnt-geo-4e5f6a7b:445 did not answer"},
 		{name: "this machine cannot mount it again", reply: now, mountErr: errors.New("System error 53"), undone: true, says: "[plug] WARNING /data of geo: could not be mounted again at "},
 		{name: "a later reconnect moved the port", reply: now, moved: true},
@@ -212,7 +219,7 @@ func TestAMountIsServedAgainOnTheHelperAskedForAgain(t *testing.T) {
 			mountBackBudget, mountAgainEvery = 300*time.Millisecond, 10*time.Millisecond
 			t.Cleanup(func() { mountBackBudget, mountAgainEvery = savedBudget, savedEvery })
 			smb := installFakeSMB(t)
-			smb.err, smb.failFirst = c.mountErr, c.notYet
+			smb.err, smb.failFirst, smb.letGo = c.mountErr, c.notYet, c.letGo
 			f := fakeMountSession(nil)
 			if c.noAnswer {
 				f.dial = func(string) (net.Conn, error) { return nil, errors.New("no route to host") }
@@ -251,6 +258,16 @@ func TestAMountIsServedAgainOnTheHelperAskedForAgain(t *testing.T) {
 				}
 				if m.host != now.host {
 					t.Errorf("the mount is held as on %q, want %q", m.host, now.host)
+				}
+			case c.inPlace:
+				if len(unmounted) != 0 || len(mounted) != 1 || where[0] != at {
+					t.Fatalf("not mounted again where it was: unmounted %q, mounted at %q, want %q and nothing undone", unmounted, where, at)
+				}
+				if got := mounted[0]; got.local != m.fw.Addr() || got.share != "vol" || got.user != was.user || got.pass != m.pass {
+					t.Errorf("mounted again as %+v, want through the mount's own forward %s, with its own credential", got, m.fw.Addr())
+				}
+				if !strings.Contains(said, at) {
+					t.Errorf("said %q, want the path it was mounted at again", said)
 				}
 			case c.undone:
 				if len(unmounted) != 1 || len(mounted) != 0 {

@@ -52,6 +52,9 @@ type fakeSMB struct {
 	// failFirst mounts are refused before one holds, the way a name the
 	// machine does not find yet is.
 	failFirst int
+	// letGo: the system no longer holds what was mounted (mountHeld), until
+	// something is mounted again.
+	letGo bool
 }
 
 // seen is what was mounted and unmounted so far, copies.
@@ -63,9 +66,14 @@ func (s *fakeSMB) seen() (mounted []mountTarget, at, unmounted []string) {
 
 func installFakeSMB(t *testing.T) *fakeSMB {
 	t.Helper()
-	savedMount, savedUnmount := mountSMB, unmountSMB
-	t.Cleanup(func() { mountSMB, unmountSMB = savedMount, savedUnmount })
+	savedMount, savedUnmount, savedHeld := mountSMB, unmountSMB, mountHeld
+	t.Cleanup(func() { mountSMB, unmountSMB, mountHeld = savedMount, savedUnmount, savedHeld })
 	s := &fakeSMB{}
+	mountHeld = func(string) bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.letGo
+	}
 	mountSMB = func(target mountTarget, path string) (string, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -81,6 +89,7 @@ func installFakeSMB(t *testing.T) *fakeSMB {
 		}
 		s.mounted = append(s.mounted, target)
 		s.at = append(s.at, path)
+		s.letGo = false
 		return path, nil
 	}
 	unmountSMB = func(path string) error {
