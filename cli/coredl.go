@@ -131,7 +131,12 @@ func ensureVersion(v string, cfg config) (*os.File, error) {
 		tmp.Close()
 		return nil, err
 	}
-	tmp.Chmod(0o755)
+	// Said here: a core that is not executable fails later, at its exec, with
+	// "permission denied" on a file this function is the one to have written.
+	if err := makeExecutable(tmp); err != nil {
+		tmp.Close()
+		return nil, fmt.Errorf("making the downloaded core executable: %w", err)
+	}
 	if err := tmp.Close(); err != nil {
 		return nil, err
 	}

@@ -545,6 +545,10 @@ func launcherFollow(local, remote string) (replace bool, why string) {
 // replaced without an installer running. Never reassigned outside tests.
 var replaceBinary = replaceBinaryFile
 
+// makeExecutable gives a binary plug has just written its mode. A var for the
+// tests: a filesystem that refuses the mode is not one a test can ask for.
+var makeExecutable = func(f *os.File) error { return f.Chmod(0o755) }
+
 func replaceBinaryFile(target string, data []byte, grant func(*os.File)) error {
 	dir := filepath.Dir(target)
 	tmp, err := os.CreateTemp(dir, ".plug-update-*")
@@ -556,7 +560,12 @@ func replaceBinaryFile(target string, data []byte, grant func(*os.File)) error {
 		tmp.Close()
 		return err
 	}
-	tmp.Chmod(0o755)
+	// Said here, before the binary in place is touched: installed without its
+	// mode, the new plug would be a file the shell refuses to run.
+	if err := makeExecutable(tmp); err != nil {
+		tmp.Close()
+		return fmt.Errorf("making the new binary executable: %w", err)
+	}
 	if grant != nil {
 		grant(tmp)
 	}
