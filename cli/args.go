@@ -64,12 +64,13 @@ Options:
   -s, --serve=<name>:<cluster-port>:<local-port>
                          publish this process in the cluster as <name>: workloads
                          reaching <name>:<cluster-port> land on 127.0.0.1:<local-port>
-                         for this session. The agent creates the name on the fly
-                         (Docker socket / Kubernetes RBAC), or you pre-declare it.
-                         If a deployed workload already owns the name, it is
-                         parked for the session (containers stopped, Swarm
-                         service scaled to 0, k8s Service repointed) and
-                         restored when the session ends.
+                         for this session. The agent creates the name on the fly,
+                         with the access its deployment gives it (the Docker
+                         socket, or its Kubernetes Role).
+                         If a deployed workload already owns the name, plug
+                         takes its place for the session: the application is
+                         stopped, your process answers for it, and it is put
+                         back when the session ends.
                          Repeatable, and the options may come in any order.
                          <local-port> may be a NAME instead of a number - plug
                          then picks a free port for the session and writes it

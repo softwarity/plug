@@ -975,7 +975,7 @@ func tofuHostKey(path, addr string, note func(string, ...any)) ssh.HostKeyCallba
 				}
 				if strictHostKey() {
 					return fmt.Errorf("agent host key for %s changed, and PLUG_STRICT_HOSTKEY is set: refusing to connect. "+
-						"If the agent was restarted (it regenerates its host key at every start), remove the line "+
+						"If the agent was redeployed (a new container makes a new host key), remove the line "+
 						"starting with %q from %s and connect again; if it was not, something may be sitting "+
 						"between this machine and the cluster", addr, addr, path)
 				}
