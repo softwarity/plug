@@ -72,6 +72,21 @@ is the same, and so is everything it does.
 
 ### Smaller things
 
+- On macOS, after a session that died with a volume mounted, the next one at
+  the same path waits for the system to let go of the dead share while its
+  helper starts, then mounts. If the system still holds it, the session says
+  what is in the way and what to do, where it used to end on "Resource busy".
+- On Windows, the directory the plug service runs from is writable by
+  administrators and SYSTEM alone, whatever had been granted there before, and
+  the service puts that back at each start: an installation made by an older
+  plug is covered with nothing to run.
+- A variable whose value runs over several lines (a certificate, a key) reaches
+  an older plug, which reads the answer line by line, as one variable cut at
+  its first line, and never as several.
+- The agent ends a request whose answer nobody reads: a client that asked for
+  the installer and read none of it no longer keeps a download slot.
+- `plug --help` names `--force`, which `plug update` asks for before it takes
+  a release older than the one the cluster runs.
 - A core or an update written on a filesystem that refuses a file its mode is
   reported there, by name, where it used to surface later as "permission
   denied" on a binary plug had just installed.
