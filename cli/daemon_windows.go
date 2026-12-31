@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,6 +69,20 @@ func (s *plugService) Execute(_ []string, r <-chan svc.ChangeRequest, changes ch
 	reconcileOnce(ct, tunnels) // open the starting cluster's tunnel before RUNNING
 	changes <- svc.Status{State: svc.Running, Accepts: accepts}
 	info("service: global datapath up (multicluster), %d cluster(s)", len(tunnels))
+	// The directory this binary runs from, put back under lock at each start.
+	// The lock is made when the service is created, so an installation from
+	// before it was complete kept what its owner could still write there; the
+	// service is SYSTEM and closes that itself, with nobody asked to run
+	// anything. Beside the start, which does not wait for it.
+	go func() {
+		exe, err := os.Executable()
+		if err != nil {
+			return
+		}
+		if owner, perms := lockServiceDir(filepath.Dir(exe)); owner != nil || perms != nil {
+			info("service: %s could not be put back under lock (owner: %v, permissions: %v)", filepath.Dir(exe), owner, perms)
+		}
+	}()
 
 	stop := make(chan struct{})
 	reconciled := reconcileLoop(ct, tunnels, stop)
@@ -174,6 +190,9 @@ func installService() {
 	if s, err := m.OpenService(tun.ServiceName); err == nil {
 		s.Close()
 		info("service %q already installed", tun.ServiceName)
+		// Its directory is put back under lock all the same: an installation
+		// from before the lock was complete is closed by running this again.
+		protectServiceBinary(exe)
 		return
 	}
 	s, err := m.CreateService(tun.ServiceName, exe, mgr.Config{
@@ -225,32 +244,56 @@ func installService() {
 // re-checked later.
 func protectServiceBinary(exe string) {
 	dir := filepath.Dir(exe)
-	// The owner first. Installed without elevation, the directory and what is
-	// in it belong to the user, and an owner may rewrite the permissions of
-	// what they own whatever those permissions say: the grants below would be
-	// theirs to undo, and plug.exe theirs to replace again. Administrators own
-	// it from here on, the files with it (/T), and the service is unaffected:
-	// SYSTEM keeps its full access by the grant.
-	if out, err := exec.Command("icacls.exe", dir, "/setowner", "*S-1-5-32-544", "/T", "/C").CombinedOutput(); err != nil {
-		info("warning: could not hand %s to Administrators (%v: %s).\n"+
+	owner, perms := lockServiceDir(dir)
+	if owner != nil {
+		info("warning: could not hand %s to Administrators (%v).\n"+
 			"      Its owner can still change its permissions, and a SYSTEM service runs the\n"+
-			"      binary in there. Fix the owner by hand, or accept it knowingly.", dir, err, out)
+			"      binary in there. Fix the owner by hand, or accept it knowingly.", dir, owner)
 	}
-	out, err := exec.Command("icacls.exe", dir,
-		"/inheritance:r",
-		"/grant:r", "*S-1-5-32-544:(OI)(CI)F",
-		"/grant:r", "*S-1-5-18:(OI)(CI)F",
-		"/grant:r", "*S-1-5-11:(OI)(CI)RX",
-	).CombinedOutput()
-	if err != nil {
-		info("warning: could not protect %s (%v: %s).\n"+
+	if perms != nil {
+		info("warning: could not protect %s (%v).\n"+
 			"      A SYSTEM service runs the binary in there, so anything able to write that\n"+
 			"      directory can replace it and become SYSTEM. Fix the permissions by hand,\n"+
-			"      or accept it knowingly.", dir, err, out)
+			"      or accept it knowingly.", dir, perms)
 		return
 	}
 	info("%s is now writable by administrators only: a SYSTEM service runs the binary in it.", dir)
 	info("`plug update` will need an elevated shell from now on.")
+}
+
+// lockServiceDir leaves dir, and every file in it, writable by Administrators
+// and SYSTEM alone. It answers what failed: the owner, or the permissions.
+//
+// The owner first. Installed without elevation, the directory and what is in
+// it belong to the user, and an owner may rewrite the permissions of what they
+// own whatever those permissions say: the grants would be theirs to undo, and
+// plug.exe theirs to replace again. Administrators own it from here on, the
+// files with it (/T), and the service is unaffected: SYSTEM keeps its full
+// access by the grant.
+//
+// Then whatever anybody wrote there for themselves. /grant:r replaces the
+// entries of the accounts it names and of no other: an entry the user had put
+// on the directory or on plug.exe while they owned them stayed through it, and
+// with it the right to replace what SYSTEM runs. /reset leaves each file with
+// what it inherits and nothing else, and the last step takes away what the
+// directory itself inherited before it grants.
+func lockServiceDir(dir string) (owner, perms error) {
+	run := func(args ...string) error {
+		if out, err := exec.Command("icacls.exe", append([]string{dir}, args...)...).CombinedOutput(); err != nil {
+			return fmt.Errorf("%v: %s", err, bytes.TrimSpace(out))
+		}
+		return nil
+	}
+	owner = run("/setowner", "*S-1-5-32-544", "/T", "/C")
+	if err := run("/reset", "/T", "/C"); err != nil {
+		return owner, err
+	}
+	return owner, run(
+		"/inheritance:r",
+		"/grant:r", "*S-1-5-32-544:(OI)(CI)F",
+		"/grant:r", "*S-1-5-18:(OI)(CI)F",
+		"/grant:r", "*S-1-5-11:(OI)(CI)RX",
+	)
 }
 
 // removeService deletes the SCM service (`plug remove-service`, elevated).
