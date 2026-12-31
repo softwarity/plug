@@ -1,0 +1,100 @@
+# Dependabot: what proposes the updates of what this repository depends on,
+# once a week, one pull request per group below.
+#
+# A pull request here is a PROPOSAL. Updates are applied on main, validated
+# there by the whole pipeline, and the pull request closes by itself once main
+# carries its change: nothing is merged from a branch.
+#
+# What to expect of its own run: every branch runs the pipeline, Dependabot's
+# included, and its branches run without the repository's secrets. The jobs
+# that need none (the unit tests on three systems, the agent's, the TUN
+# selftests, govulncheck) say whether the update compiles and passes; the jobs
+# that publish an image or start a cluster cannot, and are red there.
+#
+# What ships (the CLI, the agent, its image, the workflows, the site) and what
+# only tests it (the e2e clients and services) are separate groups, so that a
+# fixture's update never rides in a pull request about the product.
+
+version: 2
+
+updates:
+  # The two binaries. The agent is also a library a gateway links: an update of
+  # its modules reaches that gateway at its next release of plug.
+  - package-ecosystem: gomod
+    directories: ["/cli", "/agent"]
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Europe/Paris }
+    groups:
+      go-modules:
+        patterns: ["*"]
+
+  # The agent's image.
+  - package-ecosystem: docker
+    directory: /agent
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Europe/Paris }
+    groups:
+      agent-image:
+        patterns: ["*"]
+
+  # The workflows and the composite actions. Third-party actions are pinned to a
+  # commit (see ci.yml): this is what moves the pin, with the release it names.
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/e2e-leg"]
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Europe/Paris }
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The documentation site. Angular moves as one, and decides which TypeScript
+  # it accepts: TypeScript's minors and majors wait for the Angular that takes
+  # them, its patches come through.
+  - package-ecosystem: npm
+    directory: /docs
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Europe/Paris }
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      angular:
+        patterns: ["@angular/*", "@angular-devkit/*", "@angular-eslint/*", "angular-eslint", "ng-packagr"]
+      docs:
+        patterns: ["*"]
+        exclude-patterns: ["@angular/*", "@angular-devkit/*", "@angular-eslint/*", "angular-eslint", "ng-packagr"]
+
+  # The e2e fixtures: the clients a leg runs through plug, and the services of
+  # the test clusters.
+  - package-ecosystem: gomod
+    directories:
+      - /e2e/clients/go
+      - /e2e/echo-local
+      - /e2e/sink
+      - /e2e/services/chaos
+      - /e2e/services/flaky
+      - /e2e/services/gateway
+      - /e2e/services/grpc
+      - /e2e/services/prober
+      - /e2e/services/websocket
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Europe/Paris }
+    groups:
+      e2e-go:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /e2e/clients/node
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Europe/Paris }
+    groups:
+      e2e-node:
+        patterns: ["*"]
+
+  - package-ecosystem: maven
+    directory: /e2e/clients/java
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Europe/Paris }
+    groups:
+      e2e-java:
+        patterns: ["*"]
+
+  - package-ecosystem: pip
+    directory: /e2e/clients/python
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Europe/Paris }
+    groups:
+      e2e-python:
+        patterns: ["*"]
