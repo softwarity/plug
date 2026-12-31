@@ -33,6 +33,12 @@ e2e/services/*/gateway
 e2e/services/*/grpc
 e2e/services/*/websocket
 
+# The release's private key, wherever a copy of it lands in this folder: the
+# one that signs the binaries lives in the repository's secrets and in a vault,
+# and a file named like it must never be one `git add` away from the public.
+release_ed25519.key
+*.key
+
 # Local maintainer notes, never published
 release-manual.md
 AUDIT-*.md
