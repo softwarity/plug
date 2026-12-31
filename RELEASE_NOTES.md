@@ -21,8 +21,11 @@ which a team meets in ordinary use:
 - Sixteen of a team's requests run at once; the next ones wait their turn and
   run as soon as one ends. A team that starts at the same second sees a start
   that takes a moment longer, and nothing is refused short of a line of 256.
-- The agent holds 512 connections. The one past that is told so, with "retry
-  shortly", and nothing already open is touched.
+- The agent holds 512 connections of its members, and counts the anonymous
+  download account's apart, so that a download never takes a member's place.
+  A download connection that does nothing is closed after a minute. The
+  connection past a ceiling is told so, with "retry shortly", and nothing
+  already open is touched.
 - On Docker and Swarm the agent asks the engine only for the containers on its
   own networks, and only for the services that hold a stand-in, where it used
   to read the whole list of a busy host.
