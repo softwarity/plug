@@ -2,6 +2,69 @@
 
 ## NEXT RELEASE
 
+### Reading a workload does not open its stand-in
+
+While a session holds a workload's place, the stand-in that runs there knows
+its session by a token. The workload's own description (the pod template on
+Kubernetes, the service's spec on Swarm, the container's environment on Docker)
+now carries the hash of that token and never the token: an account that may
+only look at the workload reads nothing it could use to move the workload's
+ports or to be served its files. A session that was running when the agent was
+updated keeps its stand-in.
+
+### An agent that stays within its memory
+
+On Kubernetes the shipped Deployment gives the agent 128 Mi, and everything a
+session asks of it runs in that allowance. Three things keep it there, none of
+which a team meets in ordinary use:
+
+- Sixteen of a team's requests run at once; the next ones wait their turn and
+  run as soon as one ends. A team that starts at the same second sees a start
+  that takes a moment longer, and nothing is refused short of a line of 256.
+- The agent holds 512 connections. The one past that is told so, with "retry
+  shortly", and nothing already open is touched.
+- On Docker and Swarm the agent asks the engine only for the containers on its
+  own networks, and only for the services that hold a stand-in, where it used
+  to read the whole list of a busy host.
+
+The agent also starts faster after a restart beside other agents: sessions that
+are gone with their address are all asked at once, where each used to be waited
+for in turn.
+
+### A mount the system let go is put back
+
+When a share's server stays away too long, macOS unmounts the share by itself.
+What is left at the path is then an empty directory, where your command would
+read nothing and write files that never reach the cluster. After a reconnect,
+plug now looks, and mounts the volume again at the same path when the system no
+longer holds it. The session says so: `served again after reconnect, mounted
+again at <path>`.
+
+### `plug mcp`: showing secrets is your decision
+
+`env_of` masks the values that look like secrets. It now reads the value as
+well as the variable's name: the password inside a URL
+(`postgres://app:***@db:5432/orders`, the host and the database stay readable),
+a private key, a signed token, a credential that starts with its issuer's
+prefix. And what lifts the mask is no longer a word in the agent's request:
+start the server as `plug mcp --reveal` on the machines where the agent may
+read credentials. Asked without it, the answer keeps its mask and says how to
+lift it.
+
+### A request the agent never answers ends by itself
+
+A session asks the agent for each thing it needs (a name, an environment, a
+volume). A request left without an answer on a connection that was otherwise
+fine used to hold the session's start, or its end, for as long as the
+connection lived. It now ends after ten minutes, well past the slowest answer
+there is, and the session says which request it was.
+
+### Smaller things
+
+- A core or an update written on a filesystem that refuses a file its mode is
+  reported there, by name, where it used to surface later as "permission
+  denied" on a binary plug had just installed.
+
 ---
 
 ## 3.2.1
