@@ -509,6 +509,68 @@ trap 'rc=$?
 # first two fields are the ones read here, which is what the fallback is for.
 ps_all() { ps -A -o pid=,ppid=,etime=,args= 2>/dev/null || ps 2>/dev/null; }
 
+# stuck_report prints what a stuck cell leaves to read. The cell watchdog
+# (e2e-matrix.sh) calls it and then ends the cell, so what is not printed here
+# is gone: a Windows cell sat twelve minutes in one `plug -c`, and the report
+# was a heading with nothing under it, because Git Bash's ps does not list a
+# native program and the cell's file was not one of the four names tailed.
+#
+# $1 is the shell whose tree is the cell's: the plug processes asked where they
+# are (below) are its descendants only. Cells run beside the chain, and a
+# session of theirs must not be ended by a cell that is not theirs.
+stuck_report() {
+  echo "--- what this shell was doing ---"
+  # `plugin` is excluded because -A returns the whole machine: a macOS runner
+  # answers PlugInLibraryService and half a dozen audio plug-ins to a
+  # case-insensitive `plug`, 94 lines of them against 9 real ones, and head
+  # would show the noise instead of the session.
+  ps_all | grep -iE "plug|sink|echo-local|curl" | grep -viE "plugin" | grep -v grep | head -20
+  # What the cells keep of their sessions, the newest first, whatever each cell
+  # called its files.
+  # shellcheck disable=SC2012 # the names are the harness's own, and mtime order is the point
+  for sr_f in $(ls -t /tmp/*.out /tmp/*.err 2>/dev/null | head -8); do
+    [ -s "$sr_f" ] && { echo "--- $sr_f ---"; tail -8 "$sr_f"; }
+  done
+  case "${os:-}" in
+    win)
+      # Git Bash's ps lists what bash started, by MSYS's relay for each. A
+      # native program (plug.exe, the command it runs) is Windows's to list:
+      # its parent, when it started, its whole command line.
+      echo "--- the native programs, as Windows lists them ---"
+      # shellcheck disable=SC2016 # PowerShell's own variables, not the shell's
+      powershell -NoProfile -Command 'Get-CimInstance Win32_Process | Where-Object { $_.Name -match "^(plug|curl|echo-local|sink|net)" } | ForEach-Object { "{0} ppid {1} since {2:HH:mm:ss} {3}" -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate, $_.CommandLine }' 2>&1 | tr -d '\r' | head -20
+      echo "--- the plug service, last lines ---"
+      tail -40 /c/ProgramData/plug/service.log 2>/dev/null | tr -d '\r'
+      return 0 ;;
+    mac)
+      echo "--- the datapath daemon, last lines ---"
+      sudo -n tail -40 /var/run/plug/daemon.log 2>/dev/null ;;
+  esac
+  # Where each plug of this cell is stuck. A Go program answers SIGQUIT with
+  # the stack of every goroutine on its stderr, and leaves; plug passes on to
+  # its command the signals that ask it to stop, and this is not one of them.
+  # That stderr is the step's log or one of the cell's files, read again here.
+  # plug holds privilege, so the signal is root's to send. Windows has no such
+  # signal, hence the return above.
+  sr_tree() {
+    for sr_c in $(ps_all | awk -v p="$1" '$2==p {print $1}'); do echo "$sr_c"; sr_tree "$sr_c"; done
+  }
+  sr_pids=""
+  for sr_p in $(sr_tree "$1"); do
+    ps_all | awk -v p="$sr_p" '$1==p && $4 ~ /(^|\/)plug$/ {f=1} END {exit !f}' && sr_pids="$sr_pids $sr_p"
+  done
+  [ -n "$sr_pids" ] || return 0
+  echo "--- asking each plug of this cell where it is (SIGQUIT):$sr_pids ---"
+  for sr_p in $sr_pids; do sudo -n kill -QUIT "$sr_p" 2>/dev/null || kill -QUIT "$sr_p" 2>/dev/null; done
+  sleep 2
+  # shellcheck disable=SC2012 # as above
+  for sr_f in $(ls -t /tmp/*.out /tmp/*.err 2>/dev/null | head -8); do
+    grep -q "^goroutine " "$sr_f" 2>/dev/null || continue
+    echo "--- $sr_f, the stacks ---"
+    awk '/^SIGQUIT|^goroutine /{on=1} on' "$sr_f" | head -150
+  done
+}
+
 # end_pid SIG PID ends a backgrounded program, and on Windows that program ONLY.
 #
 # Git Bash's kill does not signal a native program (plug.exe, echo-local.exe):

@@ -132,18 +132,10 @@ fi
 if [ "$phase" != setup ]; then
   ( sleep "$CELL_MAX"
     echo "::error::the '$phase' cell has been running for ${CELL_MAX}s and is not slow, it is stuck." >&2
-    echo "--- what this shell was doing ---" >&2
-    # shellcheck disable=SC2009 # pgrep is not on Git Bash, and the elapsed time
-    # and full argv are the whole point: which session, started when.
-    #
-    # `plugin` is excluded because -A now returns the whole machine: a macOS
-    # runner answers PlugInLibraryService and half a dozen audio plug-ins to a
-    # case-insensitive `plug`, 94 lines of them here against 9 real ones, and
-    # head -20 would show the noise instead of the session.
-    ps_all | grep -iE "plug|sink|echo-local" | grep -viE "plugin" | grep -v grep | head -20 >&2
-    for f in /tmp/gw.out /tmp/serve.out /tmp/takeover.out /tmp/resilience.out; do
-      [ -s "$f" ] && { echo "--- $f ---" >&2; tail -8 "$f" >&2; }
-    done
+    # The processes, the cell's files, the service's log and where each plug
+    # of this cell is stuck (stuck_report, lib.sh): printed before the tree is
+    # cut, which takes all of it away.
+    stuck_report "$$" >&2
     # The TREE, not the shell alone, and this is the half that was missing.
     #
     # Killing $$ ends the script and nothing else. The children it leaves behind
