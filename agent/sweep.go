@@ -81,14 +81,16 @@ type sweepTarget func() []sweepItem
 //  5. The dead session's object is retired: dropped, or set to linger.
 func sweep(target sweepTarget) {
 	now := time.Now()
-	for _, it := range target() {
+	items := target()
+	alive := liveAll(items)
+	for i, it := range items {
 		if it.stamp != "" {
 			if lingerExpired(it.stamp, now) && it.drop != nil {
 				it.drop()
 			}
 			continue
 		}
-		if it.live != nil && it.live() {
+		if alive[i] {
 			if it.serving != nil {
 				it.serving()
 			}
@@ -114,6 +116,51 @@ func sweep(target sweepTarget) {
 			it.drop()
 		}
 	}
+}
+
+// sweepProbes is how many sessions a pass asks at once.
+const sweepProbes = 16
+
+// liveAll asks, at once, the session of every object the rules will ask about
+// (not a lingering one, which is judged by its stamp). A session that is gone
+// with its address answers nothing, and the question waits out its dial: asked
+// one after the other, sixteen such owners were eight seconds of every pass,
+// and of the agent's start, which runs one before it says it is ready. The
+// rules are then applied in the listing's order, as before.
+//
+// A question that panics does so in the caller, where the pass's own guard is.
+func liveAll(items []sweepItem) []bool {
+	alive := make([]bool, len(items))
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		panicked any
+	)
+	slots := make(chan struct{}, sweepProbes)
+	for i, it := range items {
+		if it.stamp != "" || it.live == nil {
+			continue
+		}
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			defer func() {
+				if r := recover(); r != nil {
+					mu.Lock()
+					panicked = r
+					mu.Unlock()
+				}
+			}()
+			alive[i] = it.live()
+		}()
+	}
+	wg.Wait()
+	if panicked != nil {
+		panic(panicked)
+	}
+	return alive
 }
 
 // lingering narrows a target to the objects that carry a linger stamp: what
