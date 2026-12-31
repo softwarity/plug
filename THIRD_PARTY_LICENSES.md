@@ -54,11 +54,13 @@ covers only the `plug-agent` binary plug adds, not the files below.
 | `github.com/softwarity/smbserver` | SMB server - what a mount helper serves a workload's volume with | Apache-2.0 |
 | Debian `ca-certificates` | the root certificates the agent's HTTPS requests trust | MPL-2.0 |
 | Debian `base-files`, `netbase`, `media-types`, `tzdata` | `/etc` skeleton, protocol and service names, MIME types, time zones | GPL-2.0+ · public domain |
+| WinTUN `wintun.dll` 0.14.1, amd64 and arm64 (upstream's prebuilt binaries) | the Windows TUN driver library, served to the Windows installer, which puts it beside `plug.exe` | WinTUN's license for its prebuilt binaries: the license file shipped in the upstream archive |
 
 Sources:
 
 - **distroless** - <https://github.com/GoogleContainerTools/distroless>
 - **Debian** - <https://sources.debian.org>
+- **WinTUN** - <https://www.wintun.net/>, fetched at build from `https://www.wintun.net/builds/wintun-0.14.1.zip` and checked against a pinned SHA-256 (`agent/Dockerfile`). Upstream publishes the source under GPL-2.0 and the prebuilt DLLs under a separate license, the one in that archive.
 
 ---
 
@@ -66,4 +68,6 @@ None of these licenses restrict redistribution alongside a source-available
 license like FSL: BSD, MIT and Apache-2.0 are permissive (no obligation flows
 back onto plug), and the GPL of Debian's base files only reaches the aggregated
 image, not plug's own code: they are data files beside it (mere aggregation),
-not linked into plug's code.
+not linked into plug's code. The WinTUN DLLs stand apart from that reasoning:
+they are upstream's prebuilt binaries, served unmodified, under the terms of
+the license file in their archive.

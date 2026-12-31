@@ -152,9 +152,10 @@ import { RouterLink } from '@angular/router';
       </li>
       <li>
         <strong>macOS</strong> - a setuid-root helper holds the TUN + DNS, then drops your command
-        back to your user. Because macOS repoints DNS machine-wide, the data path lives in a small
-        per-cluster <strong>daemon</strong> that survives each run and restores your DNS ~30 s after
-        the last <code>plug</code> of that cluster exits (<code>plug down</code> stops it now).
+        back to your user. Because macOS repoints DNS machine-wide, the data path lives in one small
+        <strong>daemon</strong> for the whole machine, holding a tunnel per cluster in use. It
+        survives each run and restores your DNS ~30 s after the last <code>plug</code> exits,
+        whatever its cluster (<code>plug down</code> stops it now).
       </li>
       <li>
         <strong>Windows</strong> - the data path lives in a <strong>SYSTEM service</strong> installed

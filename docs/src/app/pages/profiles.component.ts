@@ -87,8 +87,9 @@ plug rm staging          # remove a profile</app-code>
     <p>
       plug is a small <strong>launcher</strong>, like <code>nvm</code> or <code>rustup</code>. The
       binary on your <code>PATH</code> does almost nothing itself: on each run it asks the agent
-      which version it speaks, then executes <em>that exact version</em> from
-      <code>~/.plug/versions/</code> - downloading it once from the cluster if missing.
+      which version it speaks, then executes <em>that exact version</em> from its cache
+      (<code>~/.plug/versions/</code> on Linux and Windows, <code>/var/db/plug/versions/</code> on
+      macOS, where it belongs to root) - downloading it once from the cluster if missing.
     </p>
     <ul>
       <li><strong>Each cluster runs its own version.</strong> A cluster on 1.1 and one on 1.3 both work - no in-place replacement, no upgrade churn on the binary you installed.</li>
@@ -125,7 +126,8 @@ plug versions        # launcher + every cached cluster version</app-code>
       <strong>different</strong> one, name it: <code>plug -p neo update tag</code> takes the newest
       release published, <code>plug -p neo update latest</code> the latest stream, and
       <code>plug -p neo update feat-09</code> a branch's tag at whatever it points to now - an exact
-      release (<code>2.3.0</code>) works too, downgrades included. The agent checks the tag exists on
+      release (<code>2.3.0</code>) works too; one older than the release the cluster runs is a
+      rollback, refused unless you add <code>--force</code>. The agent checks the tag exists on
       the registry before repointing anything: aiming a deployment at a tag nobody published would
       leave you with an agent that cannot pull.
     </p>

@@ -304,7 +304,11 @@ ssh -p 2222 get@&lt;host&gt; cat /etc/shadow                  # ignored</app-cod
       actually runs. The CLI binaries inside are signed too, with plug's release key: a launcher
       checks that signature before it runs a core it downloaded from the agent, an update before
       it replaces plug, and the installer before it grants plug its privilege (the WinTUN driver
-      included, on Windows). A binary that does not carry it is not installed.
+      included, on Windows). A binary that does not carry it is not installed. At install, that
+      check is run by the plug just downloaded, against the key built into it: it refuses what an
+      image built without the release key serves, and a file damaged or replaced in the image or
+      on the way, but it cannot refuse an agent that serves an installer and a binary of its own.
+      Every later check is made by the plug already on your machine.
     </p>
 
     <h3>The rules</h3>

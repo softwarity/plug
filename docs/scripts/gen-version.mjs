@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 // In CI there is no fallback: a missing tag there means the checkout is
 // shallow (fetch-depth: 0 is required), and the build fails rather than
 // publishing a stale pin in silence.
-const FALLBACK = '2.21.3';
+const FALLBACK = '3.2.1';
 
 function latestTag() {
   try {

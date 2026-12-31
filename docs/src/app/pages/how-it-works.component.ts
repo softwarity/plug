@@ -51,10 +51,11 @@ import { PausableComponent } from '../pausable/pausable.component';
     </div>
     </app-pausable>
 
-    <h3>One connection, both directions</h3>
+    <h3>One agent, both directions</h3>
     <p>
-      plug keeps a single encrypted connection between your machine and a small
-      <strong>agent</strong> that lives in the cluster. Everything travels through it.
+      plug talks to a small <strong>agent</strong> that lives in the cluster over encrypted SSH
+      connections, all opened from your machine. One carries your process's traffic to the
+      cluster; a run that serves a name holds another, its own. Everything travels through them.
     </p>
     <ul>
       <li>
@@ -308,7 +309,9 @@ import { PausableComponent } from '../pausable/pausable.component';
     <p>
       Everything plug sets up belongs to the session: the name it serves, the service it stopped,
       what stands in for it. They go when your command ends. If your machine disappears instead,
-      the agent notices and puts things back within the minute. And a connection that drops, a
+      the agent puts things back itself, within a few minutes: it gives up on a connection that
+      has gone silent after about a minute and a half, and once a minute it restores what a
+      session that no longer answers had stopped. And a connection that drops, a
       laptop that sleeps, a VPN that reconnects, an agent that restarts, is re-established without
       restarting your command.
     </p>

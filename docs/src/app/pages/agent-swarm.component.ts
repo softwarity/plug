@@ -11,7 +11,8 @@ import { FileComponent } from '../file/file.component';
 
     <p>
       The agent is deliberately boring: a small image holding one static Go binary and no shell at
-      all, an SSH server with nothing behind it to reach. No state, no volume, no configuration. Its only job is to
+      all, an SSH server with nothing behind it to reach. By default it needs no data volume and no
+      configuration: the state it keeps, its host key, lives in the container. Its only job is to
       <em>be inside</em> the overlay networks and dial services on the CLI's behalf
       (<code>direct-tcpip</code>). The
       same image runs on <a routerLink="/kubernetes">Kubernetes</a> too.
@@ -62,14 +63,14 @@ docker stack deploy -c plug-stack.yml plug</app-code>
         <tr><th scope="col">Tag</th><th scope="col">Meaning</th></tr>
       </thead>
       <tbody>
-        <tr><td><code>latest</code></td><td>Last build of <code>main</code></td></tr>
-        <tr><td><code>x.y.z</code> / <code>x.y</code> / <code>x</code></td><td>Released versions (created by the Release workflow, matching the GitHub Release of the CLI)</td></tr>
+        <tr><td><code>latest</code></td><td>The newest image of <code>main</code>: the last release, or a later build of <code>main</code> that passed every test</td></tr>
+        <tr><td><code>x.y.z</code> / <code>x.y</code> / <code>x</code></td><td>Released versions, named when a tested build of <code>main</code> is approved for release (the release job of the CI workflow), with the GitHub Release of the same version</td></tr>
       </tbody>
     </table>
     </div>
     <p>
-      Multi-arch manifest - <code>linux/amd64</code> and <code>linux/arm64</code>, each built on
-      native runners (no QEMU). Hosted on
+      Multi-arch manifest - <code>linux/amd64</code> and <code>linux/arm64</code>, each compiled by
+      Go for its architecture, not emulated. Hosted on
       <a href="https://hub.docker.com/r/softwarity/plug" target="_blank" rel="noopener">Docker Hub</a>.
     </p>
 
@@ -86,7 +87,7 @@ docker stack deploy -c plug-stack.yml plug</app-code>
     <p>
       The version baked into the image (and stamped into every binary) is what the
       <a routerLink="/profiles">launcher</a> asks for to run the matching version. Released images
-      carry a real <code>x.y.z</code>; <code>latest</code> carries <code>dev</code>.
+      carry a real <code>x.y.z</code>; a build of <code>main</code> carries <code>dev</code> and its commit.
     </p>
 
     <h3>The name in the cluster</h3>
@@ -166,9 +167,9 @@ docker stack deploy -c plug-stack.yml plug</app-code>
     <h3>Under the hood</h3>
     <ul>
       <li>Two SSH users: <code>plug</code> (public-key, runs the tunnel) and <code>get</code> (passwordless, <code>ForceCommand</code>-locked to serving a binary) - see <a routerLink="/security">Security model</a>.</li>
-      <li>Host keys are generated at container start - connections use <code>StrictHostKeyChecking=no</code>, consistent with the <a routerLink="/security">no-auth model</a>.</li>
+      <li>The host key is made on first start and kept in the agent's state directory (<code>/var/lib/plug/state</code>), in the container: a recreated container makes a new one, and an agent that admits by approval keeps its key with its members instead. The install one-liner skips the check (<code>StrictHostKeyChecking=no</code>); plug pins the key from then on, see <a routerLink="/security">Security model</a>.</li>
       <li>The <code>plug</code> account may forward: the CLI splices each flow onto an SSH <code>direct-tcpip</code> channel, so the agent does the real dials from inside the cluster.</li>
-      <li>The container logs its attached networks at startup - <code>docker service logs &lt;stack&gt;_plug</code> is your first debugging stop.</li>
+      <li>The agent logs to the container's output - <code>docker service logs &lt;stack&gt;_plug</code> is your first debugging stop.</li>
     </ul>
   `,
 })

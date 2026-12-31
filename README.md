@@ -140,8 +140,12 @@ From an empty cluster to a first run:
   only on a cluster you trust. Kubernetes and OpenShift use a namespace-scoped
   Role instead.
 - **The install** runs a script served by the agent over SSH, without checking
-  the agent's host key; later connections pin it. The CLI binaries are signed,
-  and plug verifies the signature before granting itself privilege.
+  the agent's host key; later connections pin it. The CLI binaries are signed
+  with plug's release key, and the installer has the plug it just downloaded
+  check that signature before it is granted privilege: that refuses an
+  unsigned or damaged binary, not an agent that serves an installer and a
+  binary of its own. Once installed, plug checks every core and update it
+  fetches.
 
 Appropriate for dev and staging clusters on a network you trust. Never expose
 the agent's port publicly. The full model:

@@ -69,8 +69,10 @@ import { CodeComponent } from '../code/code.component';
     <p>
       <code>plug</code> has to be on the agent's <code>PATH</code>, which is the case once it is
       installed from a cluster (<a routerLink="/getting-started">Getting started</a>). On macOS the
-      launcher is setuid; the MCP server never needs that privilege and never uses it: the tools
-      read, they do not open a tunnel.
+      launcher is setuid, and the MCP server keeps the privilege it was started with. No tool
+      brings up the machine's data path (no TUN device, no DNS change); the ones that ask the
+      cluster (<code>doctor</code>, <code>env_of</code>, <code>resolve_name</code>,
+      <code>agent_info</code>) open an SSH connection to the agent for the question and close it.
     </p>
 
     <h3>The tools</h3>
