@@ -370,6 +370,18 @@ in_place() {
   took "$1"
   said 'GREETING=hi' && said 'ca=the-ca' || die "$1: the workload's variables or files did not reach the command"
   ok "$1: the workload's variables and secret file reached the command"
+  # What the workload carries of the session, where the orchestrator shows it to
+  # whoever may look at the workload (the service's spec, the pod template): the
+  # hash the stand-in knows its session by, never the token that opens it. On
+  # plain Docker the stand-in is a container of its own, not this spec.
+  if [ "$FAMILY" != compose ]; then
+    ip_spec=$(wl_spec)
+    case "$ip_spec" in
+      *PLUG_STANDIN_TOKEN*) die "$1: the workload's spec carries the session's token" ;;
+      *PLUG_STANDIN_KEY*) ok "$1: the workload's spec carries the hash of the session's token, not the token" ;;
+      *) die "$1: the workload's spec carries nothing for the stand-in to know its session by" ;;
+    esac
+  fi
   until_ok 30 "$1: orders answers from here" answers local
   until_ok 15 "$1: the command's output is in the workload's log" log_has 'audit: tick 3'
   log_has 'audit: started' && log_has 'audit: on stderr' || die "$1: the first line or stderr is missing from the workload's log"
@@ -597,7 +609,7 @@ spec:
       image: softwarity/plug:e2e
       imagePullPolicy: Never
       command: [plug-agent, stand-in]
-      env: [{name: PLUG_STANDIN_TOKEN, value: none}]
+      env: [{name: PLUG_STANDIN_KEY, value: none}]
       readinessProbe: {grpc: {port: 14450, service: orders}, periodSeconds: 1}
 YML
   k wait --for=condition=Ready --timeout=30s pod/grpc-probe >/dev/null || die "the stand-in does not answer a gRPC probe"

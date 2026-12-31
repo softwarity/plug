@@ -210,7 +210,7 @@ func nilIfEmpty(l []any) any {
 func standinEnviron(token string, ports []string, plan sharePlan, ownerOf string, ids helperIDs) []string {
 	ports = append([]string(nil), ports...)
 	sort.Strings(ports)
-	env := []string{standinTokenEnv + "=" + token, standinPortsEnv + "=" + strings.Join(slices.Compact(ports), " ")}
+	env := []string{standinKeyEnv + "=" + standinKey(token), standinPortsEnv + "=" + strings.Join(slices.Compact(ports), " ")}
 	if !plan.empty() {
 		env = append(env, standinShareEnv+"=1")
 	}

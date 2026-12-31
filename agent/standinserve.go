@@ -66,9 +66,9 @@ type standinHello struct {
 }
 
 type standin struct {
-	token string
-	http  map[string]bool
-	out   [2]io.Writer // stdout, stderr
+	key  string // standinKey of the session's token
+	http map[string]bool
+	out  [2]io.Writer // stdout, stderr
 	// serveShare (re)starts the file server for a hello; nil without a share.
 	serveShare func(standinHello) error
 
@@ -85,7 +85,7 @@ func (s *standin) target(port string) string {
 
 // configure takes a session's hello: where to relay, and the share.
 func (s *standin) configure(h standinHello) error {
-	if subtle.ConstantTimeCompare([]byte(h.Token), []byte(s.token)) != 1 || s.token == "" {
+	if told := standinKey(h.Token); s.key == "" || subtle.ConstantTimeCompare([]byte(told), []byte(s.key)) != 1 {
 		return errors.New("this stand-in belongs to another session")
 	}
 	s.mu.Lock()
@@ -381,7 +381,7 @@ func standinUser(s string) (uid, gid uint32, ok bool) {
 
 // standinMain is the argv mode. Whatever follows is the workload's own args.
 func standinMain() {
-	s := &standin{token: os.Getenv(standinTokenEnv), http: map[string]bool{}, out: [2]io.Writer{os.Stdout, os.Stderr}}
+	s := &standin{key: standinKeyGiven(os.Getenv), http: map[string]bool{}, out: [2]io.Writer{os.Stdout, os.Stderr}}
 	for _, p := range strings.Fields(os.Getenv(standinHTTPEnv)) {
 		s.http[p] = true
 	}

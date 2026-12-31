@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -35,7 +37,8 @@ const (
 	standinPodAnn    = "plug.standin.session" // on the pod template: which session's stand-in a pod is
 	standinBinary    = "plug-standin"         // the init container and the volume that bring the binary
 	standinCtlPort   = 14450
-	standinTokenEnv  = "PLUG_STANDIN_TOKEN"
+	standinKeyEnv    = "PLUG_STANDIN_KEY"   // the SHA-256 of the session's token (standinKey)
+	standinTokenEnv  = "PLUG_STANDIN_TOKEN" // the token itself, as an agent up to 3.2.1 wrote it
 	standinVerb      = "stand-in"
 	standinOKVerb    = "stand-in-ok" // what a probe or hook that is a command runs instead
 	standinEnvPrefix = "PLUG_STANDIN_"
@@ -252,6 +255,32 @@ func setStandinReceipt(obj map[string]any, r standinReceipt) error {
 	return nil
 }
 
+// standinKey is what a stand-in is given to know its session by: the SHA-256 of
+// the session's token, never the token. A pod template, a service's spec and a
+// container's environment are read by every account that may look at the
+// workload, and the token is what moves the workload's ports and serves its
+// files to whoever says it. So what is written there opens nothing: the session
+// proves itself with the token, which only it and the agent hold, and the
+// stand-in compares what it is told with what it was given. No token is no key,
+// and a stand-in with no key belongs to nobody.
+func standinKey(token string) string {
+	if token == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// standinKeyGiven is the key a stand-in was started with. A workload that an
+// agent up to 3.2.1 gave a stand-in carries the token itself, and a session
+// that outlives the agent's update still finds its pod, restarted or not.
+func standinKeyGiven(getenv func(string) string) string {
+	if key := getenv(standinKeyEnv); key != "" {
+		return key
+	}
+	return standinKey(getenv(standinTokenEnv))
+}
+
 // standinPlan is what the stand-in is given beside the workload's own spec.
 type standinPlan struct {
 	owner, session, name, container string
@@ -291,7 +320,7 @@ func withStandin(obj map[string]any, p standinPlan) (map[string]any, error) {
 		r.toStandin(c, "lifecycle", "postStart")
 	}
 	env := asSlice(c["env"])
-	for _, kv := range append([]string{standinTokenEnv + "=" + p.token}, p.env...) {
+	for _, kv := range append([]string{standinKeyEnv + "=" + standinKey(p.token)}, p.env...) {
 		k, v, _ := strings.Cut(kv, "=")
 		env = append(env, map[string]any{"name": k, "value": v})
 	}

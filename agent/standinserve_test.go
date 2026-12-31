@@ -55,7 +55,7 @@ func frame(stream byte, s string) []byte {
 
 func TestStandinWritesTheSessionsOutput(t *testing.T) {
 	out, errOut := &syncBuf{}, &syncBuf{}
-	s := &standin{token: "tok", out: [2]io.Writer{out, errOut}}
+	s := &standin{key: standinKey("tok"), out: [2]io.Writer{out, errOut}}
 	addr := listenLocal(t, s.control)
 	c, reply := hello(t, addr, `{"token":"tok","relays":{}}`)
 	if reply != "ok" {
@@ -73,7 +73,7 @@ func TestStandinWritesTheSessionsOutput(t *testing.T) {
 func TestStandinRefusesAnotherSession(t *testing.T) {
 	out := &syncBuf{}
 	for _, token := range []string{"tok", ""} {
-		s := &standin{token: token, out: [2]io.Writer{out, out}}
+		s := &standin{key: standinKey(token), out: [2]io.Writer{out, out}}
 		addr := listenLocal(t, s.control)
 		c, reply := hello(t, addr, `{"token":"","relays":{"80":"x:1"}}`)
 		_, _ = c.Write(frame(1, "forged\n"))
@@ -92,7 +92,7 @@ func TestStandinRelayAndProbe(t *testing.T) {
 		fmt.Fprintf(w, "local %s %s", r.URL.Path, b)
 	}))
 	defer dev.Close()
-	s := &standin{token: "tok", http: map[string]bool{"8080": true}}
+	s := &standin{key: standinKey("tok"), http: map[string]bool{"8080": true}}
 	addr := listenLocal(t, func(c net.Conn) { s.relayPort("8080", c) })
 	probe := func() error {
 		req, _ := http.NewRequest("GET", "http://"+addr+"/healthz", nil)
@@ -150,7 +150,7 @@ func TestStandinServerSpeaksFirst(t *testing.T) {
 // A session that reconnects through the same agent keeps the developer's mount.
 func TestStandinShareRestartsOnlyOnChange(t *testing.T) {
 	n := 0
-	s := &standin{token: "tok", serveShare: func(standinHello) error { n++; return nil }}
+	s := &standin{key: standinKey("tok"), serveShare: func(standinHello) error { n++; return nil }}
 	for _, h := range []standinHello{
 		{Token: "tok", User: "u", Pass: "p", Allow: "10.0.0.1"},
 		{Token: "tok", User: "u", Pass: "p", Allow: "10.0.0.1", Relays: map[string]string{"1": "a:1"}},
@@ -168,7 +168,7 @@ func TestStandinShareRestartsOnlyOnChange(t *testing.T) {
 // The probes a stand-in is given instead of the workload's own: the control
 // port answers them, and still takes a session's hello.
 func TestTheControlPortAnswersProbes(t *testing.T) {
-	s := &standin{token: "tok", out: [2]io.Writer{io.Discard, io.Discard}}
+	s := &standin{key: standinKey("tok"), out: [2]io.Writer{io.Discard, io.Discard}}
 	addr := listenLocal(t, s.control)
 	resp, err := http.Get("http://" + addr + "/health/ready")
 	if err != nil {

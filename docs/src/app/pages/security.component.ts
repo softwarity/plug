@@ -241,7 +241,8 @@ plug pubkey -p my-app</app-code>
       <code>pods/exec</code>, <code>pods create</code> and the right to patch its Deployments and
       StatefulSets: in effect, every secret the namespace's pods have resolved, and what they run.
       A stand-in runs with the workload's own service account, uid and mounts, nothing added; the
-      session proves itself to it with a token drawn for that session, and its files are served
+      session proves itself to it with a token drawn for that session, of which the workload
+      carries the hash alone (reading the workload's spec does not open its stand-in), and its files are served
       only to the agent, under a password drawn the same way. The <a routerLink="/kubernetes">Kubernetes page</a> says which feature
       needs which rule. Neither grant is optional, so mount the socket or apply the Role on a dev
       cluster only.
