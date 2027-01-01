@@ -65,8 +65,16 @@ func AcquireCluster(key string) (leader bool, release func(), err error) {
 // DaemonAlive reports whether a daemon already holds this cluster's lock (i.e. a
 // datapath is up). It probes the flock WITHOUT disturbing it: if it can take the
 // lock, nobody holds it, so it releases immediately and returns false.
+//
+// The lock is opened to be READ, and never made. It is root's, and a plug that
+// is not (a build, a copy somewhere, without the setuid bit the installer
+// sets) was refused the write the probe used to ask for: it read "no daemon"
+// off its own refusal, started a second daemon against the first, and printed
+// whatever line a daemon's log ended on. flock asks nothing of the mode a file
+// was opened in, everyone may read this one, and a lock no daemon ever took is
+// a file that is not there.
 func DaemonAlive(key string) bool {
-	f, e := os.OpenFile(lockPath(key), os.O_CREATE|os.O_RDWR, 0o644)
+	f, e := os.OpenFile(lockPath(key), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if e != nil {
 		return false
 	}

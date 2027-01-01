@@ -40,10 +40,9 @@ func doctorOS(add func(check)) {
 		}
 	}
 
-	// Live daemons, found by PROCESS (the flock in /var/run/plug is root-owned
-	// - probing it as a user reads "no daemon" and once turned a perfectly
-	// healthy teardown window into a "stale resolver" verdict). Each line shows
-	// WHICH core binary the daemon actually runs - the version gap made visible.
+	// Live daemons, found by PROCESS. Each line shows WHICH core binary the
+	// daemon actually runs - the version gap made visible - which the lock in
+	// /var/run/plug does not say.
 	daemons := 0
 	if out, err := exec.Command(tun.HelperPath("ps"), "-axo", "pid=,command=").Output(); err == nil {
 		for _, line := range strings.Split(string(out), "\n") {

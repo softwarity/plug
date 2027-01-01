@@ -2,6 +2,12 @@
 
 ## NEXT RELEASE
 
+### A plug that is not the installed one says so
+
+A plug that was built, or copied out of its place, does not hold the privilege
+the installer grants. On macOS it now says exactly that, names itself and the
+way out, whether a daemon is already running or not.
+
 ---
 
 ## 3.3.0

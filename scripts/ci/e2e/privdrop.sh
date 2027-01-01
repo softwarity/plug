@@ -42,7 +42,8 @@ do_privdrop() {
     echo "privilege drop OK: child ran as uid $caller_uid, capabilities ${child_caps:-n/a}"
     sum "**privilege drop (caller's uid, no capabilities)** OK"
   fi
-  privdrop_profiles
+  privdrop_profiles || return 1
+  privdrop_copy
 }
 
 # The other side of the same privilege: what plug does with the caller's OWN
@@ -107,4 +108,59 @@ privdrop_profiles() {
   fi
   echo "root-owned profiles OK: ~/.plug made as the caller's, a root-owned profile renamed and removed$([ "$os" = mac ] && echo ' and redefined as the caller'"'"'s'), a hard-linked root file left untouched"
   sum "**root-owned profiles managed, hard links untouched** OK"
+}
+
+# The privilege plug does NOT have when it is not the installed one. On macOS a
+# session goes through root's own things: the daemon that holds the datapath,
+# its lock, the registry a run joins it by. A plug that is not setuid root (a
+# build, a copy out of its place: cp does not keep the bit) holds none of it,
+# and must say so beside a daemon it cannot join. It used to read "no daemon"
+# off the lock it could not write, start a second one against the first, and
+# print the line some daemon's log ended on. A session is held beside it so
+# that a daemon is surely up, which is the state that was read wrong; it ends
+# by its stop file, and by itself after two minutes.
+privdrop_copy() {
+  echo "=== a copy of plug, without its privilege, says so beside a daemon it cannot join ==="
+  if [ "$os" != mac ]; then
+    echo "not measured off macOS: only there does a session join a root daemon through root's own files"
+    sum "**a plug without its privilege** ⏭️ (macOS only)"; return 0
+  fi
+  local d copy up stop hold_pid i=0 out rc=0 fail=""
+  d="$(mktemp -d)"; copy="$d/plug"
+  cp "$PLUG" "$copy"
+  if [ "$(id -u)" = 0 ] || [ -u "$copy" ]; then
+    echo "NOT MEASURABLE: this leg runs as root, or the copy kept the setuid bit"
+    rm -rf "$d"
+    sum "**a plug without its privilege** (not measurable on this runner)"; return 0
+  fi
+  up="$(stop_file copy-up)"; stop="$(stop_file copy)"
+  # shellcheck disable=SC2016 # expanded by the session's bash, not by this one
+  "$PLUG" --host "$ip" --port "$port" -c \
+    bash -c ': > "$1"; n=0; while [ ! -e "$2" ] && [ "$n" -lt 120 ]; do sleep 1; n=$((n + 1)); done' _ "$up" "$stop" >/tmp/copy-hold.out 2>&1 &
+  hold_pid=$!
+  until [ -e "$up" ] || [ "$i" -ge 45 ] || ! kill -0 "$hold_pid" 2>/dev/null; do sleep 1; i=$((i + 1)); done
+  if [ ! -e "$up" ]; then
+    echo "--- a plug without its privilege FAIL: the session held beside it never ran its command"
+    tail -8 /tmp/copy-hold.out 2>/dev/null | sed 's/^/    /'
+    : > "$stop"
+    wait_bg "$hold_pid" "the session held beside the copy" 60
+    rm -rf "$d"
+    sum "**a plug without its privilege** FAILED (no session beside it)"; return 1
+  fi
+  out="$(perl -e 'alarm shift @ARGV; exec @ARGV or exit 127' 45 "$copy" --host "$ip" --port "$port" -c true 2>&1)" || rc=$?
+  : > "$stop"
+  wait_bg "$hold_pid" "the session held beside the copy (ends on its stop file)" 60
+  [ "$rc" = 1 ] || fail="$fail it exited $rc, not 1;"
+  printf '%s' "$out" | grep -q "a plug daemon is running" || fail="$fail it did not see the daemon that runs;"
+  printf '%s' "$out" | grep -q "root's privilege" || fail="$fail it did not name the privilege it lacks;"
+  printf '%s' "$out" | grep -q -e "$(basename "$d")/plug" -e "the plug you ran" || fail="$fail it did not name itself;"
+  if printf '%s' "$out" | grep -q "cannot start the plug daemon:"; then fail="$fail it tried to start a second daemon;"; fi
+  rm -rf "$d"
+  if [ -n "$fail" ]; then
+    echo "--- a plug without its privilege FAIL:$fail"
+    echo "    it said:"; printf '%s\n' "$out" | tail -8 | sed 's/^/      /'
+    sum "**a plug without its privilege** FAILED:$fail"; return 1
+  fi
+  echo "a plug without its privilege OK: the copy saw the running daemon, named what it lacks and exited 1"
+  sum "**a plug without its privilege says so** OK"
 }

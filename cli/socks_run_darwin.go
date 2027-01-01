@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"strings"
 
@@ -17,6 +18,11 @@ import (
 // flows are attributed back to X by PID at connect. Restart your processes freely:
 // the daemon (and every tunnel) survives them.
 func coreRun(cfg config, cmdArgs []string) int {
+	self := launchedBinary(os.Getenv("PLUG_CORE") == "1", os.Executable)
+	if msg := datapathRefusal(os.Geteuid(), self, func() bool { return tun.DaemonAlive(globalKey) }); msg != "" {
+		info("%s", msg)
+		return 1
+	}
 	key := cfg.host + ":" + cfg.port
 	// One cluster, one account. Registering is what makes a process a member of a
 	// cluster, and it happens before anything authenticates, so this is the moment
@@ -62,6 +68,40 @@ func coreRun(cfg config, cmdArgs []string) int {
 	defer stop()
 	// After the projections, which brought the files the arguments may name.
 	return runChildEnv(repointSessionArgs(cfg, cmdArgs), goResolverEnv())
+}
+
+// datapathRefusal is what a plug without root's privilege says in place of a
+// session, and "" for one that holds it.
+//
+// Everything a session goes through here is root's: the daemon that holds the
+// datapath, its lock, and the registry a run joins it by. The installed plug is
+// setuid root; one that was built, or copied out of its place, is not, and can
+// neither start that daemon nor join the one that runs. It used to try anyway
+// and to print the line some daemon's log ended on. self is the binary, named
+// because the plug that answers is then not the one on the PATH. alive is
+// asked only of a plug that is refused.
+func datapathRefusal(euid int, self string, alive func() bool) string {
+	if euid == 0 {
+		return ""
+	}
+	const remedy = "\n      Run the installed plug, or re-run the install one-liner (it grants the privilege once)"
+	if alive() {
+		return fmt.Sprintf("a plug daemon is running, and %s cannot join it without root's privilege (the installed plug is setuid root).", self) + remedy
+	}
+	return fmt.Sprintf("%s cannot start the plug daemon without root's privilege (the installed plug is setuid root).", self) + remedy
+}
+
+// launchedBinary names the plug that lacks the privilege, for datapathRefusal:
+// the binary this process runs, unless it is a core a launcher took out of the
+// store. That one is never setuid itself, it runs with what its launcher
+// holds, and naming it would send the reader to the store.
+func launchedBinary(core bool, executable func() (string, error)) string {
+	if !core {
+		if p, err := executable(); err == nil {
+			return p
+		}
+	}
+	return "the plug you ran"
 }
 
 // goResolverEnv is the child environment with GODEBUG=netdns=go appended. macOS
