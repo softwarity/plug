@@ -209,7 +209,7 @@ var errStopped = errors.New("session ending")
 // error it was already holding, leaving a message that says it insisted without
 // saying at what. Which path fires is a matter of milliseconds - coverage
 // instrumentation on a Windows runner was enough to move it - so a reader got a
-// different quality of answer depending on the weather.
+// different quality of answer from one run to the next.
 //
 // No attempt completing at all is the one case with genuinely nothing to name,
 // and it says so rather than implying a cause it does not have.

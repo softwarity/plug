@@ -1332,7 +1332,7 @@ jobs:
               gh run cancel "$run" --repo "$repo" || true
               exit 0
             fi
-            # An API that answers 502 for a minute is weather, not a verdict:
+            # An API that answers 502 for a minute is a passing fault, not a verdict:
             # ask again rather than end the watch, which used to leave a red
             # leg uncancelled and this job red for a reason of its own.
             legs=$(gh api "repos/$repo/actions/runs/$run/jobs?per_page=100" \
